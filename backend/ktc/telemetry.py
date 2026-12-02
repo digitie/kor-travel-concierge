@@ -57,6 +57,11 @@ RUN_ERRORS_BY_KIND = Gauge(
     "실패 상태 작업의 원인 분류별 수",
     ("job_type", "kind"),
 )
+GEOCODE_PROVIDER_ERRORS = Counter(
+    "ktc_geocode_provider_errors",
+    "지오코딩 보조 provider(Kakao·NCP) 호출 실패 수 — 파이프라인은 빈 후보로 계속한다",
+    ("provider", "kind"),
+)
 RUN_METRICS_REFRESH_SUCCESS = Gauge(
     "ktc_crawl_run_metrics_refresh_success",
     "작업 DB 지표의 마지막 갱신 성공 여부(1=성공, 0=실패)",

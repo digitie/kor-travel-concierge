@@ -4,7 +4,10 @@ Google Places(New)/Kakao(키워드)/Naver(local)에서 같은 질의로 장소 �
 Gemini가 후보 중 최적값을 골라 의견을 낸다. 각 provider는 독립적으로 호출하므로
 한 provider가 실패해도 다른 결과에 영향을 주지 않는다(호출부에서 격리).
 
-HTTP 호출은 `httpx.AsyncClient`를 주입받아 테스트에서 `MockTransport`로 대체한다.
+provider HTTP 호출·응답 파싱(형식 변경 감지 포함)은 `python-places-api`(`placesapi`)가 맡는다.
+이 모듈은 주입받은 `httpx.AsyncClient`를 라이브러리 클라이언트에 넘기고(테스트는 `MockTransport`),
+결과를 검수 후보 dict로 옮기는 정책만 갖는다. 라이브러리 오류는 `placesapi.PlacesApiError` 하위
+예외로 올라오며 `/place-search`가 `errors.<provider>`로 격리한다.
 Gemini 의견은 비동기 게이트웨이(`llm_client.complete_json`)를 경유한다 — thread 격리·
 rate limiter 예약은 게이트웨이가 처리한다(T-161).
 """
@@ -12,24 +15,27 @@ rate limiter 예약은 게이트웨이가 처리한다(T-161).
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 import httpx
+from placesapi import GooglePlacesClient, KakaoLocalClient, NaverLocalSearchClient
 
 from ktc.core.config import get_settings
 from ktc.etl import llm_client
-
-# Naver local 검색 title의 <b>...</b> 강조 태그 제거용.
-_BOLD_TAG_RE = re.compile(r"</?b>")
 
 
 class PlaceSearchProviderDisabled(RuntimeError):
     """Phase -1 provider 정책 kill switch로 비활성화된 provider 호출 (T-158)."""
 
-GOOGLE_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
-KAKAO_KEYWORD_URL = "https://dapi.kakao.com/v2/local/search/keyword.json"
-NAVER_LOCAL_URL = "https://openapi.naver.com/v1/search/local.json"
+# Text Search Pro SKU 범위의 필드만 요청한다
+# (전화·웹사이트 같은 Enterprise 필드는 과금 단계를 올린다).
+GOOGLE_FIELD_MASK: tuple[str, ...] = (
+    "places.id",
+    "places.displayName",
+    "places.formattedAddress",
+    "places.location",
+    "places.primaryTypeDisplayName",
+)
 
 GEMINI_OPINION_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -75,13 +81,6 @@ def _hit(
     }
 
 
-def _to_float(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 async def search_google_places(
     client: httpx.AsyncClient, *, query: str, api_key: str, max_results: int = 5
 ) -> list[dict[str, Any]]:
@@ -96,79 +95,49 @@ async def search_google_places(
             "disabled: GOOGLE_PLACE_SEARCH_ENABLED=false — "
             "Phase -1 provider 정책 게이트(docs/provider-policy.md)"
         )
-    resp = await client.post(
-        GOOGLE_SEARCH_URL,
-        headers={
-            "X-Goog-Api-Key": api_key,
-            "X-Goog-FieldMask": (
-                "places.id,places.displayName,places.formattedAddress,"
-                "places.location,places.primaryTypeDisplayName"
-            ),
-            "Content-Type": "application/json",
-        },
-        json={
-            "textQuery": query,
-            "languageCode": "ko",
-            "maxResultCount": max_results,
-        },
+    # 오류 메시지에는 Google이 돌려준 error.status·message·details[].reason
+    # (SERVICE_DISABLED, API_KEY_HTTP_REFERRER_BLOCKED, BILLING_DISABLED 등)이 실려 403 원인을
+    # 진단할 수 있다(이 메시지는 /place-search의 errors.google로 노출됨). 키는 라이브러리가 지운다.
+    page = await GooglePlacesClient(api_key, http_client=client).text_search(
+        query,
+        field_mask=GOOGLE_FIELD_MASK,
+        language_code="ko",
+        page_size=max_results,
     )
-    if resp.is_error:
-        # raise_for_status는 응답 본문을 버려 일반 '403 Forbidden'만 남긴다. Google이 돌려준
-        # error.status/reason(SERVICE_DISABLED, API_KEY_HTTP_REFERRER_BLOCKED, BILLING_DISABLED 등)을
-        # 그대로 노출해야 403 원인(미활성 API·키 제한·결제 미설정 등)을 진단할 수 있으므로
-        # 본문 일부를 예외 메시지에 싣는다(이 메시지는 /place-search의 errors.google로 노출됨).
-        detail = " ".join(resp.text.split())[:500]
-        raise httpx.HTTPStatusError(
-            f"Google Places {resp.status_code}: {detail}",
-            request=resp.request,
-            response=resp,
+    return [
+        _hit(
+            "google",
+            place.display_name,
+            native_id=place.id,
+            address=place.formatted_address,
+            latitude=place.latitude,
+            longitude=place.longitude,
+            category=place.primary_type_display_name,
         )
-    out: list[dict[str, Any]] = []
-    for place in resp.json().get("places", []):
-        if not isinstance(place, dict):
-            continue
-        location = place.get("location") or {}
-        out.append(
-            _hit(
-                "google",
-                (place.get("displayName") or {}).get("text"),
-                native_id=place.get("id"),
-                address=place.get("formattedAddress"),
-                latitude=_to_float(location.get("latitude")),
-                longitude=_to_float(location.get("longitude")),
-                category=(place.get("primaryTypeDisplayName") or {}).get("text"),
-            )
-        )
-    return out
+        for place in page.places
+    ]
 
 
 async def search_kakao(
     client: httpx.AsyncClient, *, query: str, api_key: str, max_results: int = 5
 ) -> list[dict[str, Any]]:
     """Kakao Local 키워드 장소 검색 결과를 후보로 변환한다(x=경도, y=위도)."""
-    resp = await client.get(
-        KAKAO_KEYWORD_URL,
-        params={"query": query, "size": max_results},
-        headers={"Authorization": f"KakaoAK {api_key}"},
+    page = await KakaoLocalClient(api_key, http_client=client).search_keyword(
+        query, size=max_results
     )
-    resp.raise_for_status()
-    out: list[dict[str, Any]] = []
-    for doc in resp.json().get("documents", []):
-        if not isinstance(doc, dict):
-            continue
-        out.append(
-            _hit(
-                "kakao",
-                doc.get("place_name"),
-                native_id=doc.get("id"),
-                address=doc.get("address_name"),
-                road_address=doc.get("road_address_name") or None,
-                latitude=_to_float(doc.get("y")),
-                longitude=_to_float(doc.get("x")),
-                category=doc.get("category_name") or doc.get("category_group_name"),
-            )
+    return [
+        _hit(
+            "kakao",
+            doc.place_name,
+            native_id=doc.id,
+            address=doc.address_name,
+            road_address=doc.road_address_name,
+            latitude=doc.y,
+            longitude=doc.x,
+            category=doc.category_name or doc.category_group_name,
         )
-    return out
+        for doc in page.documents
+    ]
 
 
 async def search_naver_local(
@@ -181,39 +150,29 @@ async def search_naver_local(
 ) -> list[dict[str, Any]]:
     """Naver Developers 지역 검색 결과를 후보로 변환한다.
 
-    title의 `<b>` 강조 태그를 제거하고 mapx/mapy(WGS84×10⁷)를 위경도로 변환한다.
+    이름·주소(지번·도로명)·분류는 라이브러리가 `<b>` 강조 태그를 지우고 HTML 엔터티(`&amp;` 등)를
+    푼 값이다(네이버 검색 API는 문자열을 HTML로 보낸다).
+    좌표는 mapx/mapy(현재 WGS84×10⁷, 이전 형식 KATEC도 판별해 변환)를 WGS84 위경도로 바꾼 값이다.
+    원천 제한상 `max_results`는 1~5다.
     """
-    resp = await client.get(
-        NAVER_LOCAL_URL,
-        params={"query": query, "display": max_results},
-        headers={
-            "X-Naver-Client-Id": client_id,
-            "X-Naver-Client-Secret": client_secret,
-        },
+    page = await NaverLocalSearchClient(client_id, client_secret, http_client=client).search(
+        query, display=max_results
     )
-    resp.raise_for_status()
-    out: list[dict[str, Any]] = []
-    for item in resp.json().get("items", []):
-        if not isinstance(item, dict):
-            continue
-        title = _BOLD_TAG_RE.sub("", item.get("title") or "") or None
-        mapx = _to_float(item.get("mapx"))
-        mapy = _to_float(item.get("mapy"))
-        out.append(
-            _hit(
-                "naver",
-                title,
-                # NAVER Developers Local Search는 안정적인 장소 ID를 제공하지 않는다.
-                # link/map 좌표를 ID로 가장하지 않고 nullable 계약을 유지한다.
-                native_id=None,
-                address=item.get("address") or None,
-                road_address=item.get("roadAddress") or None,
-                latitude=mapy / 1e7 if mapy is not None else None,
-                longitude=mapx / 1e7 if mapx is not None else None,
-                category=item.get("category") or None,
-            )
+    return [
+        _hit(
+            "naver",
+            item.name,
+            # NAVER Developers Local Search는 안정적인 장소 ID를 제공하지 않는다.
+            # link/map 좌표를 ID로 가장하지 않고 nullable 계약을 유지한다.
+            native_id=None,
+            address=item.address,
+            road_address=item.road_address,
+            latitude=item.lat,
+            longitude=item.lon,
+            category=item.category,
         )
-    return out
+        for item in page.items
+    ]
 
 
 def _build_opinion_prompt(query: str, hits: list[dict[str, Any]]) -> str:

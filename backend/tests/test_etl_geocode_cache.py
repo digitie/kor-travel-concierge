@@ -21,6 +21,14 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 import pytest_asyncio
+from placesapi import (
+    PlacesApiAuthError,
+    PlacesApiError,
+    PlacesApiRateLimitError,
+    PlacesApiSchemaDriftError,
+    PlacesApiServerError,
+    PlacesApiTimeoutError,
+)
 from sqlalchemy import func, select
 
 from ktc.etl import geocoding
@@ -37,20 +45,34 @@ from ktc.etl.geocoding import (
 )
 from ktc.models import GeocodeCache
 
+# Kakao 표본은 원천의 실제 키 집합을 따른다(python-places-api 형식 변경 검사).
+_ROAD = {
+    "address_name": "부산 해운대구 해운대해변로 264", "region_1depth_name": "부산",
+    "region_2depth_name": "해운대구", "region_3depth_name": "우동", "road_name": "해운대해변로",
+    "underground_yn": "N", "main_building_no": "264", "sub_building_no": "",
+    "building_name": "", "zone_no": "48099", "x": "129.1604", "y": "35.1587",
+}
+_JIBUN = {
+    "address_name": "부산 해운대구 우동 1411", "region_1depth_name": "부산",
+    "region_2depth_name": "해운대구", "region_3depth_name": "우동", "h_code": "2635051000",
+    "b_code": "2635010500", "mountain_yn": "N", "main_address_no": "1411",
+    "sub_address_no": "", "x": "129.1604", "y": "35.1587",
+}
 _KAKAO_ADDR = {
     "documents": [
         {
             "address_name": "부산 해운대구 우동",
+            "address_type": "REGION_ADDR",
             "x": "129.1604",
             "y": "35.1587",
-            "road_address": {"address_name": "부산 해운대구 해운대해변로 264"},
-            "address": {"address_name": "부산 해운대구 우동 1411"},
+            "road_address": _ROAD,
+            "address": _JIBUN,
         }
     ],
-    "meta": {"total_count": 1},
+    "meta": {"total_count": 1, "pageable_count": 1, "is_end": True},
 }
 
-_EMPTY = {"documents": [], "meta": {"total_count": 0}}
+_EMPTY = {"documents": [], "meta": {"total_count": 0, "pageable_count": 0, "is_end": True}}
 
 
 class _Clock:
@@ -169,15 +191,21 @@ async def test_cache_hit_preserves_result_kind_for_keyword(store):
     keyword_payload = {
         "documents": [
             {
+                "id": "26338954",
                 "place_name": "카카오프렌즈 코엑스점",
                 "category_name": "생활 > 문구",
+                "category_group_code": "",
+                "category_group_name": "",
+                "phone": "",
                 "address_name": "서울 강남구 삼성동 159",
                 "road_address_name": "서울 강남구 영동대로 513",
                 "x": "127.059",
                 "y": "37.512",
+                "place_url": "http://place.map.kakao.com/26338954",
+                "distance": "",
             }
         ],
-        "meta": {"total_count": 1},
+        "meta": {"total_count": 1, "pageable_count": 1, "is_end": True},
     }
     calls: list[str] = []
     transport = _counting_kakao_transport(
@@ -243,13 +271,29 @@ def test_classify_success_by_count():
     ) == GeocodeResponseClass.SUCCESS_NONEMPTY
 
 
+def test_classify_places_api_exceptions():
+    transient = (
+        PlacesApiRateLimitError("429", http_status=429),
+        PlacesApiServerError("503", http_status=503),
+        PlacesApiTimeoutError("t"),
+    )
+    for exc in transient:
+        assert classify_geocode_exception(exc) == GeocodeResponseClass.TRANSIENT_ERROR
+    permanent = (
+        PlacesApiAuthError("401", http_status=401),
+        PlacesApiSchemaDriftError("drift", endpoint="e", missing_fields={"x": ("x",)}),
+    )
+    for exc in permanent:
+        assert classify_geocode_exception(exc) == GeocodeResponseClass.PERMANENT_ERROR
+
+
 @pytest.mark.parametrize("status", [429, 500, 503, 401, 400])
 async def test_provider_error_is_not_cached(store, session_factory, status):
     calls: list[str] = []
     transport = _counting_kakao_transport({"address.json": status}, calls)
     async with httpx.AsyncClient(transport=transport) as http:
         geo = KakaoGeocoder("k", http, cache=store, base_delay=0.0, max_retries=0)
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(PlacesApiError):
             await geo.search_address("부산 해운대")
 
     # 에러는 저장하지 않으므로 테이블은 비어 있고, 다음 호출도 다시 provider로 간다.
