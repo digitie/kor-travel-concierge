@@ -64,7 +64,7 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 
 ## 진행 중
 
-- [ ] **T-213 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관**: `etl/place_search.py`(Google·Kakao·Naver 지역 검색)와 `etl/geocoding.py`(Kakao 주소·키워드, NCP Geocoding)의 직접 httpx 호출·파싱을 `placesapi` 클라이언트로 옮겼다. 순위·병합·중복 제거·점수·캐시 정책은 그대로 concierge에 있다. 라이브러리 PR(digitie/python-places-api#1) head에 고정했고, 라이브러리 머지 뒤 main 커밋으로 다시 고정해야 머지할 수 있다. 값 의미 변화: 네이버 이름의 HTML 엔터티 해제, 빈 문자열 → None, NCP 200 본문 오류는 빈 결과가 아니라 오류, 원천 형식 변경은 오류(`PlacesApiSchemaDriftError`).
+- [ ] **T-213 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관**: `etl/place_search.py`(Google·Kakao·Naver 지역 검색)와 `etl/geocoding.py`(Kakao 주소·키워드, NCP Geocoding)의 직접 httpx 호출·파싱을 `placesapi` 클라이언트로 옮겼다. 순위·병합·중복 제거·점수·캐시 정책은 그대로 concierge에 있다. 라이브러리 PR(digitie/python-places-api#1) head에 고정했고, 라이브러리 머지 뒤 main 커밋으로 다시 고정해야 머지할 수 있다. 값 의미 변화: 네이버 이름의 HTML 엔터티 해제, 빈 문자열 → None, NCP 200 본문 오류는 빈 결과가 아니라 오류, 원천 형식 변경은 오류(`PlacesApiSchemaDriftError`). 보조 지오코딩 실패는 ERROR/WARNING 로그 + `ktc_geocode_provider_errors` 지표로 드러난다. **소유자 조치: 운영 NCP 키(`NAVER_CLIENT_ID`/`SECRET`)가 Maps Geocoding 401 — Maps 이용 신청된 키로 교체 필요.**
 - [ ] **T-211 첫 운영 live UI e2e 실패 8건 정리**: 83 통과·8 실패를 원인별로 나눴다. 앱 회귀(trigger 없는 공통 Radix Dialog/AlertDialog가 닫힌 뒤 focus를 잃음)와 스펙 drift(장소 행 첫 button이 Radix 체크박스)는 수정했다. 2026-11-25 UI 이미지를 `56559d2`·VWorld 키 build arg로 다시 빌드·배포했고 n150 재실행 91/91 통과. 빈 키 Docker 빌드 실패 가드를 추가했다. 남은 일: 공통 Dialog의 focus 복귀를 Common 상류에 올리기. (실행 시 주입 전환은 소유자가 결정해 T-212로 옮겼고, 빈 키 build 가드는 그때 없앴다.)
 - [ ] **T-210 운영 live UI e2e n150 자동 실행**: `scripts/n150-live-ui-e2e.sh`(root 0600 자격 파일·값 비노출·읽기 전용 설정 고정·gate 경유·요약)와 러너 계약 시험을 추가했다. 2026-11-25 첫 실행 83/91 통과 — 실패 8건은 T-211.
 

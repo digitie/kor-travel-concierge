@@ -9,13 +9,24 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy import BigInteger, literal_column, select
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from placesapi import (
+    PlacesApiAuthError,
+    PlacesApiConfigError,
+    PlacesApiError,
+    PlacesApiRateLimitError,
+    PlacesApiSchemaDriftError,
+)
 from sqlalchemy.orm.exc import ObjectDeletedError
 from vworld import VworldClient
+
+from ktc import telemetry
 
 from ktc.core.config import get_settings
 from ktc.core.spatial import sync_place_geometry
@@ -44,6 +55,8 @@ from ktc.models import (
     utcnow,
 )
 from ktc.services import feature_export_service, place_service
+
+logger = logging.getLogger(__name__)
 
 _CANDIDATE_XMIN = literal_column(
     "extracted_place_candidates.xmin::text::bigint",
@@ -370,6 +383,47 @@ async def _enrich_missing_addresses_isolated(
         return None
 
 
+def _provider_error_kind(exc: BaseException) -> str:
+    """저카디널리티 지표 label. 키·키 설정 문제와 원천 형식 변경은 운영자가 고쳐야 하는 종류다."""
+    if isinstance(exc, (PlacesApiAuthError, PlacesApiConfigError)):
+        return "auth"
+    if isinstance(exc, PlacesApiSchemaDriftError):
+        return "schema_drift"
+    if isinstance(exc, PlacesApiRateLimitError):
+        return "rate_limit"
+    if isinstance(exc, PlacesApiError):
+        return "provider"
+    return "unexpected"
+
+
+async def _secondary_results(
+    provider: str, call: Callable[[], Awaitable[list[GeocodeCandidate]]]
+) -> list[GeocodeCandidate]:
+    """보조 provider 호출 실패를 빈 후보로 다루되 **숨기지 않는다**.
+
+    예전에는 모든 예외를 조용히 빈 후보로 바꿔, NCP 키가 Maps Geocoding 인증에 실패(401)해도
+    운영에서 아무도 몰랐다(2026-12-02 발견). 이제 실패마다 `ktc_geocode_provider_errors`
+    지표를 올리고, 인증·키 설정 실패와 원천 형식 변경은 사람이 고쳐야 하므로 ERROR로, 그 밖
+    (한도·일시 장애)은 WARNING으로 남긴다. 결과(빈 후보 → 다른 provider로 계속)는 그대로다.
+    라이브러리 예외 메시지에는 키가 없다(라이브러리가 지운다).
+    """
+    try:
+        return await call()
+    except Exception as exc:
+        kind = _provider_error_kind(exc)
+        telemetry.GEOCODE_PROVIDER_ERRORS.labels(provider=provider, kind=kind).inc()
+        level = logging.ERROR if kind in ("auth", "schema_drift") else logging.WARNING
+        logger.log(
+            level,
+            "지오코딩 보조 provider 실패 — 빈 후보로 계속 (provider=%s, kind=%s, error=%s: %s)",
+            provider,
+            kind,
+            type(exc).__name__,
+            exc,
+        )
+        return []
+
+
 async def geocode_query(
     query: str,
     *,
@@ -384,10 +438,9 @@ async def geocode_query(
         if vworld_results:
             kakao_results = []
             if kakao is not None and len(vworld_results) > 1:
-                try:
-                    kakao_results = await kakao.geocode(query)
-                except Exception:
-                    kakao_results = []
+                kakao_results = await _secondary_results(
+                    "kakao", lambda: kakao.geocode(query)
+                )
             return evaluate_geocode(
                 vworld_results,
                 kakao_results,
@@ -395,26 +448,17 @@ async def geocode_query(
             )
 
     if kakao is not None:
-        try:
-            kakao_results = await kakao.geocode(query)
-        except Exception:
-            kakao_results = []
+        kakao_results = await _secondary_results("kakao", lambda: kakao.geocode(query))
         naver_results = []
         if naver is not None and (not kakao_results or len(kakao_results) > 1):
-            try:
-                naver_results = await naver.geocode(query)
-            except Exception:
-                naver_results = []
+            naver_results = await _secondary_results("naver", lambda: naver.geocode(query))
         if kakao_results:
             return evaluate_geocode(kakao_results, naver_results, secondary_name="naver")
         if naver_results:
             return evaluate_geocode(naver_results)
 
     if naver is not None:
-        try:
-            naver_results = await naver.geocode(query)
-        except Exception:
-            naver_results = []
+        naver_results = await _secondary_results("naver", lambda: naver.geocode(query))
         return evaluate_geocode(naver_results)
 
     return evaluate_geocode([])

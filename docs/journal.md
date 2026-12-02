@@ -5,6 +5,9 @@
 - `geocoding.py`: `KakaoGeocoder`·`NaverGeocoder` 공개 모양과 캐시 key(`ADDRESS_URL`·`KEYWORD_URL` 문자열) 그대로 — 기존 `geocode_cache` 행이 계속 맞는다. `request_with_backoff`는 응답 대신 라이브러리 호출을 받아 `placesapi.TRANSIENT_ERRORS`(한도·5xx·네트워크)만 재시도한다(라이브러리 자체 재시도는 끔). `classify_geocode_exception`이 라이브러리 예외를 분류한다.
 - 값 의미 변화: (1) 네이버 이름이 `<b>` 제거에 더해 HTML 엔터티를 푼다(`&amp;`→`&`). (2) 빈 문자열(`""`)이던 주소·분류가 None(Kakao `address_name`, Kakao 키워드 `place_name`·분류). (3) NCP Geocoding 200 본문 `status`가 `OK`가 아니면 빈 결과가 아니라 오류(`geocode_service`는 예전처럼 빈 후보로 다룸). (4) 좌표가 빈 Kakao/NCP 문서는 호출 전체 실패 대신 그 후보만 뺀다. (5) 원천 키가 모든 행에서 사라지면 빈 결과가 아니라 `PlacesApiSchemaDriftError`. 좌표 값·정밀도는 그대로(네이버 `mapx/1e7` 계산이 비트 단위로 같음 — 라이브러리 시험으로 고정).
 - 시험: 표본 응답을 원천의 실제 키 집합으로 바꿨다(형식 변경 검사가 키 부재를 실패로 봄). 대상 4파일 62 통과(PostGIS 캐시 시험 포함, 건너뜀 0).
+- **운영 NCP 키 죽어 있음(소유자 조치 필요)**: 라이브러리 live 시험(n150, concierge 키)에서 `NAVER_CLIENT_ID`/`NAVER_CLIENT_SECRET`이 NCP Maps Geocoding에 401 errorCode 200("Authentication information are missing")을 받았다(`naveropenapi`·`maps` 두 도메인 모두). `geocode_service`가 모든 예외를 빈 후보로 바꿔 왔으므로 운영의 Naver 보조 검증은 그동안 조용히 아무것도 돌려주지 않았을 가능성이 크다. NCP 콘솔에서 Maps(Geocoding) 이용 신청된 Application 키로 바꿔야 한다.
+- 실패를 숨기지 않게: `geocode_service._secondary_results`가 Kakao·Naver 보조 호출 실패를 예전처럼 빈 후보로 두고 다음 provider로 계속하되, 지표 `ktc_geocode_provider_errors{provider,kind}`를 올리고 인증·키 설정(`auth`)·원천 형식 변경(`schema_drift`)은 ERROR, 한도·일시 장애는 WARNING 로그로 남긴다(키는 라이브러리가 지운 메시지). `provider_evidence_json`·export 모양은 그대로.
+- 라이브러리 고정을 PR #1 새 head `ca93778`로 옮겼다(NCP 표 미검증 처리 — 키를 바꾼 뒤 live로 검증해야 한다).
 
 ## 2026-11-26 — T-212 수정 이미지 재배포·live e2e 91/91
 
