@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+import pytest
 from placesapi import (
     PlacesApiAuthError,
     PlacesApiRateLimitError,
@@ -34,6 +35,11 @@ class _Geocoder:
 
 def _count(provider: str, kind: str) -> float:
     return telemetry.GEOCODE_PROVIDER_ERRORS.labels(provider=provider, kind=kind)._value.get()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_auth_report(monkeypatch):
+    monkeypatch.setattr(geocode_service, "_auth_failure_reported", set())
 
 
 async def test_naver_auth_failure_is_logged_as_error_and_counted(caplog):
@@ -86,3 +92,17 @@ async def test_rate_limit_is_warning_not_error(caplog):
 
     assert _count("kakao", "rate_limit") == before + 1
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+async def test_repeated_auth_failure_logs_error_once_and_counts_every_time(caplog):
+    """죽은 NCP 키는 후보마다 401이다 — ERROR는 첫 번째만, 이후 DEBUG. 지표는 매번 센다."""
+    naver = _Geocoder(error=PlacesApiAuthError("naver_cloud HTTP 401 200", http_status=401))
+    before = _count("naver", "auth")
+
+    with caplog.at_level(logging.DEBUG, logger="ktc.etl.geocode_service"):
+        for _ in range(3):
+            await geocode_service.geocode_query("판교로 242", naver=naver)
+
+    assert _count("naver", "auth") == before + 3
+    levels = [r.levelno for r in caplog.records if "provider=naver" in r.getMessage()]
+    assert levels == [logging.ERROR, logging.DEBUG, logging.DEBUG]

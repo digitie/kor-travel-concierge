@@ -175,11 +175,17 @@ async def test_search_naver_local_converts_and_strips():
 
 
 @pytest.mark.asyncio
-async def test_search_naver_local_unescapes_title_entities():
-    """라이브러리 이관 뒤 이름은 <b> 제거에 더해 HTML 엔터티도 푼다(&amp; → &)."""
+async def test_search_naver_local_unescapes_html_entities_consistently():
+    """라이브러리 이관 뒤 이름·주소·분류 모두 <b> 제거에 더해 HTML 엔터티를 푼다(&amp; → &)."""
     response = {
         **_NAVER_RESPONSE,
-        "items": [{**_NAVER_RESPONSE["items"][0], "title": "<b>감천</b> 커피&amp;베이커리"}],
+        "items": [{
+            **_NAVER_RESPONSE["items"][0],
+            "title": "<b>감천</b> 커피&amp;베이커리",
+            "address": "부산광역시 사하구 감천동 10-1 A&amp;B빌딩",
+            "roadAddress": "부산광역시 사하구 감내2로 1 A&amp;B빌딩",
+            "category": "카페,디저트&gt;베이커리",
+        }],
     }
 
     async with _client_for(lambda request: httpx.Response(200, json=response)) as http:
@@ -187,6 +193,9 @@ async def test_search_naver_local_unescapes_title_entities():
             http, query="감천", client_id="id", client_secret="sec"
         )
     assert hits[0]["name"] == "감천 커피&베이커리"
+    assert hits[0]["address"] == "부산광역시 사하구 감천동 10-1 A&B빌딩"
+    assert hits[0]["road_address"] == "부산광역시 사하구 감내2로 1 A&B빌딩"
+    assert hits[0]["category"] == "카페,디저트>베이커리"
 
 
 @pytest.mark.asyncio

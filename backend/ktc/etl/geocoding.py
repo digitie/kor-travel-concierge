@@ -36,6 +36,7 @@ from placesapi import (
     KakaoLocalClient,
     NaverCloudGeocodeClient,
     PlacesApiError,
+    PlacesApiRateLimitError,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -140,6 +141,15 @@ def normalize_to_wgs84(
 
 
 _T = TypeVar("_T")
+#: Retry-After를 따르되 한 번에 이보다 오래 기다리지 않는다(지오코딩 배치 지연 상한).
+_MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _retryable_rate_limit(exc: PlacesApiError) -> bool:
+    """한도 오류가 아니면 True. 한도 오류는 HTTP 429 + Retry-After일 때만 다시 부를 만하다."""
+    if not isinstance(exc, PlacesApiRateLimitError):
+        return True
+    return exc.http_status == 429 and exc.retry_after is not None
 
 
 async def request_with_backoff(
@@ -154,6 +164,10 @@ async def request_with_backoff(
     `send`는 `placesapi` 클라이언트 호출이다. 재시도 대상은 `placesapi.TRANSIENT_ERRORS`
     (`PlacesApiRateLimitError`·`PlacesApiServerError`·`PlacesApiNetworkError`)이고, 횟수를 다
     쓰면 마지막 예외를 그대로 올린다. 그 밖의 오류(인증·잘못된 요청·파싱/형식 변경)는 즉시 올린다.
+
+    한도 오류는 **HTTP 429이고 `Retry-After`가 있을 때만** 다시 부른다(그 이상 기다린다). 일일
+    쿼터(Kakao -10이 HTTP 400으로, Naver 010)나 대기 시간을 알려 주지 않은 한도는 몇 초 뒤 다시
+    불러도 같으므로 예전처럼 즉시 포기한다.
     """
     attempt = 0
     while True:
@@ -162,10 +176,13 @@ async def request_with_backoff(
                 async with semaphore:
                     return await send()
             return await send()
-        except TRANSIENT_ERRORS:
-            if attempt >= max_retries:
+        except TRANSIENT_ERRORS as exc:
+            if attempt >= max_retries or not _retryable_rate_limit(exc):
                 raise
+            retry_after = exc.retry_after
         delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
+        if retry_after is not None:
+            delay = max(delay, min(retry_after, _MAX_RETRY_AFTER_SECONDS))
         await asyncio.sleep(delay)
         attempt += 1
 

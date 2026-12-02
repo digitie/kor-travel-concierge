@@ -246,13 +246,13 @@ async def test_vworld_reverse_errors_return_none_addresses():
     }
 
 
-async def test_backoff_retries_on_429():
+async def test_backoff_retries_on_429_with_retry_after():
     calls = {"n": 0}
 
     async def send():
         calls["n"] += 1
         if calls["n"] < 3:
-            raise PlacesApiRateLimitError("429", http_status=429)
+            raise PlacesApiRateLimitError("429", http_status=429, retry_after=0.0)
         return "ok"
 
     assert await request_with_backoff(send, max_retries=5, base_delay=0.0) == "ok"
@@ -270,12 +270,52 @@ async def test_backoff_retries_on_5xx_and_network():
     assert await request_with_backoff(send, max_retries=2, base_delay=0.0) == "ok"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        # Kakao 일일 쿼터: HTTP 400 본문 코드 -10
+        PlacesApiRateLimitError("kakao HTTP 400 -10", code="-10", http_status=400),
+        # Naver 010(사용 한도 초과): 429지만 Retry-After 없음
+        PlacesApiRateLimitError("naver HTTP 429 010", code="010", http_status=429),
+    ],
+)
+async def test_backoff_does_not_retry_daily_quota(error):
+    calls = {"n": 0}
+
+    async def send():
+        calls["n"] += 1
+        raise error
+
+    with pytest.raises(PlacesApiRateLimitError):
+        await request_with_backoff(send, max_retries=3, base_delay=0.0)
+    assert calls["n"] == 1
+
+
+async def test_backoff_waits_at_least_retry_after(monkeypatch):
+    slept: list[float] = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(geocoding.asyncio, "sleep", fake_sleep)
+    calls = {"n": 0}
+
+    async def send():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PlacesApiRateLimitError("429", http_status=429, retry_after=7.0)
+        return "ok"
+
+    assert await request_with_backoff(send, max_retries=2, base_delay=0.0) == "ok"
+    assert slept == [7.0]
+
+
 async def test_backoff_gives_up_after_max():
     calls = {"n": 0}
 
     async def send():
         calls["n"] += 1
-        raise PlacesApiRateLimitError("429", http_status=429)
+        raise PlacesApiRateLimitError("429", http_status=429, retry_after=0.0)
 
     with pytest.raises(PlacesApiRateLimitError):
         await request_with_backoff(send, max_retries=2, base_delay=0.0)

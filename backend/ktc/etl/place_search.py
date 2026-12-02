@@ -150,7 +150,8 @@ async def search_naver_local(
 ) -> list[dict[str, Any]]:
     """Naver Developers 지역 검색 결과를 후보로 변환한다.
 
-    이름은 라이브러리가 title의 `<b>` 강조 태그를 지우고 HTML 엔터티(`&amp;` 등)를 푼 값이다.
+    이름·주소(지번·도로명)·분류는 라이브러리가 `<b>` 강조 태그를 지우고 HTML 엔터티(`&amp;` 등)를
+    푼 값이다(네이버 검색 API는 문자열을 HTML로 보낸다).
     좌표는 mapx/mapy(현재 WGS84×10⁷, 이전 형식 KATEC도 판별해 변환)를 WGS84 위경도로 바꾼 값이다.
     원천 제한상 `max_results`는 1~5다.
     """

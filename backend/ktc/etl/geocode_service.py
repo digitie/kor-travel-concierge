@@ -58,6 +58,10 @@ from ktc.services import feature_export_service, place_service
 
 logger = logging.getLogger(__name__)
 
+#: 이 프로세스에서 인증 실패를 이미 ERROR로 알린 provider. 키가 죽어 있으면 후보마다 같은 401이
+#: 나므로 첫 번째만 ERROR로, 나머지는 DEBUG로 남긴다(지표는 매번 센다).
+_auth_failure_reported: set[str] = set()
+
 _CANDIDATE_XMIN = literal_column(
     "extracted_place_candidates.xmin::text::bigint",
     type_=BigInteger,
@@ -404,7 +408,9 @@ async def _secondary_results(
     예전에는 모든 예외를 조용히 빈 후보로 바꿔, NCP 키가 Maps Geocoding 인증에 실패(401)해도
     운영에서 아무도 몰랐다(2026-12-02 발견). 이제 실패마다 `ktc_geocode_provider_errors`
     지표를 올리고, 인증·키 설정 실패와 원천 형식 변경은 사람이 고쳐야 하므로 ERROR로, 그 밖
-    (한도·일시 장애)은 WARNING으로 남긴다. 결과(빈 후보 → 다른 provider로 계속)는 그대로다.
+    (한도·일시 장애)은 WARNING으로 남긴다. 인증 실패는 provider마다 프로세스에서 처음 한 번만
+    ERROR, 이후는 DEBUG다(죽은 키가 배치 전체에 같은 ERROR를 쏟지 않게). 결과(빈 후보 → 다른
+    provider로 계속)는 그대로다.
     라이브러리 예외 메시지에는 키가 없다(라이브러리가 지운다).
     """
     try:
@@ -412,7 +418,13 @@ async def _secondary_results(
     except Exception as exc:
         kind = _provider_error_kind(exc)
         telemetry.GEOCODE_PROVIDER_ERRORS.labels(provider=provider, kind=kind).inc()
-        level = logging.ERROR if kind in ("auth", "schema_drift") else logging.WARNING
+        if kind == "auth":
+            level = logging.DEBUG if provider in _auth_failure_reported else logging.ERROR
+            _auth_failure_reported.add(provider)
+        elif kind == "schema_drift":
+            level = logging.ERROR
+        else:
+            level = logging.WARNING
         logger.log(
             level,
             "지오코딩 보조 provider 실패 — 빈 후보로 계속 (provider=%s, kind=%s, error=%s: %s)",
