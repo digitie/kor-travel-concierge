@@ -5,6 +5,13 @@ from __future__ import annotations
 import httpx
 import pytest
 import pytest_asyncio
+from placesapi import (
+    PlacesApiAuthError,
+    PlacesApiBadRequestError,
+    PlacesApiRateLimitError,
+    PlacesApiServerError,
+    PlacesApiTimeoutError,
+)
 
 from ktc.etl import geocoding
 from ktc.etl.geocoding import (
@@ -18,42 +25,88 @@ from ktc.etl.geocoding import (
     reverse_with_vworld,
 )
 
+# Kakao 표본은 원천의 실제 키 집합을 따른다 — python-places-api가 키가 모든 행에서
+# 사라지면 형식 변경(PlacesApiSchemaDriftError)으로 본다.
+def _kakao_jibun(name: str, x: str, y: str) -> dict:
+    return {
+        "address_name": name, "region_1depth_name": "", "region_2depth_name": "",
+        "region_3depth_name": "", "h_code": "", "b_code": "", "mountain_yn": "N",
+        "main_address_no": "", "sub_address_no": "", "x": x, "y": y,
+    }
+
+
+def _kakao_road(name: str, x: str, y: str) -> dict:
+    return {
+        "address_name": name, "region_1depth_name": "", "region_2depth_name": "",
+        "region_3depth_name": "", "road_name": "", "underground_yn": "N",
+        "main_building_no": "", "sub_building_no": "", "building_name": "",
+        "zone_no": "", "x": x, "y": y,
+    }
+
+
+def _kakao_meta(count: int) -> dict:
+    return {"total_count": count, "pageable_count": count, "is_end": True}
+
+
 _KAKAO_SINGLE = {
     "documents": [
         {
             "address_name": "부산 해운대구 우동",
+            "address_type": "REGION_ADDR",
             "x": "129.1604",
             "y": "35.1587",
-            "road_address": {"address_name": "부산 해운대구 해운대해변로 264"},
-            "address": {"address_name": "부산 해운대구 우동 1411"},
+            "road_address": _kakao_road("부산 해운대구 해운대해변로 264", "129.1604", "35.1587"),
+            "address": _kakao_jibun("부산 해운대구 우동 1411", "129.1604", "35.1587"),
         }
     ],
-    "meta": {"total_count": 1},
+    "meta": _kakao_meta(1),
 }
 
 _KAKAO_MULTI = {
     "documents": [
-        {"address_name": "중앙로 A", "x": "129.10", "y": "35.10",
-         "road_address": None, "address": {"address_name": "중앙로 A"}},
-        {"address_name": "중앙로 B", "x": "127.00", "y": "37.50",
-         "road_address": None, "address": {"address_name": "중앙로 B"}},
+        {"address_name": "중앙로 A", "address_type": "REGION_ADDR", "x": "129.10", "y": "35.10",
+         "road_address": None, "address": _kakao_jibun("중앙로 A", "129.10", "35.10")},
+        {"address_name": "중앙로 B", "address_type": "REGION_ADDR", "x": "127.00", "y": "37.50",
+         "road_address": None, "address": _kakao_jibun("중앙로 B", "127.00", "37.50")},
     ],
-    "meta": {"total_count": 2},
+    "meta": _kakao_meta(2),
 }
 
 _KAKAO_KEYWORD = {
     "documents": [
         {
+            "id": "26338954",
             "place_name": "카카오프렌즈 코엑스점",
             "category_name": "가정,생활 > 문구,팬시 > 캐릭터상품",
+            "category_group_code": "",
             "category_group_name": "생활,편의",
+            "phone": "02-6002-1880",
             "address_name": "서울 강남구 삼성동 159",
             "road_address_name": "서울 강남구 영동대로 513",
             "x": "127.05902969025047",
             "y": "37.51207412593136",
+            "place_url": "http://place.map.kakao.com/26338954",
+            "distance": "",
         }
     ],
-    "meta": {"total_count": 1},
+    "meta": {**_kakao_meta(1), "same_name": None},
+}
+
+_NAVER_GEOCODE = {
+    "status": "OK",
+    "meta": {"totalCount": 1, "page": 1, "count": 1},
+    "addresses": [
+        {
+            "roadAddress": "경기도 성남시 분당구 불정로 6",
+            "jibunAddress": "경기도 성남시 분당구 정자동 178-1",
+            "englishAddress": "6, Buljeong-ro, Bundang-gu, Seongnam-si, Gyeonggi-do",
+            "addressElements": [],
+            "x": "127.1054328",
+            "y": "37.3595963",
+            "distance": 0.0,
+        }
+    ],
+    "errorMessage": "",
 }
 
 
@@ -84,7 +137,7 @@ async def test_kakao_keyword_search_used_when_address_has_no_result():
         seen_paths.append(request.url.path)
         assert request.headers["Authorization"].startswith("KakaoAK ")
         if request.url.path.endswith("/address.json"):
-            return httpx.Response(200, json={"documents": [], "meta": {"total_count": 0}})
+            return httpx.Response(200, json={"documents": [], "meta": _kakao_meta(0)})
         assert request.url.path.endswith("/keyword.json")
         assert request.url.params["query"] == "카카오프렌즈 코엑스점"
         return httpx.Response(200, json=_KAKAO_KEYWORD)
@@ -199,34 +252,72 @@ async def test_backoff_retries_on_429():
     async def send():
         calls["n"] += 1
         if calls["n"] < 3:
-            return httpx.Response(429)
-        return httpx.Response(200, json={"ok": True})
+            raise PlacesApiRateLimitError("429", http_status=429)
+        return "ok"
 
-    resp = await request_with_backoff(send, max_retries=5, base_delay=0.0)
-    assert resp.status_code == 200
+    assert await request_with_backoff(send, max_retries=5, base_delay=0.0) == "ok"
     assert calls["n"] == 3
 
 
-async def test_backoff_retries_on_5xx():
+async def test_backoff_retries_on_5xx_and_network():
+    errors = [PlacesApiServerError("503", http_status=503), PlacesApiTimeoutError("t")]
+
+    async def send():
+        if errors:
+            raise errors.pop(0)
+        return "ok"
+
+    assert await request_with_backoff(send, max_retries=2, base_delay=0.0) == "ok"
+
+
+async def test_backoff_gives_up_after_max():
     calls = {"n": 0}
 
     async def send():
         calls["n"] += 1
-        if calls["n"] < 2:
-            return httpx.Response(503)
-        return httpx.Response(200, json={"ok": True})
+        raise PlacesApiRateLimitError("429", http_status=429)
 
-    resp = await request_with_backoff(send, max_retries=2, base_delay=0.0)
-    assert resp.status_code == 200
-    assert calls["n"] == 2
+    with pytest.raises(PlacesApiRateLimitError):
+        await request_with_backoff(send, max_retries=2, base_delay=0.0)
+    assert calls["n"] == 3
 
 
-async def test_backoff_gives_up_after_max():
+async def test_backoff_does_not_retry_permanent_errors():
+    calls = {"n": 0}
+
     async def send():
-        return httpx.Response(429)
+        calls["n"] += 1
+        raise PlacesApiAuthError("401", http_status=401)
 
-    resp = await request_with_backoff(send, max_retries=2, base_delay=0.0)
-    assert resp.status_code == 429
+    with pytest.raises(PlacesApiAuthError):
+        await request_with_backoff(send, max_retries=3, base_delay=0.0)
+    assert calls["n"] == 1
+
+
+async def test_naver_geocoder_parses_and_rejects_body_error():
+    responses = [
+        httpx.Response(200, json=_NAVER_GEOCODE),
+        httpx.Response(200, json={"status": "INVALID_REQUEST", "meta": {}, "addresses": [],
+                                  "errorMessage": "query is INVALID"}),
+    ]
+
+    def handler(request):
+        assert request.url.path == "/map-geocode/v2/geocode"
+        assert request.headers["X-NCP-APIGW-API-KEY-ID"] == "id"
+        assert request.headers["X-NCP-APIGW-API-KEY"] == "secret"
+        return responses.pop(0)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        geo = NaverGeocoder("id", "secret", http, base_delay=0.0)
+        (candidate,) = await geo.geocode("불정로 6")
+        # 예전에는 200 본문 오류를 빈 결과로 삼켰다. 이제 오류로 올리고
+        # geocode_service가 빈 후보로 다룬다.
+        with pytest.raises(PlacesApiBadRequestError):
+            await geo.geocode("???")
+    assert (candidate.longitude, candidate.latitude) == (127.1054328, 37.3595963)
+    assert candidate.road_address == "경기도 성남시 분당구 불정로 6"
+    assert candidate.official_address == "경기도 성남시 분당구 정자동 178-1"
+    assert candidate.source == "naver"
 
 
 def test_evaluate_no_result():

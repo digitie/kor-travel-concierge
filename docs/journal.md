@@ -1,3 +1,11 @@
+## 2026-12-02 — 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관 (T-213)
+
+- 새 라이브러리 `python-places-api`(import `placesapi`, digitie/python-places-api#1)가 Kakao 로컬·네이버 지역 검색·NCP Geocoding·Google Places Text Search의 HTTP·엄격 파싱·형식 변경 감지·타입 예외(키 마스킹, `Retry-After`)를 맡는다. concierge에는 후보 dict 변환·백오프·캐시·평가 정책만 남는다.
+- `place_search.py`: 세 provider 함수의 이름·인자·반환 dict 계약 그대로. Google 요청은 같은 field mask(Pro SKU)로, `maxResultCount` 대신 같은 뜻의 `pageSize`를 보낸다. 오류는 `httpx.HTTPStatusError` 대신 `placesapi.PlacesApi*Error`이고 `/place-search`의 `errors.<provider>` 메시지가 `google HTTP 403 PERMISSION_DENIED: … (reason: …)` 형태가 된다.
+- `geocoding.py`: `KakaoGeocoder`·`NaverGeocoder` 공개 모양과 캐시 key(`ADDRESS_URL`·`KEYWORD_URL` 문자열) 그대로 — 기존 `geocode_cache` 행이 계속 맞는다. `request_with_backoff`는 응답 대신 라이브러리 호출을 받아 `placesapi.TRANSIENT_ERRORS`(한도·5xx·네트워크)만 재시도한다(라이브러리 자체 재시도는 끔). `classify_geocode_exception`이 라이브러리 예외를 분류한다.
+- 값 의미 변화: (1) 네이버 이름이 `<b>` 제거에 더해 HTML 엔터티를 푼다(`&amp;`→`&`). (2) 빈 문자열(`""`)이던 주소·분류가 None(Kakao `address_name`, Kakao 키워드 `place_name`·분류). (3) NCP Geocoding 200 본문 `status`가 `OK`가 아니면 빈 결과가 아니라 오류(`geocode_service`는 예전처럼 빈 후보로 다룸). (4) 좌표가 빈 Kakao/NCP 문서는 호출 전체 실패 대신 그 후보만 뺀다. (5) 원천 키가 모든 행에서 사라지면 빈 결과가 아니라 `PlacesApiSchemaDriftError`. 좌표 값·정밀도는 그대로(네이버 `mapx/1e7` 계산이 비트 단위로 같음 — 라이브러리 시험으로 고정).
+- 시험: 표본 응답을 원천의 실제 키 집합으로 바꿨다(형식 변경 검사가 키 부재를 실패로 봄). 대상 4파일 62 통과(PostGIS 캐시 시험 포함, 건너뜀 0).
+
 ## 2026-11-26 — T-212 수정 이미지 재배포·live e2e 91/91
 
 - #291 merge `e188c45`의 frontend를 WSL에서 지도 키 없이 빌드한 `kor-travel-concierge-ui:runtimekey-e188c45bca05`(`sha256:ad4bb339…`)을 n150에 load(layer digest 일치)하고, Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_IMAGE` 한 줄만 lock 아래 바꾼 뒤(바뀐 줄 1, inode·mode 유지) concierge만 freeze→drain→`activate-concierge`→unfreeze. Manager(`0fc669c`)는 그대로.

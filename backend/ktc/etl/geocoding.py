@@ -5,13 +5,16 @@
 - VWorld API: `python-vworld-api`의 `VworldClient` 직접 호출
 - Kakao Local API: VWorld 미매칭 시 주소 검색 후 키워드 장소 검색 보조
 - Naver API: 모호한 결과 보조 검증
-- 좌표는 `pyproj` `always_xy=True`로 WGS84(EPSG:4326) 경도/위도 순서 정규화
-- 429 응답은 지수 백오프 + 지터로 재시도, 동시성은 Semaphore로 상한
+- Kakao·Naver(NCP) HTTP 호출·응답 파싱(형식 변경 감지 포함)은 `python-places-api`(`placesapi`)
+  클라이언트가 맡는다. 좌표는 라이브러리가 WGS84 경도/위도로 돌려준다.
+- 한도·5xx·네트워크 오류(`placesapi.TRANSIENT_ERRORS`)는 지수 백오프 + 지터로 재시도, 동시성은
+  Semaphore로 상한(라이브러리 자체 재시도는 끈 채로 이 정책 하나만 쓴다)
 
 지오코딩 실패·후보 과다·낮은 신뢰도는 자동 확정하지 않고 `needs_review`로 남긴다
 (`docs/architecture.md` 4.5, ADR-16).
 
-HTTP 호출은 `httpx.AsyncClient`를 주입받아 테스트에서 `MockTransport`로 대체한다.
+HTTP 호출은 `httpx.AsyncClient`를 주입받아(라이브러리 클라이언트에 전달) 테스트에서
+`MockTransport`로 대체한다.
 """
 
 from __future__ import annotations
@@ -25,9 +28,15 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
+from placesapi import (
+    TRANSIENT_ERRORS,
+    KakaoLocalClient,
+    NaverCloudGeocodeClient,
+    PlacesApiError,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from vworld import VworldClient, VworldError, VworldNoDataError
@@ -130,31 +139,32 @@ def normalize_to_wgs84(
 # --- 429 백오프 / 동시성 ---
 
 
+_T = TypeVar("_T")
+
+
 async def request_with_backoff(
-    send: Callable[[], Awaitable[httpx.Response]],
+    send: Callable[[], Awaitable[_T]],
     *,
     max_retries: int = 3,
     base_delay: float = 0.5,
     semaphore: asyncio.Semaphore | None = None,
-) -> httpx.Response:
-    """429/5xx/네트워크 오류에 지수 백오프 + 지터를 적용해 재시도한다."""
+) -> _T:
+    """한도(429·원천 한도 코드)/5xx/네트워크 오류에 지수 백오프 + 지터를 적용해 재시도한다.
+
+    `send`는 `placesapi` 클라이언트 호출이다. 재시도 대상은 `placesapi.TRANSIENT_ERRORS`
+    (`PlacesApiRateLimitError`·`PlacesApiServerError`·`PlacesApiNetworkError`)이고, 횟수를 다
+    쓰면 마지막 예외를 그대로 올린다. 그 밖의 오류(인증·잘못된 요청·파싱/형식 변경)는 즉시 올린다.
+    """
     attempt = 0
     while True:
         try:
             if semaphore is not None:
                 async with semaphore:
-                    resp = await send()
-            else:
-                resp = await send()
-        except httpx.HTTPError:
+                    return await send()
+            return await send()
+        except TRANSIENT_ERRORS:
             if attempt >= max_retries:
                 raise
-            delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
-            await asyncio.sleep(delay)
-            attempt += 1
-            continue
-        if resp.status_code not in {429, 500, 502, 503, 504} or attempt >= max_retries:
-            return resp
         delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
         await asyncio.sleep(delay)
         attempt += 1
@@ -304,6 +314,12 @@ def classify_geocode_exception(exc: BaseException) -> GeocodeResponseClass:
     429·5xx·타임아웃·네트워크 오류 = transient(재시도 가능), 그 외 4xx(인증/무효) =
     permanent. 어느 쪽도 캐시하지 않으므로(성공만 저장) 이 분류는 진단·테스트용이다.
     """
+    if isinstance(exc, PlacesApiError):
+        # 라이브러리가 한도·5xx·네트워크를 TRANSIENT_ERRORS로 묶는다. 인증·잘못된 요청·
+        # 파싱(형식 변경 포함)은 같은 요청을 다시 보내도 같으므로 permanent다.
+        if isinstance(exc, TRANSIENT_ERRORS):
+            return GeocodeResponseClass.TRANSIENT_ERROR
+        return GeocodeResponseClass.PERMANENT_ERROR
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         if status == 429 or 500 <= status < 600:
@@ -522,6 +538,8 @@ async def run_with_geocode_cache(
 
 
 class KakaoGeocoder:
+    # 캐시 key의 endpoint 구분자다(호출은 placesapi.KakaoLocalClient가 한다). 값을 바꾸면
+    # 기존 geocode_cache 행이 전부 miss가 되므로 그대로 둔다.
     ADDRESS_URL = "https://dapi.kakao.com/v2/local/search/address.json"
     KEYWORD_URL = "https://dapi.kakao.com/v2/local/search/keyword.json"
     # provider policy allowlist 키. 주소·키워드 두 endpoint 모두 같은 provider로 묶고
@@ -537,8 +555,8 @@ class KakaoGeocoder:
         force_refresh: bool = False,
         **backoff,
     ):
-        self._key = api_key
-        self._client = http_client
+        # 재시도는 request_with_backoff 한 곳에서만 한다(라이브러리 max_retries=0 기본).
+        self._kakao = KakaoLocalClient(api_key, http_client=http_client)
         self._backoff = backoff
         # cache=None이면 캐시 완전 미개입(기존 동작). VWorld/Naver는 애초에 이 클래스를 쓰지 않는다.
         self._cache = cache
@@ -556,32 +574,22 @@ class KakaoGeocoder:
         params: dict[str, Any] = {"query": address}
 
         async def fetch() -> list[GeocodeCandidate]:
-            async def send() -> httpx.Response:
-                return await self._client.get(
-                    self.ADDRESS_URL,
-                    params=params,
-                    headers={"Authorization": f"KakaoAK {self._key}"},
+            page = await request_with_backoff(
+                lambda: self._kakao.search_address(address), **self._backoff
+            )
+            return [
+                GeocodeCandidate(
+                    latitude=d.y,
+                    longitude=d.x,
+                    place_name=d.address_name,
+                    road_address=d.road_address.address_name if d.road_address else None,
+                    official_address=d.address.address_name if d.address else None,
+                    source="kakao",
                 )
-
-            resp = await request_with_backoff(send, **self._backoff)
-            resp.raise_for_status()
-            docs = resp.json().get("documents", [])
-            out: list[GeocodeCandidate] = []
-            for d in docs:
-                lng, lat = normalize_to_wgs84(float(d["x"]), float(d["y"]))
-                road = (d.get("road_address") or {}).get("address_name")
-                jibun = (d.get("address") or {}).get("address_name")
-                out.append(
-                    GeocodeCandidate(
-                        latitude=lat,
-                        longitude=lng,
-                        place_name=d.get("address_name"),
-                        road_address=road,
-                        official_address=jibun,
-                        source="kakao",
-                    )
-                )
-            return out
+                for d in page.documents
+                # 좌표가 빈 문서는 후보가 될 수 없다(예전에는 float("")로 호출 전체가 실패했다).
+                if d.x is not None and d.y is not None
+            ]
 
         return await run_with_geocode_cache(
             self._cache,
@@ -606,6 +614,7 @@ class KakaoGeocoder:
         sort: str = "accuracy",
     ) -> list[GeocodeCandidate]:
         """Kakao Local의 키워드 장소 검색 결과를 내부 후보로 변환한다."""
+        page_no = page
 
         params: dict[str, str | int | float] = {
             "query": query,
@@ -625,31 +634,33 @@ class KakaoGeocoder:
             params["rect"] = rect
 
         async def fetch() -> list[GeocodeCandidate]:
-            async def send() -> httpx.Response:
-                return await self._client.get(
-                    self.KEYWORD_URL,
-                    params=params,
-                    headers={"Authorization": f"KakaoAK {self._key}"},
+            result = await request_with_backoff(
+                lambda: self._kakao.search_keyword(
+                    query,
+                    category_group_code=category_group_code or None,
+                    x=x,
+                    y=y,
+                    radius=radius,
+                    rect=rect or None,
+                    page=page_no,
+                    size=size,
+                    sort=sort,
+                ),
+                **self._backoff,
+            )
+            return [
+                GeocodeCandidate(
+                    latitude=d.y,
+                    longitude=d.x,
+                    place_name=d.place_name,
+                    road_address=d.road_address_name,
+                    official_address=d.address_name,
+                    category=d.category_name or d.category_group_name,
+                    source="kakao_keyword",
                 )
-
-            resp = await request_with_backoff(send, **self._backoff)
-            resp.raise_for_status()
-            docs = resp.json().get("documents", [])
-            out: list[GeocodeCandidate] = []
-            for d in docs:
-                lng, lat = normalize_to_wgs84(float(d["x"]), float(d["y"]))
-                out.append(
-                    GeocodeCandidate(
-                        latitude=lat,
-                        longitude=lng,
-                        place_name=d.get("place_name"),
-                        road_address=d.get("road_address_name") or None,
-                        official_address=d.get("address_name") or None,
-                        category=d.get("category_name") or d.get("category_group_name"),
-                        source="kakao_keyword",
-                    )
-                )
-            return out
+                for d in result.documents
+                if d.x is not None and d.y is not None
+            ]
 
         return await run_with_geocode_cache(
             self._cache,
@@ -662,43 +673,31 @@ class KakaoGeocoder:
 
 
 class NaverGeocoder:
-    URL = "https://naveropenapi.apigw.ntruss.com/map-geocode/v2/geocode"
+    """NCP Maps Geocoding 보조 검증(호출은 placesapi.NaverCloudGeocodeClient)."""
 
     def __init__(
         self, client_id: str, client_secret: str, http_client: httpx.AsyncClient, **backoff
     ):
-        self._id = client_id
-        self._secret = client_secret
-        self._client = http_client
+        self._ncp = NaverCloudGeocodeClient(client_id, client_secret, http_client=http_client)
         self._backoff = backoff
 
     async def geocode(self, address: str) -> list[GeocodeCandidate]:
-        async def send() -> httpx.Response:
-            return await self._client.get(
-                self.URL,
-                params={"query": address},
-                headers={
-                    "X-NCP-APIGW-API-KEY-ID": self._id,
-                    "X-NCP-APIGW-API-KEY": self._secret,
-                },
+        # 본문 status가 OK가 아니면(INVALID_REQUEST 등) 라이브러리가 오류를 낸다 — 예전처럼
+        # 빈 결과로 삼키지 않는다. 호출부(geocode_service)는 예외를 빈 후보로 다룬다.
+        page = await request_with_backoff(
+            lambda: self._ncp.geocode_page(address), **self._backoff
+        )
+        return [
+            GeocodeCandidate(
+                latitude=a.y,
+                longitude=a.x,
+                road_address=a.road_address,
+                official_address=a.jibun_address,
+                source="naver",
             )
-
-        resp = await request_with_backoff(send, **self._backoff)
-        resp.raise_for_status()
-        addrs = resp.json().get("addresses", [])
-        out: list[GeocodeCandidate] = []
-        for a in addrs:
-            lng, lat = normalize_to_wgs84(float(a["x"]), float(a["y"]))
-            out.append(
-                GeocodeCandidate(
-                    latitude=lat,
-                    longitude=lng,
-                    road_address=a.get("roadAddress"),
-                    official_address=a.get("jibunAddress"),
-                    source="naver",
-                )
-            )
-        return out
+            for a in page.addresses
+            if a.x is not None and a.y is not None
+        ]
 
 
 async def geocode_with_vworld(

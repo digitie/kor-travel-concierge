@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 
 import httpx
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from placesapi import PlacesApiAuthError, PlacesApiSchemaDriftError
 
 from ktc.api import routes
 from ktc.core.database import get_repeatable_read_session, get_session
@@ -27,31 +29,46 @@ _GOOGLE_RESPONSE = {
     ]
 }
 
+# provider 응답 표본은 원천의 실제 키 집합을 따른다 — python-places-api가 키가 모든 행에서
+# 사라지면 형식 변경(PlacesApiSchemaDriftError)으로 본다.
 _KAKAO_RESPONSE = {
+    "meta": {"total_count": 1, "pageable_count": 1, "is_end": True},
     "documents": [
         {
             "id": "kakao-gamcheon-123",
             "place_name": "감천문화마을",
+            "category_name": "여행 > 관광,명소",
+            "category_group_code": "AT4",
+            "category_group_name": "관광명소",
+            "phone": "",
             "address_name": "부산 사하구 감천동 산10-2",
             "road_address_name": "부산 사하구 감내2로 203",
             "x": "129.010592",
             "y": "35.097390",
-            "category_name": "여행 > 관광,명소",
+            "place_url": "http://place.map.kakao.com/123",
+            "distance": "",
         }
-    ]
+    ],
 }
 
 _NAVER_RESPONSE = {
+    "lastBuildDate": "Wed, 02 Dec 2026 10:00:00 +0900",
+    "total": 1,
+    "start": 1,
+    "display": 1,
     "items": [
         {
             "title": "<b>감천문화마을</b>",
+            "link": "",
+            "category": "여행,명소>관광지",
+            "description": "",
+            "telephone": "",
             "address": "부산광역시 사하구 감천동 1-14",
             "roadAddress": "부산광역시 사하구 감내2로 203",
             "mapx": "1290104393",
             "mapy": "350986415",
-            "category": "여행,명소>관광지",
         }
-    ]
+    ],
 }
 
 
@@ -64,6 +81,12 @@ async def test_search_google_places_normalizes():
     def handler(request):
         assert request.method == "POST"
         assert "places:searchText" in str(request.url)
+        assert request.headers["X-Goog-FieldMask"] == ",".join(place_search.GOOGLE_FIELD_MASK)
+        assert json.loads(request.content) == {
+            "textQuery": "감천문화마을",
+            "languageCode": "ko",
+            "pageSize": 5,
+        }
         return httpx.Response(200, json=_GOOGLE_RESPONSE)
 
     async with _client_for(handler) as http:
@@ -97,14 +120,15 @@ async def test_search_google_places_error_includes_google_body():
         )
 
     async with _client_for(handler) as http:
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        with pytest.raises(PlacesApiAuthError) as exc_info:
             await place_search.search_google_places(
-                http, query="감천문화마을", api_key="k"
+                http, query="감천문화마을", api_key="secret-google-key"
             )
+    # /place-search의 errors.google에 그대로 실리는 메시지: 상태·이유가 남고 키는 없다.
     message = str(exc_info.value)
-    assert "Google Places 403" in message
-    assert "PERMISSION_DENIED" in message
+    assert "google HTTP 403 PERMISSION_DENIED" in message
     assert "Android client" in message
+    assert "secret-google-key" not in message
 
 
 @pytest.mark.asyncio
@@ -116,6 +140,8 @@ async def test_search_kakao_normalizes_xy():
 
     async with _client_for(handler) as http:
         hits = await place_search.search_kakao(http, query="감천문화마을", api_key="k")
+    assert hits[0]["category"] == "여행 > 관광,명소"
+    assert hits[0]["address"] == "부산 사하구 감천동 산10-2"
     assert hits[0]["provider"] == "kakao"
     assert hits[0]["native_id"] == "kakao-gamcheon-123"
     # x=경도, y=위도
@@ -146,6 +172,34 @@ async def test_search_naver_local_converts_and_strips():
     assert hit["latitude"] == 35.0986415
     assert hit["storage_allowed"] is True
     assert hit["storage_block_reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_search_naver_local_unescapes_title_entities():
+    """라이브러리 이관 뒤 이름은 <b> 제거에 더해 HTML 엔터티도 푼다(&amp; → &)."""
+    response = {
+        **_NAVER_RESPONSE,
+        "items": [{**_NAVER_RESPONSE["items"][0], "title": "<b>감천</b> 커피&amp;베이커리"}],
+    }
+
+    async with _client_for(lambda request: httpx.Response(200, json=response)) as http:
+        hits = await place_search.search_naver_local(
+            http, query="감천", client_id="id", client_secret="sec"
+        )
+    assert hits[0]["name"] == "감천 커피&베이커리"
+
+
+@pytest.mark.asyncio
+async def test_search_kakao_schema_drift_is_an_error_not_empty():
+    """원천이 키 이름을 바꾸면 빈 후보가 아니라 오류다(/place-search가 errors.kakao로 격리)."""
+    document = dict(_KAKAO_RESPONSE["documents"][0])
+    document["placeName"] = document.pop("place_name")
+    response = {**_KAKAO_RESPONSE, "documents": [document]}
+
+    async with _client_for(lambda request: httpx.Response(200, json=response)) as http:
+        with pytest.raises(PlacesApiSchemaDriftError) as exc_info:
+            await place_search.search_kakao(http, query="감천", api_key="k")
+    assert exc_info.value.missing_fields == {"place_name": ("place_name",)}
 
 
 async def test_gemini_place_opinion_parses(monkeypatch):
