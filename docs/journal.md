@@ -7,7 +7,7 @@
 - 시험: 표본 응답을 원천의 실제 키 집합으로 바꿨다(형식 변경 검사가 키 부재를 실패로 봄). 대상 4파일 62 통과(PostGIS 캐시 시험 포함, 건너뜀 0).
 - **운영 NCP 키 죽어 있음(소유자 조치 필요)**: 라이브러리 live 시험(n150, concierge 키)에서 `NAVER_CLIENT_ID`/`NAVER_CLIENT_SECRET`이 NCP Maps Geocoding에 401 errorCode 200("Authentication information are missing")을 받았다(`naveropenapi`·`maps` 두 도메인 모두). `geocode_service`가 모든 예외를 빈 후보로 바꿔 왔으므로 운영의 Naver 보조 검증은 그동안 조용히 아무것도 돌려주지 않았을 가능성이 크다. NCP 콘솔에서 Maps(Geocoding) 이용 신청된 Application 키로 바꿔야 한다.
 - 실패를 숨기지 않게: `geocode_service._secondary_results`가 Kakao·Naver 보조 호출 실패를 예전처럼 빈 후보로 두고 다음 provider로 계속하되, 지표 `ktc_geocode_provider_errors{provider,kind}`를 올리고 인증·키 설정(`auth`)·원천 형식 변경(`schema_drift`)은 ERROR, 한도·일시 장애는 WARNING 로그로 남긴다(키는 라이브러리가 지운 메시지). `provider_evidence_json`·export 모양은 그대로.
-- 라이브러리 고정을 PR #1 새 head `dc8c706`로 옮겼다(NCP 표 미검증 처리 — 키를 바꾼 뒤 live로 검증해야 한다; 적대 리뷰 반영 — 키가 예외 사슬·frame으로 새지 않음, 예외 pickle, 네이버 좌표 0/0·형식 불일치·한국 범위 검사).
+- 라이브러리 고정: digitie/python-places-api#1 **머지된 main `2863c2b`**(PR 마지막 head `dc8c706`과 같은 트리 — NCP 표 미검증 처리 — 키를 바꾼 뒤 live로 검증해야 한다; 적대 리뷰 반영 — 키가 예외 사슬·frame으로 새지 않음, 예외 pickle, 네이버 좌표 0/0·형식 불일치·한국 범위 검사).
 - 적대 리뷰 반영: (1) 한도 오류는 HTTP 429 + `Retry-After`일 때만 재시도하고 그만큼 기다린다(최대 30초). 일일 쿼터(Kakao -10이 HTTP 400으로, Naver 010)와 대기 시간 없는 한도는 즉시 포기. (2) 인증 실패 ERROR 로그는 provider마다 프로세스에서 처음 한 번만, 이후 DEBUG(지표는 매번).
 
 ## 2026-11-26 — T-212 수정 이미지 재배포·live e2e 91/91
