@@ -69,7 +69,11 @@ Manager의 `KOR_TRAVEL_CONCIERGE_REPO_DIR`는 owner-only 600/700 mode를 유지�
 
 ## 메모리와 실행 상한
 
-code server는 2GiB, location 동시 실행은 2개, job마다 1개, multiprocess step은 1개다.
+code server는 2GiB, location 동시 실행은 2개, job마다 1개다. job은 모두 op 하나이고 in-process executor라
+run 하나가 프로세스 하나다(T-214 — 예전 `multiprocess_executor(max_concurrent=1)`은 step마다 자식 프로세스를
+하나 더 띄워 location import를 반복했다). 유지보수 op의 일시 오류 재시도 대기는 op 안에서 한다(`retry_in_op`).
+dispatch sensor는 30초, 유지보수 sensor는 60초, 회수 sensor는 60초(Common 고정)마다 돈다. source scan은 할 일
+(due 대상·DISCOVERED 백로그)이 있을 때만 run을 띄운다.
 provider 예약은 호스트 UID의 안전한 private OFD 파일 네 슬롯(각 256MiB)으로 합산 1024MiB를
 넘지 않는다. Whisper는 네 슬롯을 단독 사용하고 captions는 최대 세 개다. 1536MiB high-water에서
 새 claim을 보류한다. 기본 native 상한은 21600초다.
