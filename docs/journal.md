@@ -1,3 +1,11 @@
+## 2026-12-12 — Common heartbeat 고정·code server healthcheck을 heartbeat 파일로 (H1 B, T-219)
+
+- 문제: Dagster code server 이미지 HEALTHCHECK이 30초마다 `python -I -m kortravelcommon.dagster_health 12603`(새 Python + grpc import, x86 1회 약 81.5 ms 자식 CPU)를 띄웠다. 포화 호스트에서 probe 자체가 timeout이 나 건강한 code server를 unhealthy로 만든다.
+- Common 고정: `backend/requirements.txt`·`dagster/requirements.txt`의 `kor-travel-common`을 `f1faf56`(0.1.0.dev2) → `9c2952e01ecdd699a1faee9051d8d7ade8e2138a`(0.1.0.dev6, kor-travel-common PR #111 head — **아직 merge 전**)로 올렸다. #111이 merge되면 그 merge commit으로 다시 고정하고, `psycopg-policy.yml`의 Common 정책 ref도 새 canonical ref가 등록된 Common commit으로 함께 올려야 한다(현 정책 ref `120c749`는 package tree `f1faf56`만 허용).
+- `Dockerfile.python` dagster target: 기본 CMD가 `python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat --probe kortravelcommon.dagster_heartbeat:code_server_probe -- dagster code-server start -h 0.0.0.0 -p 12603 -m ktc.dagster.definitions`가 된다. 같은 프로세스 안 heartbeat 루프가 Manager inline probe와 같은 판정(proxy Check → 자식 ListRepositories, 종류별 시간 문턱으로 PID 1 SIGTERM, 첫 healthy 뒤 고아 run 정리)을 하고 성공할 때만 파일을 갱신한다. HEALTHCHECK은 `["find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]`(신선 0, 낡음·없음 1)이고 interval 30s·timeout 15s·start_period 60s·retries 3은 그대로다.
+- 저장소 compose `dagster-code-server`는 command/healthcheck을 두지 않아 이미지 기본값을 쓰고 `init: true`가 이미 있어 PID 1 SIGTERM이 tini → `restart: unless-stopped`로 이어진다. 운영 정의는 Manager compose가 덮어쓰므로 운영 전환은 Manager PR에서 한다.
+- 시험: `backend/tests/test_dagster_heartbeat_contract.py` — 두 requirements의 같은 Common commit, 이미지 CMD·HEALTHCHECK argv, 선언된 find argv의 신선/낡음/없음 판정.
+
 ## 2026-12-02 — 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관 (T-213)
 
 - 새 라이브러리 `python-places-api`(import `placesapi`, digitie/python-places-api#1)가 Kakao 로컬·네이버 지역 검색·NCP Geocoding·Google Places Text Search의 HTTP·엄격 파싱·형식 변경 감지·타입 예외(키 마스킹, `Retry-After`)를 맡는다. concierge에는 후보 dict 변환·백오프·캐시·평가 정책만 남는다.

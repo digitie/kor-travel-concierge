@@ -62,8 +62,11 @@ ENV DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS=600
 ENV DAGSTER_HOME=/opt/dagster/dagster_home
 USER concierge
 WORKDIR /app
+# 점검마다 Python+grpc를 새로 띄우지 않는다(H1): code server 프로세스 안 heartbeat 루프가 proxy Check와
+# 자식 ListRepositories를 돌고(Manager inline probe와 같은 판정·고아 run 정리·장기 실패 시 PID 1 종료)
+# 성공할 때만 /tmp/kt-heartbeat를 갱신한다. Docker는 GNU find로 파일 신선도(2분)만 본다.
 HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
-    CMD python -I -m kortravelcommon.dagster_health 12603
-CMD ["dagster", "code-server", "start", "-h", "0.0.0.0", "-p", "12603", "-m", "ktc.dagster.definitions"]
+    CMD ["find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+CMD ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat", "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--", "dagster", "code-server", "start", "-h", "0.0.0.0", "-p", "12603", "-m", "ktc.dagster.definitions"]
 
 FROM runtime AS api
