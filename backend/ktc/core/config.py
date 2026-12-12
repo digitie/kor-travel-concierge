@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     # 운영 콘솔 실시간 채널 `WS /api/v1/admin/ops/live`의 `Origin` 허용 목록(관리자 화면 origin, 쉼표 구분). Manager가
     # registry `ops_console` 블록에서 파생해 주입한다(env 이름은 다섯 앱 공통 `KT_OPS_*`). 비면 실시간 채널을 열지 않는다.
     KT_OPS_LIVE_ALLOWED_ORIGINS: str = ""
+    # 실시간 채널 1회용 ticket 서명 비밀 — Next BFF(발급)와 API(검증)가 함께 갖는다(32바이트 이상, 관리자 proxy 비밀과
+    # 따로). 쉼표로 여럿을 주면 첫째로 서명하고 모두로 검증한다(교체). 비거나 짧으면 실시간 채널을 열지 않는다.
+    KTC_OPS_LIVE_TICKET_SECRET: str = ""
     # Dagster 브리지(공용 webserver에서 concierge code location의 run·step 변화를 원장으로). API 프로세스가 leader다.
     KTC_OPS_DAGSTER_BRIDGE_ENABLED: bool = True
 

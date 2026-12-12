@@ -6,9 +6,10 @@ ADR-022. 프리미티브는 common `kortravelcommon.ops.live`·`dagster_bridge`�
 - **인증**: REST(`capabilities`·`live/events` polling 대체)는 기존 관리자 API와 같은 `require_admin_proxy`(BFF 전용).
   WS `live`는 쿠키·proxy 비밀이 아니라 BFF가 발급한 30초 1회용 ticket(`Sec-WebSocket-Protocol`)과 서버 `Origin`
   허용 목록으로만 연다. 브라우저가 API origin에 직접 붙는다(설계 Q1). ticket은 API가 발급하지 않는다(세션이 BFF에 있다).
-- **ticket 키**: 새 비밀을 두지 않고 BFF·API가 이미 공유하는 `KTC_ADMIN_PROXY_SECRET`에서 용도를 분리해 파생한다
-  (`HMAC-SHA256(secret, "kor-travel-concierge/ops-live-ticket/v1")`) — BFF도 같은 식으로 만든다. 비밀이나 허용
-  origin이 비어 있으면 실시간 채널을 열지 않는다(capability에서 `live`가 빠진다).
+- **ticket 키**: BFF와 API가 공유하는 전용 비밀 `KTC_OPS_LIVE_TICKET_SECRET`(32바이트 이상, 설계 §5.2·§13.2 —
+  관리자 proxy 비밀과 따로다. ticket은 브라우저에 보이므로 그 서명 키가 관리자 쓰기 경계 비밀과 엮이면 안 된다).
+  쉼표로 여럿을 주면 첫째로 서명하고 모두로 검증한다(교체). 비밀이 짧거나 허용 origin이 없으면 실시간 채널을
+  열지 않는다(capability에서 `live`가 빠진다).
 - **topic**: 실제로 내는 것만 등록한다 — `dagster.run`·`dagster.step`(브리지), `log.tail`(`ops_log`),
   `x.concierge.crawl_run`(작업 큐 상태, `crawl_runs` trigger — migration 0034).
 - **브리지**: 공용 Dagster webserver에서 concierge code location만 읽는다. API 프로세스 하나라 leader도 그 프로세스다.
@@ -18,12 +19,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
-import hmac
 import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -40,7 +40,6 @@ from ktc.core.security import require_admin_proxy
 
 OPS_PREFIX = "/api/v1/admin/ops"
 AUDIENCE = "concierge-ops-live"
-TICKET_KEY_LABEL = b"kor-travel-concierge/ops-live-ticket/v1"
 # 관리자 세션 하나가 갖는 scope. concierge 관리자는 한 역할뿐이다(BFF 비밀번호 로그인).
 ADMIN_SCOPES = frozenset({"ops:read", "ops:logs", "ops:metrics"})
 
@@ -53,25 +52,57 @@ TOPICS = (*(spec for spec in DEFAULT_TOPICS if spec.name in _PRODUCED), CRAWL_RU
 _log = logging.getLogger("ktc.ops")
 
 
-def ticket_key(settings: Settings) -> bytes | None:
-    secret = settings.KTC_ADMIN_PROXY_SECRET.strip()
-    if not secret:
+MIN_TICKET_KEY_BYTES = 32
+
+
+def ticket_keys(settings: Settings) -> tuple[bytes, ...]:
+    """검증 키 목록(첫째가 BFF의 서명 키). 하나라도 32바이트 미만이면 빈 목록 — 실시간 채널을 열지 않는다."""
+    keys = tuple(
+        part.strip().encode("utf-8")
+        for part in settings.KTC_OPS_LIVE_TICKET_SECRET.split(",")
+        if part.strip()
+    )
+    if not keys or any(len(key) < MIN_TICKET_KEY_BYTES for key in keys):
+        return ()
+    return keys
+
+
+def _normalize_origin(raw: str, *, allow_http: bool) -> str | None:
+    """scheme://host[:비기본 port] 소문자. 경로·query·userinfo·`null`·wildcard는 버린다."""
+    value = raw.strip()
+    if not value or value in ("null", "*") or "*" in value:
         return None
-    return hmac.new(secret.encode("utf-8"), TICKET_KEY_LABEL, hashlib.sha256).digest()
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("https", "http") or (parts.scheme == "http" and not allow_http):
+        return None
+    if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+        return None
+    if parts.path not in ("", "/"):
+        return None
+    default = 443 if parts.scheme == "https" else 80
+    host = parts.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
 def allowed_origins(settings: Settings) -> frozenset[str]:
-    return frozenset(
-        origin.strip().rstrip("/")
+    allow_http = settings.is_local_env
+    normalized = (
+        _normalize_origin(origin, allow_http=allow_http)
         for origin in settings.KT_OPS_LIVE_ALLOWED_ORIGINS.split(",")
-        if origin.strip()
     )
+    return frozenset(origin for origin in normalized if origin)
 
 
 def live_enabled(settings: Settings) -> bool:
     return (
         settings.KTC_OPS_TELEMETRY_ENABLED
-        and ticket_key(settings) is not None
+        and bool(ticket_keys(settings))
         and bool(allowed_origins(settings))
     )
 
@@ -97,16 +128,26 @@ class OpsRuntime:
         self.settings = settings
         self.live = live_enabled(settings)
         self.engine = _engine(settings, pool_size=2, max_overflow=2, pool_timeout=5)
-        key = ticket_key(settings)
-        self.hub = LiveHub(
-            self.engine,
-            ops_console.SCHEMA,
-            audience=AUDIENCE,
-            ticket_keys=key if key is not None else b"\x00" * 32,
-            allowed_origins=allowed_origins(settings) if self.live else (),
-            topics=TOPICS,
+        # 실시간 채널이 꺼져 있으면 hub를 만들지 않는다(쓰지 않는 키를 가진 객체를 남기지 않는다).
+        self.hub: LiveHub | None = (
+            LiveHub(
+                self.engine,
+                ops_console.SCHEMA,
+                audience=AUDIENCE,
+                ticket_keys=list(ticket_keys(settings)),
+                allowed_origins=allowed_origins(settings),
+                topics=TOPICS,
+            )
+            if self.live
+            else None
         )
-        self.bridge_enabled = settings.KTC_OPS_TELEMETRY_ENABLED and settings.KTC_OPS_DAGSTER_BRIDGE_ENABLED
+        # local·test·e2e에서는 돌리지 않는다 — 같은 장비의 공용 Dagster를 읽어 시험 DB 원장에 실제 run을 쓰지 않게.
+        self.bridge_enabled = (
+            settings.KTC_OPS_TELEMETRY_ENABLED
+            and settings.KTC_OPS_DAGSTER_BRIDGE_ENABLED
+            and not settings.is_local_env
+        )
+        self._bridge: DagsterBridge | None = None
         self._stop = asyncio.Event()
         self._bridge_task: asyncio.Task[None] | None = None
         self._leader_engine: AsyncEngine | None = None
@@ -127,7 +168,7 @@ class OpsRuntime:
         self._http = httpx.AsyncClient(timeout=10, trust_env=False)
         # leader 잠금은 세션 advisory lock이라 pool로 돌아가지 않는 전용 연결(NullPool)이어야 한다(§6.1).
         self._leader_engine = _engine(self.settings, poolclass=NullPool)
-        bridge = DagsterBridge(
+        self._bridge = bridge = DagsterBridge(
             engine=self.engine,
             leader_engine=self._leader_engine,
             cfg=ops_console.LEDGER,
@@ -142,11 +183,15 @@ class OpsRuntime:
         self._stop.set()
         if self._bridge_task is not None:
             try:
-                await asyncio.wait_for(self._bridge_task, timeout=10)
+                await asyncio.wait_for(self._bridge_task, timeout=5)
             except (TimeoutError, Exception):  # noqa: BLE001 - 종료는 계속한다
-                self._bridge_task.cancel()
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(self.hub.shutdown(), timeout=5)
+                # 취소되면 `run()`이 `step_down()`에 닿지 못한다 — leader 연결(세션 advisory lock)을 직접 놓는다.
+                if self._bridge is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(self._bridge.step_down(), timeout=2)
+        if self.hub is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self.hub.shutdown(), timeout=5)
         if self._http is not None:
             await self._http.aclose()
         if self._leader_engine is not None:
@@ -179,7 +224,7 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
             headers={"Cache-Control": "no-store"},
         )
 
-    if runtime.live:
+    if runtime.hub is not None:
         router.include_router(
             build_live_router(runtime.hub, authenticate=ops_principal, issue_tickets=False)
         )

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import importlib.util
 import os
 from pathlib import Path
@@ -24,11 +22,13 @@ BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = BACKEND / "alembic" / "versions" / "20261212_0034_crawl_run_ops_event.py"
 ORIGIN = "https://concierge-admin.example.test"
 SECRET = "proxy-secret-for-tests-0123456789"
+TICKET_SECRET = "ops-live-ticket-secret-for-tests-0123456789"
 
 
 def _settings(**overrides) -> Settings:
     base = {
         "KTC_ADMIN_PROXY_SECRET": SECRET,
+        "KTC_OPS_LIVE_TICKET_SECRET": TICKET_SECRET,
         "KT_OPS_LIVE_ALLOWED_ORIGINS": ORIGIN,
         "KTC_OPS_DAGSTER_BRIDGE_ENABLED": False,
         "DATABASE_URL": os.getenv("KTC_TEST_PG_DSN") or "postgresql+asyncpg://x:x@127.0.0.1:1/x",
@@ -58,11 +58,14 @@ def test_migration_trigger_matches_bootstrap_sql():
     assert module.down_revision == "20261212_0033"
 
 
-def test_ticket_key_is_purpose_derived_from_proxy_secret():
-    key = ops_api.ticket_key(_settings())
-    assert key == hmac.new(SECRET.encode(), b"kor-travel-concierge/ops-live-ticket/v1", hashlib.sha256).digest()
-    assert key != SECRET.encode()
-    assert ops_api.ticket_key(_settings(KTC_ADMIN_PROXY_SECRET="")) is None
+def test_ticket_keys_are_separate_secret_with_rotation():
+    assert ops_api.ticket_keys(_settings()) == (TICKET_SECRET.encode(),)
+    rotated = _settings(KTC_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET}-new, {TICKET_SECRET}")
+    assert ops_api.ticket_keys(rotated) == ((TICKET_SECRET + "-new").encode(), TICKET_SECRET.encode())
+    # 하나라도 32바이트 미만이면 열지 않는다. 관리자 proxy 비밀로 대신하지 않는다.
+    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET="short")) == ()
+    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET},short")) == ()
+    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET="")) == ()
 
 
 @pytest.mark.parametrize(
@@ -70,7 +73,8 @@ def test_ticket_key_is_purpose_derived_from_proxy_secret():
     [
         ({}, True),
         ({"KT_OPS_LIVE_ALLOWED_ORIGINS": ""}, False),
-        ({"KTC_ADMIN_PROXY_SECRET": ""}, False),
+        ({"KTC_OPS_LIVE_TICKET_SECRET": ""}, False),
+        ({"KTC_OPS_LIVE_TICKET_SECRET": "too-short"}, False),
         ({"KTC_OPS_TELEMETRY_ENABLED": False}, False),
     ],
 )
@@ -79,8 +83,18 @@ def test_live_enabled(overrides, expected):
 
 
 def test_allowed_origins_normalized():
-    settings = _settings(KT_OPS_LIVE_ALLOWED_ORIGINS=f" {ORIGIN}/ , https://b.example.test")
-    assert ops_api.allowed_origins(settings) == frozenset({ORIGIN, "https://b.example.test"})
+    settings = _settings(
+        APP_ENV="production",
+        KT_OPS_LIVE_ALLOWED_ORIGINS=(
+            f" {ORIGIN}/ , HTTPS://B.Example.Test:443, https://c.example.test:8443, null, *, "
+            "http://plain.example.test, https://d.example.test/path, https://u:p@e.example.test"
+        ),
+    )
+    assert ops_api.allowed_origins(settings) == frozenset(
+        {ORIGIN, "https://b.example.test", "https://c.example.test:8443"}
+    )
+    local = _settings(APP_ENV="local", KT_OPS_LIVE_ALLOWED_ORIGINS="http://127.0.0.1:12605")
+    assert ops_api.allowed_origins(local) == frozenset({"http://127.0.0.1:12605"})
 
 
 def test_capabilities_requires_admin_proxy_and_lists_live():
@@ -107,7 +121,7 @@ def test_live_routes_absent_when_disabled():
 def test_ws_rejects_foreign_origin_before_accept():
     app, runtime = _app(_settings())
     ticket = issue_ticket(
-        ops_api.ticket_key(runtime.settings), aud=ops_api.AUDIENCE, sub="admin",
+        ops_api.ticket_keys(runtime.settings)[0], aud=ops_api.AUDIENCE, sub="admin",
         scopes=["ops:read"], origin="https://evil.example.test",
     )
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
@@ -171,6 +185,14 @@ async def test_crawl_run_trigger_emits_only_on_state_change(ops_db):
     assert [(r.key, r.data["state"]) for r in rows] == [(str(run_id), "pending"), (str(run_id), "running")]
     assert set(rows[0].data) == {"crawl_run_id", "job_type", "lane", "state"}
     assert rows[0].kind == "crawl_run.state"
+    async with ops_db.connect() as conn:
+        refs = (
+            await conn.execute(
+                text(f"SELECT data_ref, dedupe_key FROM {ops_console.SCHEMA}.ops_event "
+                     "WHERE topic = 'x.concierge.crawl_run'")
+            )
+        ).all()
+    assert all(r.data_ref is None and r.dedupe_key is None for r in refs)
 
 
 async def test_ws_ticket_subscribe_and_receive_crawl_run_event(ops_db):
@@ -178,7 +200,7 @@ async def test_ws_ticket_subscribe_and_receive_crawl_run_event(ops_db):
     settings = _settings()
     app, runtime = _app(settings)
     ticket = issue_ticket(
-        ops_api.ticket_key(settings), aud=ops_api.AUDIENCE, sub="admin",
+        ops_api.ticket_keys(settings)[0], aud=ops_api.AUDIENCE, sub="admin",
         scopes=sorted(ops_api.ADMIN_SCOPES), origin=ORIGIN,
     )
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
@@ -213,7 +235,6 @@ async def test_ws_ticket_subscribe_and_receive_crawl_run_event(ops_db):
             ) as ws:
                 ws.receive_json()
         assert closed.value.code == 4401
-    await runtime.engine.dispose()
 
 
 async def test_engine_fixture_dsn_matches(ops_db):
@@ -245,3 +266,8 @@ def test_run_worker_db_sessions_carry_run_application_name():
     assert "application_name" not in rt._server_settings()
     with bind_call_context(run_id="0123456789abcdef"):
         assert rt._server_settings()["application_name"] == "dagster-run:01234567"
+
+
+def test_bridge_never_runs_in_local_env():
+    assert ops_api.OpsRuntime(_settings(APP_ENV="local", KTC_OPS_DAGSTER_BRIDGE_ENABLED=True)).bridge_enabled is False
+    assert ops_api.OpsRuntime(_settings(APP_ENV="production", KTC_OPS_DAGSTER_BRIDGE_ENABLED=True)).bridge_enabled is True

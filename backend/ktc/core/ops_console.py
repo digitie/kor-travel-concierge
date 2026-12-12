@@ -384,8 +384,8 @@ BEGIN
     'crawl_run.state',
     pg_catalog.jsonb_build_object(
       'crawl_run_id', NEW.id, 'job_type', NEW.job_type, 'lane', NEW.lane, 'state', NEW.state),
-    NULL,
-    'crawl_run:' || NEW.id::text);
+    NULL,  -- dedupe_key: 상태 변화마다 한 번만 불리므로 두지 않는다(실행별 키면 첫 이벤트 뒤를 모두 버린다)
+    NULL); -- data_ref: 잘라 낸 payload가 없다
   RETURN NULL;
 END
 $fn$""",
