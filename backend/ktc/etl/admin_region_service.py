@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import BigInteger, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ktc.core import ops_console
 from ktc.core.config import Settings, get_settings
 from ktc.models import AuditLog, TravelPlace, utcnow
 
@@ -92,7 +93,7 @@ async def resolve_admin_region(
 
     if http_client is not None:
         return await _fetch(http_client)
-    async with httpx.AsyncClient(timeout=GEO_HTTP_TIMEOUT) as client:
+    async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
         return await _fetch(client)
 
 
@@ -175,7 +176,7 @@ async def resolve_admin_region_lookup(
             base_url=base_url,
             api_key=api_key,
         )
-    async with httpx.AsyncClient(timeout=GEO_HTTP_TIMEOUT) as client:
+    async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
         return await fetch_admin_region_lookup(
             client,
             lat=snapshot.latitude,
@@ -379,7 +380,7 @@ async def enrich_place_admin_codes(
         if http_client is not None:
             region = await _fetch(http_client)
         else:
-            async with httpx.AsyncClient(timeout=GEO_HTTP_TIMEOUT) as client:
+            async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
                 region = await _fetch(client)
     except Exception:
         return False

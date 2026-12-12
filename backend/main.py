@@ -11,11 +11,14 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from kortravelcommon.ops.request_id import RequestIdMiddleware
+from kortravelcommon.ops.request_log import RequestLogMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.api import router
+from ktc.core import database, ops_console
 from ktc.core.config import get_settings
 from ktc.core.database import get_session, init_db
 from ktc.core.security import require_prometheus_access
@@ -40,10 +43,11 @@ def _warn_on_risky_auth_config() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """애플리케이션 lifespan: 인증 구성 경고 후 DB를 준비한다."""
+    """애플리케이션 lifespan: 인증 구성 경고 후 DB를 준비하고 운영 콘솔 관측 기록을 연다."""
     _warn_on_risky_auth_config()
     await init_db()
-    yield
+    async with ops_console.api_lifespan(database.engine):
+        yield
 
 
 def create_app() -> FastAPI:
@@ -87,6 +91,17 @@ def create_app() -> FastAPI:
                     logging.getLogger("ktc.telemetry").exception(
                         "Prometheus HTTP 지표 기록에 실패했다"
                     )
+
+    # 운영 콘솔(T-221): 요청 로그는 요청 ID 안쪽(같은 ID를 기록), 요청 ID가 가장 바깥이다(나중에 더한 것이 바깥).
+    # 수신 `X-Request-ID`는 관리자 proxy 비밀을 가진 BFF 요청에서만 믿는다(common 설계 §9.1).
+    if settings.KTC_OPS_TELEMETRY_ENABLED:
+        app.add_middleware(
+            RequestLogMiddleware,
+            sink=ops_console.request_sink,
+            client_key=ops_console.request_client_key(),
+            sample_rate=settings.KTC_OPS_REQUEST_LOG_SAMPLE_RATE,
+        )
+    app.add_middleware(RequestIdMiddleware, trust_incoming=ops_console.trust_request_id)
 
     @app.get("/")
     def read_root() -> dict[str, str]:

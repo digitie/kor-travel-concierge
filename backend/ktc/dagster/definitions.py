@@ -24,6 +24,7 @@ from dagster import (
     op,
     sensor,
 )
+from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.dagster import runtime as rt
 from ktc.services.scheduler_control import admitted
@@ -60,6 +61,20 @@ def cooperative(coro):
         raise DagsterExecutionInterruptedError() from None
 
 
+def _step_key(context):
+    # op 하나짜리 job이라 op 이름이 step key다(동적 mapping 없음).
+    try:
+        return str(context.op_handle)
+    except Exception:  # noqa: BLE001 - 상관 키는 관측용
+        return None
+
+
+async def observed(context, coro):
+    """op 본문을 운영 콘솔 관측 기록 안에서 돈다 — 호출·경고 로그에 `run_id`·`step_key`가 붙는다(T-221)."""
+    async with ops_console.run_telemetry(run_id=context.run_id, step_key=_step_key(context)):
+        return await coro
+
+
 async def execute(context, config, lane):
     if (
         min(
@@ -86,12 +101,12 @@ async def execute(context, config, lane):
 
 @op
 def interactive_run(context, config: CrawlConfig):
-    return cooperative(execute(context, config, "interactive"))
+    return cooperative(observed(context, execute(context, config, "interactive")))
 
 
 @op
 def batch_run(context, config: CrawlConfig):
-    return cooperative(execute(context, config, "batch"))
+    return cooperative(observed(context, execute(context, config, "batch")))
 
 
 # 모든 job은 op 하나라 step 자식 프로세스가 격리할 것이 없다. `executor_for`는 재시도 대기가 있는
@@ -183,13 +198,13 @@ def maintenance_retry(label):
 @op
 @maintenance_retry("concierge_source_scan")
 def source_scan(context, config: MaintenanceConfig):
-    return cooperative(maintenance(config, "scan"))
+    return cooperative(observed(context, maintenance(config, "scan")))
 
 
 @op
 @maintenance_retry("concierge_feature_exports")
 def feature_exports(context, config: MaintenanceConfig):
-    return cooperative(maintenance(config, "export"))
+    return cooperative(observed(context, maintenance(config, "export")))
 
 
 @job(executor_def=executor_for(source_scan), tags=rt.job_tags("concierge_source_scan"))
@@ -221,7 +236,7 @@ async def refresh_maintenance(config):
 
 @maintenance_retry("concierge_admin_region_refresh")
 def refresh_attempt(context, config):
-    return cooperative(refresh_maintenance(config))
+    return cooperative(observed(context, refresh_maintenance(config)))
 
 
 @op

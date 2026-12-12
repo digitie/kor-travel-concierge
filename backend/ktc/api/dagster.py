@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends
 from kortravelcommon.http import bounded_request
 from pydantic import BaseModel, Field, ValidationError
 
+from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.core.security import require_admin_proxy
 
@@ -247,11 +248,16 @@ async def fetch_summary():
         # 실패 client를 재사용하지 않는다. HTTP200 의미 오류도 degraded다.
         client = httpx.AsyncClient(timeout=5, trust_env=False)
         try:
+            sink = ops_console.dagster_sink()
             response = await bounded_request(
                 client,
                 "POST",
                 base + "/graphql",
                 json={"query": QUERY, "variables": variables},
+                # 운영 콘솔 호출 로그(hook 금지 — `sink=` 경로, common 설계 Q7 A안)
+                sink=sink,
+                call_target="dagster" if sink is not None else None,
+                call_operation="ConciergeDagster" if sink is not None else None,
             )
             response.raise_for_status()
             snapshot = parse(response.json(), settings.KTC_DAGSTER_LOCATION)

@@ -212,6 +212,8 @@ async def require_admin_proxy(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="관리자 proxy 인증이 필요하다.",
         )
+    # 운영 콘솔 요청 로그(`ops_request_log.actor`)가 읽는다(scope state — 미들웨어와 task가 달라도 보인다).
+    request.state.actor = actor
     return actor
 
 

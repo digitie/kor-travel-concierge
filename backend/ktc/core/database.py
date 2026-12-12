@@ -168,6 +168,10 @@ async def init_db() -> None:
         if settings.is_local_env:
             await conn.run_sync(Base.metadata.create_all)
             await ensure_candidate_place_revision_triggers(conn)
+            # 운영 콘솔 관측 스키마(운영은 migration 0033). ORM 모델이 아니라 common DDL 생성기다.
+            from ktc.core import ops_console
+
+            await ops_console.ensure_schema(conn)
         else:
             logging.getLogger(__name__).info(
                 "비-local 환경(APP_ENV=%s): create_all을 건너뛴다. 운영 schema는 "
