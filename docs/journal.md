@@ -11,6 +11,18 @@
 - 이미지에는 ENTRYPOINT가 없다(`python:3.12-slim` 기본 없음) — Manager가 command를 `python -m kortravelcommon.heartbeat run ... -- dagster code-server start ...`로 덮어써도 그대로 실행된다. Common `cda3c1a`부터 `--` 뒤 대상은 `/usr/local/bin/dagster` 같은 경로여도 이름으로 찾는다.
 - 시험: `backend/tests/test_dagster_heartbeat_contract.py` — 두 requirements의 같은 Common commit, 이미지 CMD·HEALTHCHECK argv, 선언된 find argv의 신선/낡음/없음 판정.
 
+## 2026-12-12 — sensor 연결 재사용·유휴 run storage 조회 제거·feature export·crawl_runs 색인 (T-220)
+
+- 측정(n150 읽기 전용, #296 `a49dfeb1` 배포 뒤): `pg_stat_statements` 시간 창 05:34→06:36Z(1.03h, delta·중복 행 합산). concierge DB는 유휴 상태 — run은 시간당 feature_exports·admin_region_refresh 2개뿐, crawl_runs 쓰기 0. 창 안의 실행 시간 38s 중 대부분은 같은 시간대 live UI e2e(로그인 86회)의 조회였다.
+  - 연결 초기화 질의(`select pg_catalog.version()`·`show standard_conforming_strings` 등)가 **시간당 478회** = sensor tick이 맺은 새 연결 수(`pg_stat_database.sessions` 34분 +273). tick마다 `asyncio.run` + 새 engine이었다.
+  - py-spy(호스트 private venv, `--nonblocking`, 20분): grpc 프로세스 busy 표본 중 `has_active_run` 31%(대부분 dagster_postgres NullPool의 새 psycopg2 연결), Common 회수 sensor 22%, compute log stream 열기 14%, 앱 `asyncio.run` DB 17%. code server cgroup 3.1% core(부모 proxy 1.4%·grpc 1.1%·run worker 나머지). API 0.13% core.
+  - 1회성 수집 패널 `crawl_runs WHERE job_type='harvest' ORDER BY id DESC LIMIT`: 운영 EXPLAIN 325ms·버퍼 15,356(pkey 역순 scan이 16,491행 버림 — 42,521행 중 42,095행이 source_scan). e2e 중 평균 1.4초·최대 17.9초.
+- 변경: (1) sensor coroutine을 grpc 프로세스 공용 loop 하나(`rt.sensor_run`)에서 돌리고 그 loop의 pool(최대 3)을 재사용 — op 경로는 그대로. (2) dispatch는 pending 행이 있는 lane만, 유지보수는 주기가 된 job만 `has_active_run`. (3) 전량 feature export sync는 기존 `payload_json`을 `defer`. (4) migration 0032: `ix_feature_exports_payload_json_gin` 제거(idx_scan 0·6.7MB), `ix_crawl_runs_job_type_id(job_type, id)` 추가, `ix_crawl_runs_state` 제거(`ix_crawl_runs_claim_pending` 선두 컬럼과 중복).
+- 로컬(postgis 18-3.6, origin/main 대 브랜치): sensor 1시간 시뮬레이션 새 연결 422→2·client CPU 72→22ms/분·PG 서버 CPU 4.8→0.5초/시간. 전량 sync 변경 0건 p50 −21%, 전량 발행 WAL 8.1→2.6MiB. crawl_runs(운영 분포 복제) harvest 최신 50건 5.1→0.33ms·버퍼 1,641→52, 작업 목록 count 16.6→1.5ms, claim·state 조회 동일. 쓰기(2,000행 insert+update 2회) 70→82ms·WAL +2% — crawl_runs 쓰기는 이제 시간당 몇 건이다.
+- 적대 리뷰 2건 반영(차단 없음): 공용 loop thread가 죽으면(coroutine의 SystemExit 등) 다음 호출이 새 loop를 띄우고, `sensor_run`은 45초(Dagster sensor RPC 60초 미만)에 coroutine을 취소한다 — 취소에도 응답 없는 막힌 loop는 버린다. sensor coroutine은 loop를 막으면 안 된다는 주석. migration 0032에 `SET LOCAL lock_timeout = '5s'`(drain 상태로 적용 — 배포 문서). 운영 harvest 행은 190개뿐이고 조회는 LIMIT 200(`ONE_TIME_HARVEST_SCAN_LIMIT`)이라 옛 plan은 늘 pkey 역순으로 테이블 전체를 훑었다(최대 17.9초의 원인). grpc 프로세스마다 공유 PG 유휴 연결이 최대 3개 상주한다.
+- 시험: `test_dagster_sensor_pool.py` 12건 신규, `test_dagster_recovery`의 UNKNOWN lane 기대를 갱신(page는 읽고 발화·keyset은 보류). 로컬 전체 1,117 통과.
+- 남김: Common `reconciliation_sensor`의 tick마다 `context.log.info`(compute log stream), 오래된 빈 source_scan 행 42,095개 보존 정책(소유자 결정), 대량 재발행 때 행마다 `nextval` 왕복.
+
 ## 2026-12-12 — Dagster run 비용 절감: in-process executor·빈 source scan 미발화·sensor 간격·bytecode (T-214)
 
 - 배경(2026-12-11 n150 실측, 공유 Dagster `dagster_shared`): concierge 24시간 tick dispatch 5,316(run 289)·유지보수 2,847(run 306)·회수 1,439, run은 concierge_batch 283·concierge_source_scan 282·feature_exports 24·admin_region_refresh 24. source scan 7일 1,973회 중 1,971회가 대상 0·후속 0(`crawl_runs.result_json`). batch run event: STEP_WORKER_STARTING→STARTED 1.3초(multiprocess step 자식 기동), step 0.24초. code server /app 소스 222개·.pyc 0개(USER concierge라 cache를 못 씀).

@@ -55,11 +55,6 @@ class FeatureExport(Base):
             "updated_at",
             "export_id",
         ),
-        Index(
-            "ix_feature_exports_payload_json_gin",
-            "payload_json",
-            postgresql_using="gin",
-        ),
     )
 
     export_id: Mapped[str] = mapped_column(String(64), primary_key=True)

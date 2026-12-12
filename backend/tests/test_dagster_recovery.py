@@ -598,8 +598,11 @@ def test_scoped_active_unknown_holds_only_lane_and_recovers(monkeypatch, failing
                 json.loads(result.cursor)["next_lane"]
                 != json.loads(cursor)["next_lane"]
             )
+            # UNKNOWN lane은 보류된다 — keyset도 움직이지 않는다.
+            assert failing_lane not in json.loads(result.cursor)
             cursor = result.cursor
-        assert visited == [healthy_lane] * 3
+        # 빈 lane에서 run storage를 묻지 않도록 page를 먼저 읽는다(T-220). 읽기만 하고 발화하지 않는다.
+        assert sorted(visited) == sorted([healthy_lane, failing_lane] * 3)
         failing[0] = False
         with build_sensor_context(
             instance=instance, repository_def=defs.get_repository_def(), cursor=cursor

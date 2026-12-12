@@ -22,6 +22,8 @@ metadata UNKNOWN에서는 owner를 보존하며 cursor는 다음 행으로 진�
 1. 기존 APScheduler 바이너리를 먼저 중지하고 실행 작업을 drain한다. 새 DB fence는 이전 바이너리를
    바꿀 수 없으므로 기존 실행자를 켠 채 모드를 전환하지 않는다. domain과 native 활성 작업을 함께 확인한다.
 2. Concierge migration을 저장소 루트에서 `python -m alembic upgrade head`로 적용한다. 초기 mode는 `legacy`, generation은 0이다.
+   색인을 바꾸는 migration(예: 0032 — `crawl_runs`·`feature_exports` 색인)은 `lock_timeout` 5초로 lock을 오래 기다리지 않으므로
+   concierge(API·MCP·code server)를 drain한 상태에서 적용한다. lock 대기로 실패하면 drain을 확인하고 다시 실행한다.
    shared metadata schema는 Manager의 정식 storage migrate one-shot으로 준비한다.
 3. Manager의 `conc` 기본 target은 code server를 포함한다. code image와 공유 instance/workspace를 함께 반영한다.
    옛 APScheduler 실행 서비스(`kor-travel-concierge-scheduler`, `legacy-scheduler` profile)는 2026-11-02
@@ -74,6 +76,10 @@ run 하나가 프로세스 하나다(T-214 — 예전 `multiprocess_executor(max
 하나 더 띄워 location import를 반복했다). 유지보수 op의 일시 오류 재시도 대기는 op 안에서 한다(`retry_in_op`).
 dispatch sensor는 30초, 유지보수 sensor는 60초, 회수 sensor는 60초(Common 고정)마다 돈다. source scan은 할 일
 (due 대상·DISCOVERED 백로그)이 있을 때만 run을 띄운다.
+sensor의 concierge DB 조회는 code server(grpc) 프로세스의 공용 sensor loop 하나와 그 loop의 pool(최대
+3연결)을 쓴다(`rt.sensor_run`, T-220) — tick마다 새 engine·연결을 맺지 않는다. 그래서 grpc 프로세스마다 공유 PostgreSQL에 유휴 연결이 최대 3개 상주한다(max_connections 예산에 포함). sensor coroutine은 loop를 막으면 안 된다(동기 I/O·sleep 금지) — 한 loop를 세 sensor가 함께 쓴다. 호출은 45초에 취소되고, 막히거나 죽은 loop는 다음 호출에서 새로 띄운다. op(run worker)는 예전처럼 실행마다
+자기 engine을 만들고 닫는다. Dagster run storage 조회(`has_active_run`)는 매번 새 연결(dagster_postgres
+NullPool)이라, dispatch는 pending 행이 있는 lane만, 유지보수는 주기가 된 job만 묻는다.
 provider 예약은 호스트 UID의 안전한 private OFD 파일 네 슬롯(각 256MiB)으로 합산 1024MiB를
 넘지 않는다. Whisper는 네 슬롯을 단독 사용하고 captions는 최대 세 개다. 1536MiB high-water에서
 새 claim을 보류한다. 기본 native 상한은 21600초다.
