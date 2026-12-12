@@ -2,6 +2,8 @@
 from kortravelcommon.ops.events import LedgerConfig
 from kortravelcommon.ops.store import store_patch_sql
 
+from alembic import op
+
 revision = "20261213_0035"
 down_revision = "20261212_0034"
 branch_labels = None
