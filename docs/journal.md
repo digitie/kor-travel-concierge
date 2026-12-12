@@ -3,6 +3,10 @@
 - backend와 Dagster의 Common Python을 0.1.0.dev9로, 프런트엔드를 UI 0.2.11과 tokens 0.1.12로 올렸다. Python 릴리스와 main CI 패키지가 `16f3c42`에서 생성됐음을 확인하고 체크섬과 SRI를 검증했다. Python 정책과 프런트엔드 guard는 카탈로그 커밋 `8f613fc`에 고정했다.
 - WSL2 ext4에서 PostGIS 기반 운영 콘솔·설치 계약·Dagster heartbeat 테스트 65건과 Vitest 437건, 프런트엔드 의존성 검사·린트·타입 검사·프로덕션 빌드가 통과했다. 운영 콘솔 REST·공용 화면 연동과 n150 배포는 후속이다.
 
+## 2026-12-12 — 운영 콘솔 라이브 검증 추가 (T-221)
+
+- n150 라이브 러너에 WebSocket 연결·커서 재개·원장 변경 복구, 다른 Origin 및 ticket 재사용 거부, WebSocket 장애 시 운영 이벤트 조회 전환을 확인하는 Playwright 3건을 추가했다. 운영 실행은 Manager #694와 Concierge를 배포한 뒤 진행한다.
+
 ## 2026-12-12 — 공용 운영 콘솔 Codex 인계 가이드 (T-221)
 
 - 소유자 결정으로 남은 운영 콘솔 일을 Codex가 맡는다. `docs/ops-console-adoption-guide.md`에 병합 내역(#298~#303·common #121·Manager #693), env 이름, n150 배포 순서, 남은 일, 다른 앱 리뷰에서 반복된 지적을 모았다. T-221은 "Codex 진행".

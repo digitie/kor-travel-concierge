@@ -176,7 +176,7 @@ test('live 설정의 모든 시험 파일은 운영 write 차단을 건다', () 
   assert.match(config, /globalSetup: '\.\/e2e\/live-login-preflight\.ts'/);
   assert.match(config, /trace: 'off'/);
   const files = [...config.matchAll(/'([\w-]+\.spec\.ts)'/g)].map(match => match[1]);
-  assert.equal(files.length, 5);
+  assert.equal(files.length, 6);
   for (const file of files) {
     const source = readFileSync(join(testsDir, 'e2e', file), 'utf8');
     assert.ok(source.includes("from './live-ui-fixtures'") || source.includes('live-write-guard'), file);

@@ -10,13 +10,13 @@ const browserEnv = Object.fromEntries(Object.entries(process.env)
   .filter((entry): entry is [string, string] => entry[1] !== undefined && !/^E2E_ADMIN_/.test(entry[0])));
 export default defineConfig({
   testDir: './e2e',
-  // 자격이 틀리면 91건이 저마다 로그인에 실패해 운영 로그인 잠금(10분 5회)을 건다. 먼저 한 번만 확인한다.
+  // 자격이 틀리면 여러 시험이 연달아 로그인에 실패해 운영 로그인 잠금(10분 5회)을 건다. 먼저 한 번만 확인한다.
   globalSetup: './e2e/live-login-preflight.ts',
-  // 아래 다섯 파일은 운영 write를 브라우저에서 막는 읽기 전용 시험이다(live-ui-fixtures 또는 파일 안 guard).
+  // 아래 파일은 운영 write를 브라우저에서 막는 읽기 전용 시험이다(live-ui-fixtures 또는 파일 안 guard).
   // 운영 상태를 바꾸는 시험은 `*.write.live.spec.ts`로 두고 KTC_LIVE_E2E_WRITE=1일 때만 수집한다
   // (scripts/n150-live-ui-e2e.sh).
   testMatch: ['live-auth-navigation.spec.ts', 'live-forms-actions.spec.ts',
-    'live-operations.spec.ts', 'live-results-review.spec.ts', 'map-loading-recovery.spec.ts',
+    'live-ops-console.spec.ts', 'live-operations.spec.ts', 'live-results-review.spec.ts', 'map-loading-recovery.spec.ts',
     ...(process.env.KTC_LIVE_E2E_WRITE === '1' ? ['*.write.live.spec.ts'] : [])],
   timeout: 75_000, expect: { timeout: 15_000 }, workers: 1, retries: 0,
   outputDir: './test-results/live-ui', reporter: [['list'], ['json', { outputFile: './test-results/live-ui/report.json' }]],
