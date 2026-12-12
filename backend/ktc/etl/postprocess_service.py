@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from vworld import VworldClient
 
+from ktc.core import ops_console
 from ktc.core.config import Settings, get_settings
 from ktc.etl import geocode_service, media_store, poi_extraction, summarize_service
 from ktc.etl.geocoding import (
@@ -107,7 +108,7 @@ async def process_harvest_videos(
     resolved_transcript_fetcher = transcript_fetcher or _default_transcript_fetcher
     vworld_key = await settings_service.get_secret(session, "vworld_service_key")
     kakao_key = await settings_service.get_secret(session, "kakao_rest_api_key")
-    async with httpx.AsyncClient(timeout=30.0) as http_client:
+    async with ops_console.http_client(timeout=30.0) as http_client:
         owned_geocode_context = await _make_geocode_context(
             http_client,
             settings=settings,
@@ -309,7 +310,7 @@ async def geocode_candidates(
     kakao_key = await settings_service.get_secret(session, "kakao_rest_api_key")
     # secret SELECT가 연 transaction/connection을 provider HTTP 대기 전에 반환한다.
     await session.commit()
-    async with httpx.AsyncClient(timeout=30.0) as http_client:
+    async with ops_console.http_client(timeout=30.0) as http_client:
         context = await _make_geocode_context(
             http_client,
             settings=settings,

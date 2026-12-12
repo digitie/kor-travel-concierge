@@ -17,6 +17,7 @@ from typing import Any
 
 import requests
 
+from ktc.core import ops_console
 from ktc.core.config import get_settings
 
 GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -155,7 +156,9 @@ def post_generate_content(
             raise ThreadCancelledError("실행 종료로 LLM 재시도를 중단합니다.")
         retryable = False
         try:
-            response = requests.post(url, headers=headers, json=body, timeout=timeout_seconds)
+            response = ops_console.recorded_post(
+                "gemini", url, attempt=attempt + 1, headers=headers, json=body, timeout=timeout_seconds
+            )
         except _NON_RETRYABLE_REQUEST_EXC as exc:
             # URL/스키마 설정 오류는 재시도해도 항상 같은 방식으로 실패한다 — 사람 유사
             # 백오프로 수십 초를 태우지 말고 즉시 실패시킨다.

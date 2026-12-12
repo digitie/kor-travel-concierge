@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ktc.core import ops_console
 from ktc.core.config import Settings
 from ktc.etl.admin_region_service import (
     GEO_HTTP_TIMEOUT,
@@ -190,7 +191,7 @@ async def refresh_admin_regions(
         return stats
     # 단일 순차 client를 재사용한다. 각 HTTP 요청 중 DB transaction/connection은 없다.
     if http_client is None:
-        async with httpx.AsyncClient(
+        async with ops_console.http_client(
             timeout=GEO_HTTP_TIMEOUT,
             limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
         ) as client:

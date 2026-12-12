@@ -11,6 +11,7 @@ API 키 등 민감 값은 절대 로그에 평문으로 남기지 않는다. `ma
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -134,6 +135,15 @@ class Settings(BaseSettings):
         "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     )
     PROMETHEUS_METRICS_API_KEY: str = ""
+
+    # 공용 운영 콘솔(common ops console, T-221) 관측 기록: 요청 ID·요청 로그(`ops_request_log`)·system 로그
+    # (`ops_log`, 이 수준 이상)·아웃바운드 호출 로그(`ops_call_log`)를 `ops_console` 스키마에 손실 허용으로 쓴다.
+    KTC_OPS_TELEMETRY_ENABLED: bool = True
+    KTC_OPS_LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "WARNING"
+    # 요청 로그 표본: 오류·느린 요청(1초 이상)·쓰기는 전부, 나머지 GET은 이 비율(common 설계 Q8).
+    KTC_OPS_REQUEST_LOG_SAMPLE_RATE: float = Field(default=0.1, ge=0.0, le=1.0)
+    # 보존 삭제 주기(초, API 프로세스). 0이면 끈다.
+    KTC_OPS_PURGE_INTERVAL_SECONDS: int = Field(default=3600, ge=0)
 
     # --- 2. 데이터베이스 (PostgreSQL + PostGIS, ADR-25) ---
     DATABASE_URL: str = "postgresql+asyncpg://addr:addr@localhost:5432/kor_travel_concierge"

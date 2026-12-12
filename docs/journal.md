@@ -1,3 +1,13 @@
+## 2026-12-12 — 공용 운영 콘솔 P1-1 데이터 평면 (T-221)
+
+- Common py `0.1.0.dev8`(`060ee844`) + `ops` extra로 핀을 올렸다(backend `[http,ops]`·dagster `[dagster,http,ops]`, Python 정책 ref `02d08af8`).
+- migration `20261212_0033`: `ops_console` 스키마에 common DDL 생성기(`ledger_upgrade_sql`·`store_upgrade_sql`)로 원장·ticket claim·브리지 상태·`ops_action`·`ops_log`·`ops_request_log`·`ops_call_log`. DB 역할이 하나라 runtime grant가 없다 — 원장 표 직접 쓰기 금지는 시험(grep)으로 지킨다. local `init_db`는 같은 생성기로 스키마를 만든다.
+- `ktc.core.ops_console`: 요청 ID(`RequestIdMiddleware` — 수신 ID는 관리자 proxy 비밀을 가진 BFF 요청만 신뢰), 요청 로그(`RequestLogMiddleware`, actor = 관리자 proxy actor), system 로그(`OpsLogHandler` WARNING 이상 + `log.tail`), 호출 로그. 호출 로그는 `http_client()`(transport가 요청 host로 target을 정하고 응답 없는 실패도 기록)로 YouTube·장소 검색·지오코딩·geo·RustFS health를, `recorded_post`로 Gemini·DeepSeek(동기 `requests`, 시도마다)를, `bounded_request(sink=)`로 Dagster GraphQL을 남긴다. 본문은 저장하지 않고 URL의 키는 common 가림이 지운다.
+- Dagster run worker: op 본문을 `run_telemetry`(작은 전용 engine, 상관 키 `run_id`·`step_key`) 안에서 돈다 — ETL 호출·경고 로그가 run에 붙는다.
+- 보존: API 주기 loop(기본 1시간, 첫 실행은 한 주기 뒤)가 common `purge_older_than`(로그 14일·요청 7일·호출 30일·동작 400일)·`purge_ledger`(24시간 seq 기준).
+- 적대 리뷰 2인(정확성·수명 / 보안·계약) 반영: (1) SQLAlchemy 예외 문장의 `[parameters: …]`(설정 키 평문 가능)가 `ops_log`·`log.tail`로 가던 경로 — 업무·run engine `hide_parameters=True` + handler가 한 번 더 지움. (2) BFF가 브라우저 `X-Request-ID`를 그대로 넘겨 신뢰 경계가 뚫리던 것 — BFF가 버리고 자기가 발급, API 신뢰 판정은 관리자 API 인증과 같은 함수(CIDR + 비밀 + actor). (3) 종료 flush 상한 5초(DB 무응답 때 op·API 종료가 걸리지 않게, 남은 기록은 버림). (4) API 관측 기록은 업무 pool이 아니라 전용 작은 engine. (5) 보존 삭제는 원장 먼저·표마다 따로 실패·`ops_action`은 `done`만. (6) `http_client`는 평소 client를 만든 뒤 transport·proxy mount를 감싼다(환경 proxy 유지). (7) sink를 열지 않은 프로세스(MCP·CLI·sensor)는 기록을 큐에 쌓지 않는다. (8) 원장 직접 쓰기 grep을 `TRUNCATE`·`COPY`·`nextval`·`SET CONSTRAINTS ALL`과 alembic·scripts·dagster까지 넓혔다. 다음 PR로: geo 호출 `X-Request-ID` 전달, `application_name`·`kortravel/request_id` run tag(체크리스트 8).
+- 남김: `python-vworld-api` 클라이언트(`VworldClient`)는 자체 httpx client라 호출 로그에 없다. MCP 프로세스는 sink를 열지 않는다(LLM 호출 기록은 큐 상한에서 버려진다). `{ops}` REST·WS·브리지·화면은 다음 PR.
+
 ## 2026-12-12 — HTTP healthcheck을 curl exec로, 30초 이상 주기, init (H1 A, T-218)
 
 - 1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다(H1 리뷰).

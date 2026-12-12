@@ -133,6 +133,7 @@ def _engine(*, pool_size):
     return create_async_engine(
         get_settings().DATABASE_URL,
         pool_size=pool_size,
+        hide_parameters=True,  # 예외 문장에 bind 값을 싣지 않는다(운영 콘솔 ops_log, T-221)
         max_overflow=0,
         pool_pre_ping=True,
         pool_timeout=5,

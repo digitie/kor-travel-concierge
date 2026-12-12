@@ -15,13 +15,13 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
+from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import (
@@ -442,7 +442,7 @@ async def start_harvest(
         else:
             youtube_key = await settings_service.get_secret(session, "youtube_api_key")
             try:
-                async with httpx.AsyncClient(timeout=30.0) as http_client:
+                async with ops_console.http_client(timeout=30.0) as http_client:
                     client = YouTubeClient(
                         api_key=youtube_key, http_client=http_client
                     )
@@ -1055,7 +1055,7 @@ async def place_search_endpoint(
     )
     errors: dict[str, str] = {}
 
-    async with httpx.AsyncClient(timeout=PLACE_SEARCH_PROVIDER_TIMEOUT_SECONDS) as client:
+    async with ops_console.http_client(timeout=PLACE_SEARCH_PROVIDER_TIMEOUT_SECONDS) as client:
 
         async def google() -> list[dict[str, Any]]:
             if not google_key:
@@ -2804,7 +2804,7 @@ async def _rustfs_status_dict(session: AsyncSession) -> dict[str, Any]:
     health = {"ok": False, "url": health_url, "status_code": None, "error": None}
     if settings.RUSTFS_ENABLED:
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with ops_console.http_client(timeout=2.0) as client:
                 response = await client.get(health_url)
             health["status_code"] = response.status_code
             health["ok"] = 200 <= response.status_code < 300
