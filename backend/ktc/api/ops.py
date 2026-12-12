@@ -62,7 +62,15 @@ def ticket_keys(settings: Settings) -> tuple[bytes, ...]:
         for part in settings.KTC_OPS_LIVE_TICKET_SECRET.split(",")
         if part.strip()
     )
-    if not keys or any(len(key) < MIN_TICKET_KEY_BYTES for key in keys):
+    proxy = settings.KTC_ADMIN_PROXY_SECRET.strip().encode("utf-8")
+    if (
+        not keys
+        or any(len(key) < MIN_TICKET_KEY_BYTES for key in keys)
+        # `.env.example` 자리표시자(`<…>`)를 그대로 복사한 배포는 공개된 값으로 서명하게 된다.
+        or any(key.startswith(b"<") for key in keys)
+        # 관리자 proxy 비밀과 같은 값이면 키 분리가 무너진다(ticket은 브라우저에 보인다).
+        or (proxy and proxy in keys)
+    ):
         return ()
     return keys
 
@@ -92,11 +100,16 @@ def _normalize_origin(raw: str, *, allow_http: bool) -> str | None:
 
 def allowed_origins(settings: Settings) -> frozenset[str]:
     allow_http = settings.is_local_env
-    normalized = (
-        _normalize_origin(origin, allow_http=allow_http)
-        for origin in settings.KT_OPS_LIVE_ALLOWED_ORIGINS.split(",")
-    )
-    return frozenset(origin for origin in normalized if origin)
+    kept: set[str] = set()
+    for raw in settings.KT_OPS_LIVE_ALLOWED_ORIGINS.split(","):
+        if not raw.strip():
+            continue
+        origin = _normalize_origin(raw, allow_http=allow_http)
+        if origin is None:
+            _log.warning("운영 콘솔 실시간 채널 허용 origin 하나를 버렸다(형식·scheme 불가)")
+        else:
+            kept.add(origin)
+    return frozenset(kept)
 
 
 def live_enabled(settings: Settings) -> bool:

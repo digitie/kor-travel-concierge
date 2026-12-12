@@ -66,6 +66,12 @@ def test_ticket_keys_are_separate_secret_with_rotation():
     assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET="short")) == ()
     assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET},short")) == ()
     assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET="")) == ()
+    placeholder = "<strong-random-ops-live-ticket-secret-placeholder>"
+    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET=placeholder)) == ()
+    same = "x" * 40
+    assert ops_api.ticket_keys(
+        _settings(KTC_ADMIN_PROXY_SECRET=same, KTC_OPS_LIVE_TICKET_SECRET=same)
+    ) == ()
 
 
 @pytest.mark.parametrize(
