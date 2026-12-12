@@ -26,17 +26,15 @@ describe("ops live config", () => {
   });
 
   it("uses the first strong ticket secret and rejects weak, placeholder or shared ones", () => {
-    expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: `${SECRET}-new,${SECRET}` })).toBe(`${SECRET}-new`);
-    expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: "short" })).toBeNull();
-    expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: `<${SECRET}>` })).toBeNull();
-    expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: SECRET, KTC_ADMIN_PROXY_SECRET: SECRET })).toBeNull();
-    expect(readTicketSecret({})).toBeNull();
-    // 정본 이름이 우선, 비었으면 옛 이름
-    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: `${SECRET}-kt`, KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBe(`${SECRET}-kt`);
-    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: " ", KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBe(SECRET);
-    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: `<${SECRET}>`, KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBeNull();
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: `${SECRET}-new, ${SECRET}` })).toBe(`${SECRET}-new`);
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: "short" })).toBeNull();
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: `<${SECRET}>` })).toBeNull();
     expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: SECRET, KTC_ADMIN_PROXY_SECRET: SECRET })).toBeNull();
-    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: "short", KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBeNull();
+    expect(readTicketSecret({})).toBeNull();
+  });
+
+  it("ignores the retired ticket secret name", () => {
+    expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBeNull();
   });
 
   it("normalizes origins like the API", () => {

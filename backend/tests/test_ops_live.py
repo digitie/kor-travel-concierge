@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from kortravelcommon.ops.ticket import issue_ticket
@@ -28,8 +29,7 @@ TICKET_SECRET = "ops-live-ticket-secret-for-tests-0123456789"
 def _settings(**overrides) -> Settings:
     base = {
         "KTC_ADMIN_PROXY_SECRET": SECRET,
-        "KTC_OPS_LIVE_TICKET_SECRET": TICKET_SECRET,
-        "KT_OPS_LIVE_TICKET_SECRET": "",  # 개발 환경의 정본 env가 시험의 옛 이름 값을 덮지 않게
+        "KT_OPS_LIVE_TICKET_SECRET": TICKET_SECRET,
         "KT_OPS_LIVE_ALLOWED_ORIGINS": ORIGIN,
         "KTC_OPS_DAGSTER_BRIDGE_ENABLED": False,
         "DATABASE_URL": os.getenv("KTC_TEST_PG_DSN") or "postgresql+asyncpg://x:x@127.0.0.1:1/x",
@@ -59,33 +59,30 @@ def test_migration_trigger_matches_bootstrap_sql():
     assert module.down_revision == "20261212_0033"
 
 
-def test_canonical_ticket_secret_name_wins_over_legacy():
-    canonical = "canonical-ops-live-ticket-secret-0123456789"
-    both = _settings(KT_OPS_LIVE_TICKET_SECRET=canonical)  # 옛 이름(TICKET_SECRET)도 있다
-    assert ops_api.ticket_keys(both) == (canonical.encode(),)
-    legacy_only = _settings(KT_OPS_LIVE_TICKET_SECRET="")
-    assert ops_api.ticket_keys(legacy_only) == (TICKET_SECRET.encode(),)
-    canonical_only = _settings(KT_OPS_LIVE_TICKET_SECRET=canonical, KTC_OPS_LIVE_TICKET_SECRET="")
-    assert ops_api.ticket_keys(canonical_only) == (canonical.encode(),)
-    # 정본 값에도 같은 거부 규칙(자리표시자·proxy 비밀과 같은 값·짧은 값)
-    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="<placeholder-secret-value-0123456789>")) == ()
-    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET=SECRET)) == ()
-    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="short")) == ()
+def test_uvicorn_has_a_websocket_protocol():
+    config = uvicorn.Config(FastAPI())
+    config.load()
+    assert config.ws_protocol_class is not None
+
+
+def test_retired_ticket_secret_is_ignored(monkeypatch):
+    monkeypatch.setenv("KTC_OPS_LIVE_TICKET_SECRET", TICKET_SECRET)
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="")) == ()
 
 
 def test_ticket_keys_are_separate_secret_with_rotation():
     assert ops_api.ticket_keys(_settings()) == (TICKET_SECRET.encode(),)
-    rotated = _settings(KTC_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET}-new, {TICKET_SECRET}")
+    rotated = _settings(KT_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET}-new, {TICKET_SECRET}")
     assert ops_api.ticket_keys(rotated) == ((TICKET_SECRET + "-new").encode(), TICKET_SECRET.encode())
     # 하나라도 32바이트 미만이면 열지 않는다. 관리자 proxy 비밀로 대신하지 않는다.
-    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET="short")) == ()
-    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET},short")) == ()
-    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET="")) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="short")) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET},short")) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="")) == ()
     placeholder = "<strong-random-ops-live-ticket-secret-placeholder>"
-    assert ops_api.ticket_keys(_settings(KTC_OPS_LIVE_TICKET_SECRET=placeholder)) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET=placeholder)) == ()
     same = "x" * 40
     assert ops_api.ticket_keys(
-        _settings(KTC_ADMIN_PROXY_SECRET=same, KTC_OPS_LIVE_TICKET_SECRET=same)
+        _settings(KTC_ADMIN_PROXY_SECRET=same, KT_OPS_LIVE_TICKET_SECRET=same)
     ) == ()
 
 
@@ -94,8 +91,8 @@ def test_ticket_keys_are_separate_secret_with_rotation():
     [
         ({}, True),
         ({"KT_OPS_LIVE_ALLOWED_ORIGINS": ""}, False),
-        ({"KTC_OPS_LIVE_TICKET_SECRET": ""}, False),
-        ({"KTC_OPS_LIVE_TICKET_SECRET": "too-short"}, False),
+        ({"KT_OPS_LIVE_TICKET_SECRET": ""}, False),
+        ({"KT_OPS_LIVE_TICKET_SECRET": "too-short"}, False),
         ({"KTC_OPS_TELEMETRY_ENABLED": False}, False),
     ],
 )
