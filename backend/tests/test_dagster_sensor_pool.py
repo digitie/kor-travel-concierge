@@ -16,6 +16,7 @@ from ktc.dagster import runtime as rt
 
 @pytest.fixture
 def sensor_loop(monkeypatch):
+    monkeypatch.setattr(rt, "SENSOR_CANCEL_GRACE_SECONDS", 0.2)
     loop = rt._SensorLoop()
     monkeypatch.setattr(rt, "_sensor_loop", loop)
     yield loop
@@ -46,14 +47,92 @@ def test_sensor_run_propagates_errors_and_timeouts(sensor_loop):
     async def hang():
         await asyncio.sleep(60)
 
+    loop = sensor_loop.loop()
     with pytest.raises(TimeoutError):
         rt.sensor_run(asyncio.wait_for(hang(), timeout=0.05))
-    # 실패한 coroutine이 loop를 망가뜨리지 않는다.
+    # coroutine 자신의 TimeoutError는 그대로 전달되고 loop를 버리지 않는다.
+    assert sensor_loop.loop() is loop
 
     async def ok():
         return 1
 
     assert rt.sensor_run(ok()) == 1
+
+
+def test_sensor_run_timeout_cancels_coroutine_and_keeps_loop(sensor_loop):
+    cancelled = threading.Event()
+
+    async def slow():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    loop = sensor_loop.loop()
+    with pytest.raises(TimeoutError, match="sensor DB"):
+        rt.sensor_run(slow(), timeout=0.1)
+    assert cancelled.wait(2)
+    assert sensor_loop.loop() is loop
+
+    async def ok():
+        return 2
+
+    assert rt.sensor_run(ok()) == 2
+
+
+def test_blocked_loop_is_abandoned_and_replaced(sensor_loop, monkeypatch):
+    import time
+
+    monkeypatch.setattr(rt, "SENSOR_CANCEL_GRACE_SECONDS", 0.1)
+
+    async def blocks():
+        time.sleep(1.5)  # 금지된 동기 대기 — loop 전체가 멈춘다
+
+    loop = sensor_loop.loop()
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        rt.sensor_run(blocks(), timeout=0.2)
+    assert time.monotonic() - started < 1.0
+
+    async def where():
+        return asyncio.get_running_loop()
+
+    # 막힌 loop를 기다리지 않고 새 loop에서 바로 돈다.
+    started = time.monotonic()
+    assert rt.sensor_run(where(), timeout=1) is not loop
+    assert time.monotonic() - started < 1.0
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_dead_loop_thread_is_replaced(sensor_loop):
+    async def dies():
+        raise SystemExit  # run_forever 밖으로 나가 loop thread가 죽는다
+
+    loop = sensor_loop.loop()
+    thread = sensor_loop._thread
+    with pytest.raises(TimeoutError):
+        rt.sensor_run(dies(), timeout=0.5)
+    thread.join(2)
+    assert not thread.is_alive()
+
+    async def where():
+        return asyncio.get_running_loop()
+
+    # 예전에는 이후 모든 sensor_run이 영영 끝나지 않았다.
+    assert rt.sensor_run(where(), timeout=2) is not loop
+
+
+def test_dead_thread_detected_before_submit(sensor_loop):
+    loop = sensor_loop.loop()
+    loop.call_soon_threadsafe(loop.stop)  # thread가 run_forever를 빠져나가 끝난다
+    sensor_loop._thread.join(2)
+
+    async def where():
+        return asyncio.get_running_loop()
+
+    # 시간 초과를 기다리지 않고 제출 전에 새 loop를 띄운다.
+    assert rt.sensor_run(where(), timeout=2) is not loop
 
 
 def test_loop_is_not_started_by_import_or_op_path(sensor_loop, monkeypatch):

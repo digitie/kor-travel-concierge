@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import hashlib
 import logging
 import os
@@ -153,24 +154,50 @@ class _SensorLoop:
     loop를 하나 띄우고 모든 sensor coroutine을 그 loop에 제출한다. asyncpg 연결은 만든 loop에만
     쓸 수 있는데, 이 engine은 이 loop에서만 쓰이므로 pool을 tick 사이에 재사용해도 안전하다.
     run worker(op)는 이 loop를 쓰지 않는다 — 처음 쓰일 때만 띄우므로 import만으로는 thread가 없다.
+
+    **sensor coroutine은 절대 loop를 막으면 안 된다**(동기 I/O·`time.sleep`·CPU 긴 계산 금지). loop
+    하나를 dispatch·유지보수·회수 sensor가 함께 쓰므로 한 coroutine이 막으면 모든 sensor가 같이 멈춘다.
+    방어선: `sensor_run`은 `SENSOR_CALL_TIMEOUT_SECONDS` 뒤 coroutine을 취소하고 TimeoutError를 내며,
+    취소마저 듣지 않는(막힌) loop나 죽은 loop thread(SystemExit 등)는 버리고 다음 호출에서 새로 띄운다.
+    버린 loop의 pool 연결은 프로세스가 끝나거나 서버가 끊을 때 회수된다.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
         self._pid = None
         self._loop = None
+        self._thread = None
         self._factory = None
+
+    def _healthy(self):
+        return (
+            self._loop is not None
+            and self._pid == os.getpid()
+            and self._thread is not None
+            and self._thread.is_alive()
+            and not self._loop.is_closed()
+        )
 
     def loop(self):
         with self._lock:
-            # fork된 자식은 부모의 loop thread를 물려받지 못한다. 자기 loop를 새로 띄운다.
-            if self._loop is None or self._pid != os.getpid():
+            # fork된 자식은 부모의 loop thread를 물려받지 못한다. thread가 죽었으면(coroutine의
+            # SystemExit·KeyboardInterrupt가 run_forever를 끝냄) 이후 제출은 영영 끝나지 않는다.
+            # 둘 다 자기 loop를 새로 띄운다.
+            if not self._healthy():
                 loop = asyncio.new_event_loop()
-                threading.Thread(
+                thread = threading.Thread(
                     target=loop.run_forever, name="ktc-sensor-db", daemon=True
-                ).start()
-                self._loop, self._pid, self._factory = loop, os.getpid(), None
+                )
+                thread.start()
+                self._loop, self._thread, self._pid = loop, thread, os.getpid()
+                self._factory = None
             return self._loop
+
+    def abandon(self, loop):
+        """취소에도 응답하지 않는 loop를 버린다. 다음 `loop()` 호출이 새 loop를 띄운다."""
+        with self._lock:
+            if self._loop is loop:
+                self._loop = self._thread = self._factory = None
 
     def owns_current_loop(self):
         try:
@@ -192,9 +219,35 @@ class _SensorLoop:
 _sensor_loop = _SensorLoop()
 
 
-def sensor_run(coro):
-    """sensor tick의 coroutine 하나를 공용 sensor loop에서 끝까지 실행한다(`asyncio.run` 대체)."""
-    return asyncio.run_coroutine_threadsafe(coro, _sensor_loop.loop()).result()
+# Dagster sensor RPC 기본 timeout(60초)보다 짧게 끊어 tick이 오류로 끝나고 다음 tick이 돌게 한다.
+SENSOR_CALL_TIMEOUT_SECONDS = 45
+# 취소를 요청한 뒤 coroutine이 끝나기를 기다리는 시간. 넘기면 loop가 막힌 것으로 보고 버린다.
+SENSOR_CANCEL_GRACE_SECONDS = 1
+
+
+def sensor_run(coro, *, timeout=None):
+    """sensor tick의 coroutine 하나를 공용 sensor loop에서 실행한다(`asyncio.run` 대체).
+
+    `timeout`(기본 `SENSOR_CALL_TIMEOUT_SECONDS`)을 넘기면 coroutine을 취소하고 TimeoutError를 낸다.
+    """
+    loop = _sensor_loop.loop()
+    future = asyncio.run_coroutine_threadsafe(coro, loop)
+    limit = SENSOR_CALL_TIMEOUT_SECONDS if timeout is None else timeout
+    # `future.result(timeout)`의 TimeoutError는 coroutine 자신이 낸 TimeoutError(`asyncio.wait_for`)와
+    # 같은 class라 구분할 수 없다. 완료 여부로 판정한다.
+    done, _ = concurrent.futures.wait([future], timeout=limit)
+    if not done:
+        # concurrent future 취소가 loop의 task 취소로 전달된다(await 지점에서 CancelledError).
+        future.cancel()
+        # 취소 표시는 즉시 끝나므로 loop가 실제로 도는지는 빈 coroutine으로 따로 확인한다.
+        probe = asyncio.run_coroutine_threadsafe(asyncio.sleep(0), loop)
+        done, _ = concurrent.futures.wait([probe], timeout=SENSOR_CANCEL_GRACE_SECONDS)
+        if not done:
+            # loop가 응답하지 않는다 — 누군가 loop를 막고 있다. 다른 sensor까지 묶이지 않게 버린다.
+            probe.cancel()
+            _sensor_loop.abandon(loop)
+        raise TimeoutError(f"sensor DB 호출이 {limit}초를 넘었습니다")
+    return future.result()
 
 
 @asynccontextmanager

@@ -6,7 +6,8 @@
   - 1회성 수집 패널 `crawl_runs WHERE job_type='harvest' ORDER BY id DESC LIMIT`: 운영 EXPLAIN 325ms·버퍼 15,356(pkey 역순 scan이 16,491행 버림 — 42,521행 중 42,095행이 source_scan). e2e 중 평균 1.4초·최대 17.9초.
 - 변경: (1) sensor coroutine을 grpc 프로세스 공용 loop 하나(`rt.sensor_run`)에서 돌리고 그 loop의 pool(최대 3)을 재사용 — op 경로는 그대로. (2) dispatch는 pending 행이 있는 lane만, 유지보수는 주기가 된 job만 `has_active_run`. (3) 전량 feature export sync는 기존 `payload_json`을 `defer`. (4) migration 0032: `ix_feature_exports_payload_json_gin` 제거(idx_scan 0·6.7MB), `ix_crawl_runs_job_type_id(job_type, id)` 추가, `ix_crawl_runs_state` 제거(`ix_crawl_runs_claim_pending` 선두 컬럼과 중복).
 - 로컬(postgis 18-3.6, origin/main 대 브랜치): sensor 1시간 시뮬레이션 새 연결 422→2·client CPU 72→22ms/분·PG 서버 CPU 4.8→0.5초/시간. 전량 sync 변경 0건 p50 −21%, 전량 발행 WAL 8.1→2.6MiB. crawl_runs(운영 분포 복제) harvest 최신 50건 5.1→0.33ms·버퍼 1,641→52, 작업 목록 count 16.6→1.5ms, claim·state 조회 동일. 쓰기(2,000행 insert+update 2회) 70→82ms·WAL +2% — crawl_runs 쓰기는 이제 시간당 몇 건이다.
-- 시험: `test_dagster_sensor_pool.py` 8건 신규, `test_dagster_recovery`의 UNKNOWN lane 기대를 갱신(page는 읽고 발화·keyset은 보류). 로컬 전체 1,117 통과.
+- 적대 리뷰 2건 반영(차단 없음): 공용 loop thread가 죽으면(coroutine의 SystemExit 등) 다음 호출이 새 loop를 띄우고, `sensor_run`은 45초(Dagster sensor RPC 60초 미만)에 coroutine을 취소한다 — 취소에도 응답 없는 막힌 loop는 버린다. sensor coroutine은 loop를 막으면 안 된다는 주석. migration 0032에 `SET LOCAL lock_timeout = '5s'`(drain 상태로 적용 — 배포 문서). 운영 harvest 행은 190개뿐이고 조회는 LIMIT 200(`ONE_TIME_HARVEST_SCAN_LIMIT`)이라 옛 plan은 늘 pkey 역순으로 테이블 전체를 훑었다(최대 17.9초의 원인). grpc 프로세스마다 공유 PG 유휴 연결이 최대 3개 상주한다.
+- 시험: `test_dagster_sensor_pool.py` 12건 신규, `test_dagster_recovery`의 UNKNOWN lane 기대를 갱신(page는 읽고 발화·keyset은 보류). 로컬 전체 1,117 통과.
 - 남김: Common `reconciliation_sensor`의 tick마다 `context.log.info`(compute log stream), 오래된 빈 source_scan 행 42,095개 보존 정책(소유자 결정), 대량 재발행 때 행마다 `nextval` 왕복.
 
 ## 2026-12-12 — Dagster run 비용 절감: in-process executor·빈 source scan 미발화·sensor 간격·bytecode (T-214)
