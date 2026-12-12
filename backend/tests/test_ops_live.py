@@ -58,6 +58,20 @@ def test_migration_trigger_matches_bootstrap_sql():
     assert module.down_revision == "20261212_0033"
 
 
+def test_canonical_ticket_secret_name_wins_over_legacy():
+    canonical = "canonical-ops-live-ticket-secret-0123456789"
+    both = _settings(KT_OPS_LIVE_TICKET_SECRET=canonical)  # 옛 이름(TICKET_SECRET)도 있다
+    assert ops_api.ticket_keys(both) == (canonical.encode(),)
+    legacy_only = _settings(KT_OPS_LIVE_TICKET_SECRET="")
+    assert ops_api.ticket_keys(legacy_only) == (TICKET_SECRET.encode(),)
+    canonical_only = _settings(KT_OPS_LIVE_TICKET_SECRET=canonical, KTC_OPS_LIVE_TICKET_SECRET="")
+    assert ops_api.ticket_keys(canonical_only) == (canonical.encode(),)
+    # 정본 값에도 같은 거부 규칙(자리표시자·proxy 비밀과 같은 값·짧은 값)
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="<placeholder-secret-value-0123456789>")) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET=SECRET)) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="short")) == ()
+
+
 def test_ticket_keys_are_separate_secret_with_rotation():
     assert ops_api.ticket_keys(_settings()) == (TICKET_SECRET.encode(),)
     rotated = _settings(KTC_OPS_LIVE_TICKET_SECRET=f"{TICKET_SECRET}-new, {TICKET_SECRET}")

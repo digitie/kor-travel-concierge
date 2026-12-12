@@ -2,10 +2,12 @@
 //
 // 브라우저는 concierge **API origin**의 `WS /api/v1/admin/ops/live`에 직접 붙는다(BFF가 WS를 중계하지 않는다).
 // 연결마다 이 BFF가 30초 1회용 ticket을 발급한다(`POST /api/ops/live-ticket`). 서명 비밀
-// `KTC_OPS_LIVE_TICKET_SECRET`은 API와 공유하는 전용 값이다(관리자 proxy 비밀과 따로, 32바이트 이상, 쉼표 목록이면
+// `KT_OPS_LIVE_TICKET_SECRET`(정본, 비었으면 옛 `KTC_OPS_LIVE_TICKET_SECRET`)은 API와 공유하는 전용 값이다(관리자 proxy 비밀과 따로, 32바이트 이상, 쉼표 목록이면
 // 첫째로 서명). 값은 어디에도 출력하지 않는다. 셋 중 하나라도 없으면 실시간 채널은 꺼진 채(화면은 기존 polling)다.
 export const OPS_LIVE_URL_ENV = "KTC_OPS_LIVE_URL";
-export const OPS_LIVE_TICKET_SECRET_ENV = "KTC_OPS_LIVE_TICKET_SECRET";
+// 플랫폼 정본 이름(Manager가 주입). 옛 이름은 정본이 비었을 때만 읽는다(전환 동안).
+export const OPS_LIVE_TICKET_SECRET_ENV = "KT_OPS_LIVE_TICKET_SECRET";
+export const LEGACY_OPS_LIVE_TICKET_SECRET_ENV = "KTC_OPS_LIVE_TICKET_SECRET";
 export const OPS_LIVE_ORIGINS_ENV = "KT_OPS_LIVE_ALLOWED_ORIGINS";
 export const OPS_LIVE_AUDIENCE = "concierge-ops-live";
 export const OPS_LIVE_SCOPES = ["ops:logs", "ops:metrics", "ops:read"] as const;
@@ -33,7 +35,8 @@ export function readOpsLiveUrl(env: Env = process.env, local = isLocalEnv(env)):
 
 /** 서명 비밀(첫째 항목). 짧거나 자리표시자(`<…>`)면 없음으로 본다 — API의 판정과 같다. */
 export function readTicketSecret(env: Env = process.env): string | null {
-  const parts = (env[OPS_LIVE_TICKET_SECRET_ENV] ?? "")
+  const raw = (env[OPS_LIVE_TICKET_SECRET_ENV] ?? "").trim() || (env[LEGACY_OPS_LIVE_TICKET_SECRET_ENV] ?? "");
+  const parts = raw
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);

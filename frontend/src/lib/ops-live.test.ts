@@ -31,6 +31,11 @@ describe("ops live config", () => {
     expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: `<${SECRET}>` })).toBeNull();
     expect(readTicketSecret({ KTC_OPS_LIVE_TICKET_SECRET: SECRET, KTC_ADMIN_PROXY_SECRET: SECRET })).toBeNull();
     expect(readTicketSecret({})).toBeNull();
+    // 정본 이름이 우선, 비었으면 옛 이름
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: `${SECRET}-kt`, KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBe(`${SECRET}-kt`);
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: " ", KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBe(SECRET);
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: `<${SECRET}>`, KTC_OPS_LIVE_TICKET_SECRET: SECRET })).toBeNull();
+    expect(readTicketSecret({ KT_OPS_LIVE_TICKET_SECRET: SECRET, KTC_ADMIN_PROXY_SECRET: SECRET })).toBeNull();
   });
 
   it("normalizes origins like the API", () => {
