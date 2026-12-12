@@ -56,6 +56,29 @@
 8. 소유자: OPNsense HAProxy concierge API backend의 WS upgrade 허용·`timeout tunnel` ≥ 60초.
 9. **되돌리기**: 이전 이미지 태그 → `activate-concierge`. 필요하면 `alembic downgrade 20261212_0032`(trigger·`ops_console` 스키마 제거 — 관측 데이터만). env만 비우면 live만 꺼진다.
 
+## DB 역할 전환
+
+Manager #700의 one-shot으로 `kor_travel_concierge_runtime`을 준비한다. 운영 관측 보존 작업에는 같은 DB에 별도 로그인
+`kor_travel_concierge_ops_maintenance`를 준비한다. 두 역할에 필요한 접속 권한을 주고, 객체 소유와 역할 구성원 자격을 두지 않는다.
+
+1. 기존 소유자 접속으로 0036을 적용한다. 두 역할 설정을 함께 넘긴다.
+
+   ```bash
+   python -m alembic -c /app/alembic.ini \
+     -x runtime_role=kor_travel_concierge_runtime \
+     -x maintenance_role=kor_travel_concierge_ops_maintenance upgrade head
+   ```
+
+2. runtime 접속으로 업무 읽기·쓰기, 운영 콘솔 조회, `emit_event` 실행, 원장 직접 쓰기 거부를 확인한다. 새 runtime 역할의
+   `ops_monitor.contract_version()`도 확인한다.
+3. 격리된 one-shot에서 정비 전용 DB 접속을 `DATABASE_URL`로 받아 `python -m ktc.cli ops-purge`를 실행한다. 현행 1시간
+   주기로 실행할 수 있고 모든 보존 대상이 성공하는지 확인한다. 정비·소유 접속 값은 API·MCP·Dagster에 넘기지 않는다.
+4. `KTC_OPS_PURGE_INTERVAL_SECONDS=0`으로 API 자체 삭제를 끈다. Manager root `.env`의
+   `KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL`을 runtime 접속으로 바꾸고 `activate-concierge` 후 운영 검증을 반복한다.
+
+되돌릴 때 앱 접속과 API 보존 주기를 먼저 원복한다. 권한까지 회수할 때는 0036 적용 때와 같은 `-x` 설정으로
+`downgrade 20261213_0035`를 실행한다. 별도 역할을 쓰지 않는 배포는 `-x`를 생략해 기존 동작을 유지한다.
+
 ## 5. 리뷰에서 반복된 지적(다른 앱 채택 때도 나온 것)
 
 - **예외 문장으로 비밀 유출**: `OpsLogHandler`는 예외 문장을 저장한다. SQLAlchemy는 bind 값을 문장에 싣는다 → 모든 engine `hide_parameters=True` + handler에서 한 번 더 제거.
