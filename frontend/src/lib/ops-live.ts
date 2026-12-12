@@ -49,6 +49,8 @@ export function readTicketSecret(env: Env = process.env): string | null {
 export function normalizeOrigin(raw: string, allowHttp: boolean): string | null {
   const value = raw.trim();
   if (!value || value === "null" || value.includes("*")) return null;
+  // API(Python urlsplit)와 해석이 갈리는 값은 받지 않는다: 비 ASCII(punycode 변환)·`//` 없는 형식·역슬래시.
+  if (!/^https?:\/\/[!-~]+$/i.test(value) || value.includes("\\")) return null;
   let url: URL;
   try {
     url = new URL(value);
@@ -90,4 +92,10 @@ export class TicketRateLimiter {
     this.issued.set(subject, window);
     return true;
   }
+}
+
+/** ticket `sub` — 관리자 이름 원문(이메일일 수 있다) 대신 짧은 SHA-256 hex(설계: 불투명 id). */
+export async function opaqueSubject(username: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`concierge-admin:${username}`));
+  return Array.from(new Uint8Array(digest).slice(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

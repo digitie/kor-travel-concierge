@@ -13,6 +13,7 @@ import {
   TicketRateLimiter,
   normalizeOrigin,
   isLocalEnv,
+  opaqueSubject,
   readAllowedOrigins,
   readTicketSecret,
 } from "@/lib/ops-live";
@@ -39,10 +40,10 @@ export async function POST(request: NextRequest): Promise<Response> {
 
   const origin = normalizeOrigin(request.headers.get("origin") ?? "", isLocalEnv());
   if (!origin || !allowed.has(origin)) return problem(403, "ORIGIN_DENIED");
-  const site = request.headers.get("sec-fetch-site");
-  if (site !== null && site !== "same-origin") return problem(403, "ORIGIN_DENIED");
+  // 관리자 화면의 fetch는 늘 보낸다(설계 §5.2-1). 없으면(비 브라우저) 거절한다.
+  if (request.headers.get("sec-fetch-site") !== "same-origin") return problem(403, "ORIGIN_DENIED");
 
-  const subject = adminUsernameFromEnv();
+  const subject = await opaqueSubject(adminUsernameFromEnv());
   if (!limiter.allow(subject)) return problem(429, "RATE_LIMITED");
 
   const ticket = await issueOpsTicket({

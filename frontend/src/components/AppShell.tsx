@@ -98,7 +98,7 @@ function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { lo
         />
       ) : null}
       {/* 운영 콘솔 실시간 연결 상태(T-221). 실시간 채널이 꺼져 있으면 그리지 않는다. */}
-      {!collapsed && !inDrawer ? <OpsLiveIndicator className="px-1 text-[var(--shell-rail-muted)]" /> : null}
+      {!collapsed ? <OpsLiveIndicator className="px-1 text-[var(--shell-rail-muted)]" /> : null}
       <Button
         aria-label="로그아웃"
         className={cn(

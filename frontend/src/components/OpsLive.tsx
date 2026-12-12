@@ -5,25 +5,30 @@
 // 있으면(설정 없음) 아무것도 하지 않고 기존 polling이 그대로 동작한다.
 import { OpsLiveBadge, type OpsLiveState, type OpsLiveSubscription, useOpsLive } from "@kor-travel/ui/ops";
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 const CRAWL_RUN_TOPIC = "x.concierge.crawl_run";
-// 작업 상태가 바뀌면 다시 읽는 질의(작업 목록·작업 상세·작업 영상 통계).
-const RUN_QUERY_ROOTS = new Set(["runs", "run", "run-video-stats", "job-videos", "job-places"]);
+// 작업 상태가 바뀌면 다시 읽는 질의(작업 큐 상태·목록·상세·영상 통계·수집 대상).
+const RUN_QUERY_ROOTS = new Set(["run-queue", "runs", "run", "run-video-stats", "job-videos", "job-places", "source-targets"]);
+// 이벤트가 몰리면 재조회를 한 번으로 묶는다.
+const INVALIDATE_DEBOUNCE_MS = 400;
+const SNAPSHOT_RETRY_MS = [1_000, 5_000, 15_000, 60_000];
 
 type LiveStatus = { state: OpsLiveState; lastEventAt: number | null } | null;
 const OpsLiveStatusContext = createContext<LiveStatus>(null);
 
 type Snapshot = { since: string; ledgerId: string | null };
 
-async function fetchSnapshot(): Promise<Snapshot | null> {
+/** 실시간 구독 시작점. live가 꺼져 있으면 `"disabled"`, 일시 실패는 예외(다시 시도한다). */
+async function fetchSnapshot(): Promise<Snapshot | "disabled"> {
   const response = await fetch("/api/v1/admin/ops/capabilities", { cache: "no-store" });
-  if (!response.ok) return null;
+  if (!response.ok) throw new Error(`capabilities ${response.status}`);
   const body = (await response.json()) as {
     data?: { capabilities?: string[] };
     meta?: { live_cursor?: string; ledger_id?: string };
   };
-  if (!body.data?.capabilities?.includes("live") || !body.meta?.live_cursor) return null;
+  if (!body.data?.capabilities?.includes("live")) return "disabled";
+  if (!body.meta?.live_cursor) throw new Error("live_cursor 없음");
   return { since: body.meta.live_cursor, ledgerId: body.meta.ledger_id ?? null };
 }
 
@@ -43,47 +48,88 @@ async function poll(subsParam: string) {
   return (await response.json()).data;
 }
 
+/** 일시 실패는 1·5·15·60초 간격으로 다시 시도한다. live가 꺼져 있으면 null. 언마운트되면 멈춘다. */
+async function snapshotWithRetry(alive: () => boolean): Promise<Snapshot | null> {
+  for (let attempt = 0; alive(); attempt += 1) {
+    try {
+      const next = await fetchSnapshot();
+      return next === "disabled" ? null : next;
+    } catch {
+      const wait = SNAPSHOT_RETRY_MS[Math.min(attempt, SNAPSHOT_RETRY_MS.length - 1)];
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  return null;
+}
+
 export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null; children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  // 첫 시작점만 상태로 둔다. reset 뒤에는 클라이언트의 `resume`으로 같은 구독을 이어 간다(subs를 갈아끼우지 않는다).
+  const [initial, setInitial] = useState<Snapshot | null>(null);
+  const [broken, setBroken] = useState(false);
+  const alive = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const refreshSnapshot = useCallback(() => {
-    if (!liveUrl) return;
-    fetchSnapshot()
-      .then((next) => {
-        setSnapshot(next);
-        // 구독 시작점 이전의 변화를 놓치지 않게 목록을 한 번 다시 읽는다.
-        if (next) void queryClient.invalidateQueries({ predicate: (q) => RUN_QUERY_ROOTS.has(String(q.queryKey[0])) });
-      })
-      .catch(() => setSnapshot(null));
-  }, [liveUrl, queryClient]);
+  const invalidateRuns = useCallback(() => {
+    if (timer.current !== null) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      void queryClient.invalidateQueries({ predicate: (q) => RUN_QUERY_ROOTS.has(String(q.queryKey[0])) });
+    }, INVALIDATE_DEBOUNCE_MS);
+  }, [queryClient]);
 
   useEffect(() => {
-    refreshSnapshot();
-  }, [refreshSnapshot]);
+    alive.current = true;
+    if (liveUrl) {
+      void snapshotWithRetry(() => alive.current).then((next) => {
+        if (!alive.current || !next) return;
+        setInitial(next);
+        invalidateRuns(); // 시작점 이전의 변화를 놓치지 않게 한 번 다시 읽는다
+      });
+    }
+    return () => {
+      alive.current = false;
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+    };
+  }, [liveUrl, invalidateRuns]);
 
   const subs = useMemo<OpsLiveSubscription[]>(
-    () => (snapshot ? [{ name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since: snapshot.since, ledgerId: snapshot.ledgerId }] : []),
-    [snapshot],
+    () => (initial ? [{ name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since: initial.since, ledgerId: initial.ledgerId }] : []),
+    [initial],
   );
 
   const live = useOpsLive({
     url: liveUrl ?? "",
-    enabled: Boolean(liveUrl && snapshot),
+    enabled: Boolean(liveUrl && initial && !broken),
     getTicket: fetchTicket,
     subs,
     poll,
     onEvent: (_name, event) => {
-      if (event.topic !== CRAWL_RUN_TOPIC) return;
-      void queryClient.invalidateQueries({ predicate: (q) => RUN_QUERY_ROOTS.has(String(q.queryKey[0])) });
+      if (event.topic === CRAWL_RUN_TOPIC) invalidateRuns();
     },
-    // 재개 창(24시간)을 넘었거나 원장이 바뀌었다 — 새 시작점을 받고 목록을 다시 읽는다.
-    onReset: () => refreshSnapshot(),
+    onReset: (_name, reason, resume) => {
+      // 구독 자체가 거절됐다(`error:*`) — 다시 붙어도 같으니 멈추고 기존 polling에 맡긴다.
+      if (reason.startsWith("error:")) {
+        setBroken(true);
+        return;
+      }
+      // 재개 창 초과·원장 교체: 새 시작점으로 같은 구독을 이어 가고 목록을 다시 읽는다.
+      void snapshotWithRetry(() => alive.current).then((next) => {
+        if (!alive.current) return;
+        if (!next) {
+          setBroken(true);
+          return;
+        }
+        resume(next.since, next.ledgerId);
+        invalidateRuns();
+      });
+    },
   });
 
   const status = useMemo<LiveStatus>(
-    () => (liveUrl && snapshot ? { state: live.state, lastEventAt: live.lastEventAt } : null),
-    [liveUrl, snapshot, live.state, live.lastEventAt],
+    () => (liveUrl && initial && !broken ? { state: live.state, lastEventAt: live.lastEventAt } : null),
+    [liveUrl, initial, broken, live.state, live.lastEventAt],
   );
   return <OpsLiveStatusContext.Provider value={status}>{children}</OpsLiveStatusContext.Provider>;
 }

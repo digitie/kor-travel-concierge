@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   TicketRateLimiter,
+  opaqueSubject,
   normalizeOrigin,
   readAllowedOrigins,
   readOpsLiveUrl,
@@ -39,6 +40,9 @@ describe("ops live config", () => {
       expect(normalizeOrigin(bad, false)).toBeNull();
     }
     expect(normalizeOrigin("http://127.0.0.1:12605", true)).toBe("http://127.0.0.1:12605");
+    for (const odd of ["https://관리.example.test", "https:admin.example.test", String.raw`https://a.example.test\x`]) {
+      expect(normalizeOrigin(odd, false)).toBeNull();
+    }
     expect(
       [...readAllowedOrigins({ KT_OPS_LIVE_ALLOWED_ORIGINS: " https://a.example.test , null " }, false)],
     ).toEqual(["https://a.example.test"]);
@@ -51,5 +55,14 @@ describe("ops live config", () => {
     expect(limiter.allow("admin", 2)).toBe(false);
     expect(limiter.allow("other", 2)).toBe(true);
     expect(limiter.allow("admin", 60_001)).toBe(true);
+  });
+});
+
+describe("opaque subject", () => {
+  it("never carries the admin name", async () => {
+    const sub = await opaqueSubject("admin@example.test");
+    expect(sub).toMatch(/^[0-9a-f]{24}$/);
+    expect(sub).not.toContain("admin");
+    expect(await opaqueSubject("admin@example.test")).toBe(sub);
   });
 });
