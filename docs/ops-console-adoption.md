@@ -31,3 +31,9 @@
 - **경보**: 공용 Telegram 운영 bot·그룹(Manager가 `KT_OPS_TELEGRAM_*`로 주입), 메시지 첫 줄 `[concierge]`.
 - **Manager 몫**: registry `conc` target의 `ops_console` 블록과 concierge DB의 `ops-monitor provision` — Manager #691 뒤 별도 PR.
 - **배포**: Manager `conc` target(n150), 배포는 Claude가 맡는다(소유자 결정 2026-12-12). PR마다 배포 메모를 남긴다.
+
+## 구현 상태(2026-12-12)
+
+- #299 데이터 평면(원장·로그·요청·호출 기록), #300 `{ops}` 실시간 채널·Dagster 브리지·`x.concierge.crawl_run`, #301 화면(ui 0.2.10, BFF ticket,
+  실시간 작업 큐 갱신·연결 배지). 실시간 채널 env: API·UI `KTC_OPS_LIVE_TICKET_SECRET`·`KT_OPS_LIVE_ALLOWED_ORIGINS`, UI `KTC_OPS_LIVE_URL`
+  (Manager #693이 root `.env`에서 파생). 남은 일은 [`tasks.md`](tasks.md) T-221.
