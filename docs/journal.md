@@ -1,3 +1,11 @@
+## 2026-12-12 — 공용 운영 콘솔 P1-3 화면: ui 0.2.10·BFF ticket·실시간 작업 큐 (T-221)
+
+- Common ui 0.2.10·tokens 0.1.11(main artifact 16603492602, catalog `02d08af8`)로 올렸다. frontend guard ref도 `02d08af8`. Toast는 설치하지 않는다.
+- BFF `POST /api/ops/live-ticket`: 세션 → same-origin → `Origin` ∈ `KT_OPS_LIVE_ALLOWED_ORIGINS`(API와 같은 정규화) → `Sec-Fetch-Site: same-origin` → 주체별 분당 10회 → `issueOpsTicket`(전용 `KTC_OPS_LIVE_TICKET_SECRET` 첫째 항목, 30초). API가 `issue_tickets=False`라 이 route가 유일한 발급 경계다.
+- `OpsLiveProvider`(관리자 레이아웃): `capabilities` meta의 `live_cursor`부터 `x.concierge.crawl_run`을 구독하고, 이벤트·reset마다 작업 질의(`runs`·`run`·`run-video-stats`·`job-videos`·`job-places`)를 다시 읽는다(payload를 데이터로 쓰지 않음). WS URL은 실행 시 env `KTC_OPS_LIVE_URL`(wss, API origin). 세 설정 중 하나라도 없으면 아무것도 하지 않고 기존 polling 그대로. rail 아래 `OpsLiveBadge`(live·reconnecting·polling·offline).
+- 시험: `ops-live.test.ts`(WS URL·ticket 비밀·origin 정규화·발급 상한). 컨테이너(node 26.13.1·npm 12.0.1)에서 check:dependencies·lint·type-check·vitest 436·production build 통과.
+- 남김: 로그·호출·타임라인·파이프라인 공용 화면 부품(common #120·#122)과 그 REST — 발행 뒤 다음 PR.
+
 ## 2026-12-12 — 공용 운영 콘솔 P1-1 데이터 평면 (T-221)
 
 - Common py `0.1.0.dev8`(`060ee844`) + `ops` extra로 핀을 올렸다(backend `[http,ops]`·dagster `[dagster,http,ops]`, Python 정책 ref `02d08af8`).

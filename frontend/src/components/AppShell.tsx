@@ -12,6 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { JobStatusLink } from "@/components/JobStatusLink";
+import { OpsLiveIndicator } from "@/components/OpsLive";
 import { Button } from "@/components/ui/button";
 import { adminRouteLayout, pickActiveNavHref } from "@/lib/nav";
 import { cn } from "@/lib/utils";
@@ -96,6 +97,8 @@ function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { lo
           variant="menu"
         />
       ) : null}
+      {/* 운영 콘솔 실시간 연결 상태(T-221). 실시간 채널이 꺼져 있으면 그리지 않는다. */}
+      {!collapsed && !inDrawer ? <OpsLiveIndicator className="px-1 text-[var(--shell-rail-muted)]" /> : null}
       <Button
         aria-label="로그아웃"
         className={cn(

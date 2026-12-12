@@ -2,7 +2,9 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 
 import { AppShell } from "@/components/AppShell";
+import { OpsLiveProvider } from "@/components/OpsLive";
 import { VWorldKeyProvider } from "@/components/VWorldKeyProvider";
+import { readOpsLiveUrl, readTicketSecret } from "@/lib/ops-live";
 import { readVWorldBrowserKey } from "@/lib/vworld-browser-key";
 
 // 관리자 화면은 셸을 레이아웃에서 한 번만 그려 이동 사이에 유지한다(drawer 이동 뒤 본문 포커스).
@@ -14,9 +16,13 @@ import { readVWorldBrowserKey } from "@/lib/vworld-browser-key";
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   await connection();
   const { key } = readVWorldBrowserKey();
+  // 운영 콘솔 실시간 채널(T-221): API origin의 WS URL도 실행 시 env에서 읽는다. ticket 비밀이 없으면 켜지 않는다.
+  const liveUrl = readTicketSecret() ? readOpsLiveUrl() : null;
   return (
     <VWorldKeyProvider value={key}>
-      <AppShell>{children}</AppShell>
+      <OpsLiveProvider liveUrl={liveUrl}>
+        <AppShell>{children}</AppShell>
+      </OpsLiveProvider>
     </VWorldKeyProvider>
   );
 }
