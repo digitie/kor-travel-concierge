@@ -272,6 +272,11 @@ def test_log_handler_strips_sql_parameters():
     built = ops_console.log_handler.build_record(record)
     assert "PLAINTEXT" not in built["message"]
     assert "[parameters: [REDACTED]]" in built["message"]
+    # 닫는 괄호가 없는(2 KiB에서 잘린) 덩어리도 지운다
+    cut = logging.LogRecord(
+        "ktc.x", logging.ERROR, __file__, 1, "x [parameters: ('AIzaSy-CUT-KEY', 'a]b'", None, None
+    )
+    assert "CUT-KEY" not in ops_console.log_handler.build_record(cut)["message"]
 
 
 def test_http_client_wraps_proxy_mounts(monkeypatch, collector):
@@ -302,9 +307,12 @@ async def test_stop_writers_is_bounded_when_db_hangs(monkeypatch):
     monkeypatch.setattr(ops_console, "STOP_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(ops_console, "get_settings", lambda: SimpleNamespace(KTC_OPS_LOG_LEVEL="WARNING"))
     sink = ops_console.MeteredQueueSink("call", hang)
+    requests_sink = ops_console.MeteredQueueSink("request", hang)
     monkeypatch.setattr(ops_console, "call_sink", sink)
+    monkeypatch.setattr(ops_console, "request_sink", requests_sink)
     ops_console._start_writers(object())
     sink.submit({"call_id": "c_1"})
+    requests_sink.submit({"request_log_id": "r_1"})
     loop = asyncio.get_running_loop()
     started = loop.time()
     await ops_console._stop_writers()

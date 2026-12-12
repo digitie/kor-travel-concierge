@@ -158,7 +158,8 @@ async def _write_logs(records: list[dict[str, Any]]) -> None:
 # SQLAlchemy 오류 문장의 bind 값 덩어리(`[parameters: (...)]`). engine은 `hide_parameters=True`이지만 다른 engine
 # (시험·도구)의 예외가 섞여도 값이 `ops_log`에 남지 않게 한 번 더 지운다. common 가림 규칙은 이 모양을 잡지 않는다.
 _SQL_PARAMETERS = re.compile(
-    r"\[parameters: .*?\](?=\s*(?:\(Background on this error|\n|$))", re.DOTALL
+    # 닫는 `]`에 기대지 않는다(값 안의 `]`·2 KiB 자름) — 다음 SQLAlchemy 안내 줄이나 문장 끝까지 지운다.
+    r"\[parameters: .*?(?=\(Background on this error|\Z)", re.DOTALL
 )
 
 
@@ -167,7 +168,7 @@ class ConciergeOpsLogHandler(OpsLogHandler):
 
     def build_record(self, record: logging.LogRecord) -> dict[str, Any]:
         built = super().build_record(record)
-        built["message"] = _SQL_PARAMETERS.sub("[parameters: [REDACTED]]", built["message"])
+        built["message"] = _SQL_PARAMETERS.sub("[parameters: [REDACTED]]\n", built["message"])
         return built
 
 
@@ -465,12 +466,13 @@ async def _stop_writers() -> None:
     global _engine
     logging.getLogger().removeHandler(log_handler)
     try:
-        async with asyncio.timeout(STOP_BUDGET_SECONDS):
-            try:
-                await log_handler.stop()
-            finally:
-                await call_sink.close()
-                await request_sink.close()
+        # 세 sink를 함께 기다린다 — 시간이 다 되면 gather 취소가 셋 모두에 닿는다(하나씩이면 첫 sink만 취소된다).
+        await asyncio.wait_for(
+            asyncio.gather(
+                log_handler.stop(), call_sink.close(), request_sink.close(), return_exceptions=True
+            ),
+            timeout=STOP_BUDGET_SECONDS,
+        )
     except TimeoutError:
         pass  # 남은 기록은 버린다(손실 허용 관측)
     finally:
