@@ -29,6 +29,7 @@ def _settings(**overrides) -> Settings:
     base = {
         "KTC_ADMIN_PROXY_SECRET": SECRET,
         "KTC_OPS_LIVE_TICKET_SECRET": TICKET_SECRET,
+        "KT_OPS_LIVE_TICKET_SECRET": "",  # 개발 환경의 정본 env가 시험의 옛 이름 값을 덮지 않게
         "KT_OPS_LIVE_ALLOWED_ORIGINS": ORIGIN,
         "KTC_OPS_DAGSTER_BRIDGE_ENABLED": False,
         "DATABASE_URL": os.getenv("KTC_TEST_PG_DSN") or "postgresql+asyncpg://x:x@127.0.0.1:1/x",
@@ -56,6 +57,20 @@ def test_migration_trigger_matches_bootstrap_sql():
     assert module.FUNCTION == ops_console.CRAWL_RUN_TRIGGER_STATEMENTS[0]
     assert module.TRIGGER == ops_console.CRAWL_RUN_TRIGGER_STATEMENTS[3]
     assert module.down_revision == "20261212_0033"
+
+
+def test_canonical_ticket_secret_name_wins_over_legacy():
+    canonical = "canonical-ops-live-ticket-secret-0123456789"
+    both = _settings(KT_OPS_LIVE_TICKET_SECRET=canonical)  # 옛 이름(TICKET_SECRET)도 있다
+    assert ops_api.ticket_keys(both) == (canonical.encode(),)
+    legacy_only = _settings(KT_OPS_LIVE_TICKET_SECRET="")
+    assert ops_api.ticket_keys(legacy_only) == (TICKET_SECRET.encode(),)
+    canonical_only = _settings(KT_OPS_LIVE_TICKET_SECRET=canonical, KTC_OPS_LIVE_TICKET_SECRET="")
+    assert ops_api.ticket_keys(canonical_only) == (canonical.encode(),)
+    # 정본 값에도 같은 거부 규칙(자리표시자·proxy 비밀과 같은 값·짧은 값)
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="<placeholder-secret-value-0123456789>")) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET=SECRET)) == ()
+    assert ops_api.ticket_keys(_settings(KT_OPS_LIVE_TICKET_SECRET="short")) == ()
 
 
 def test_ticket_keys_are_separate_secret_with_rotation():

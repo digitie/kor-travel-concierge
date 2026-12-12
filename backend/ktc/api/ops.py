@@ -6,7 +6,7 @@ ADR-022. 프리미티브는 common `kortravelcommon.ops.live`·`dagster_bridge`�
 - **인증**: REST(`capabilities`·`live/events` polling 대체)는 기존 관리자 API와 같은 `require_admin_proxy`(BFF 전용).
   WS `live`는 쿠키·proxy 비밀이 아니라 BFF가 발급한 30초 1회용 ticket(`Sec-WebSocket-Protocol`)과 서버 `Origin`
   허용 목록으로만 연다. 브라우저가 API origin에 직접 붙는다(설계 Q1). ticket은 API가 발급하지 않는다(세션이 BFF에 있다).
-- **ticket 키**: BFF와 API가 공유하는 전용 비밀 `KTC_OPS_LIVE_TICKET_SECRET`(32바이트 이상, 설계 §5.2·§13.2 —
+- **ticket 키**: BFF와 API가 공유하는 전용 비밀 `KT_OPS_LIVE_TICKET_SECRET`(플랫폼 정본 이름, 전환 동안 옛 `KTC_OPS_LIVE_TICKET_SECRET` 대체 — 32바이트 이상, 설계 §5.2·§13.2 —
   관리자 proxy 비밀과 따로다. ticket은 브라우저에 보이므로 그 서명 키가 관리자 쓰기 경계 비밀과 엮이면 안 된다).
   쉼표로 여럿을 주면 첫째로 서명하고 모두로 검증한다(교체). 비밀이 짧거나 허용 origin이 없으면 실시간 채널을
   열지 않는다(capability에서 `live`가 빠진다).
@@ -60,7 +60,7 @@ def ticket_keys(settings: Settings) -> tuple[bytes, ...]:
     """검증 키 목록(첫째가 BFF의 서명 키). 하나라도 32바이트 미만이면 빈 목록 — 실시간 채널을 열지 않는다."""
     keys = tuple(
         part.strip().encode("utf-8")
-        for part in settings.KTC_OPS_LIVE_TICKET_SECRET.split(",")
+        for part in settings.ops_live_ticket_secret.split(",")
         if part.strip()
     )
     proxy = settings.KTC_ADMIN_PROXY_SECRET.strip().encode("utf-8")

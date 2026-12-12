@@ -1,3 +1,7 @@
+## 2026-12-12 — 운영 콘솔 ticket 비밀 정본 이름 `KT_OPS_LIVE_TICKET_SECRET` (T-221)
+
+- Manager #694가 다섯 앱 공통 정본 `KT_OPS_LIVE_TICKET_SECRET`을 주입한다(전환 동안 옛 `KTC_OPS_LIVE_TICKET_SECRET`도 함께). API(`Settings.ops_live_ticket_secret`)와 BFF(`readTicketSecret`)가 정본을 먼저 읽고, 정본이 비었을 때만 옛 이름을 읽는다. 정본이 있지만 짧거나 자리표시자이거나 관리자 proxy 비밀과 같으면 옛 이름으로 넘어가지 않고 꺼진다(fail closed). `KT_OPS_LIVE_ALLOWED_ORIGINS`는 이미 정본 이름이다. `KT_OPS_APP`·`KT_OPS_TELEGRAM_*`는 concierge가 아직 쓰지 않는다(경보 미구현; topic 접두 `x.concierge`는 계약이라 env에서 읽지 않는다).
+
 ## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
 
 - (갱신) main이 그 뒤 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)와 ui 0.2.10으로 올라가, 병합 때 핀·policy ref·frontend(UI) 변경은 main 것을 쓰고 이 PR은 heartbeat 이미지 변경만 남긴다.

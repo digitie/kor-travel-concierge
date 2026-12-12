@@ -149,6 +149,9 @@ class Settings(BaseSettings):
     KT_OPS_LIVE_ALLOWED_ORIGINS: str = ""
     # 실시간 채널 1회용 ticket 서명 비밀 — Next BFF(발급)와 API(검증)가 함께 갖는다(32바이트 이상, 관리자 proxy 비밀과
     # 따로). 쉼표로 여럿을 주면 첫째로 서명하고 모두로 검증한다(교체). 비거나 짧으면 실시간 채널을 열지 않는다.
+    # 플랫폼 정본 이름은 `KT_OPS_LIVE_TICKET_SECRET`(Manager가 다섯 앱 공통으로 주입)이다. 옛 이름은 전환 동안 대체 값으로만
+    # 읽는다 — 정본이 비어 있을 때만 쓴다(`ops_live_ticket_secret`).
+    KT_OPS_LIVE_TICKET_SECRET: str = ""
     KTC_OPS_LIVE_TICKET_SECRET: str = ""
     # Dagster 브리지(공용 webserver에서 concierge code location의 run·step 변화를 원장으로). API 프로세스가 leader다.
     KTC_OPS_DAGSTER_BRIDGE_ENABLED: bool = True
@@ -405,6 +408,11 @@ class Settings(BaseSettings):
     def kor_travel_geo_v2_api_key(self) -> str:
         """kor-travel-geo v2 키는 미설정 시 VWorld 서버 키로 폴백한다."""
         return self.KOR_TRAVEL_GEO_V2_API_KEY or self.VWORLD_SERVICE_KEY
+
+    @property
+    def ops_live_ticket_secret(self) -> str:
+        """실시간 채널 ticket 비밀 — 정본 `KT_OPS_LIVE_TICKET_SECRET`, 비었으면 옛 `KTC_OPS_LIVE_TICKET_SECRET`."""
+        return self.KT_OPS_LIVE_TICKET_SECRET.strip() or self.KTC_OPS_LIVE_TICKET_SECRET.strip()
 
     @property
     def is_local_env(self) -> bool:
