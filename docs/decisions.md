@@ -2107,3 +2107,38 @@ lock timeout(55P03)이 일시 오류로 분류되지 않았고, 실패한 flush 
 
 결과: launch 장애가 짧으면 사용자 작업이 살아남고, 길면 약 30분 안에 마지막 run과 함께 종결된다.
 일시 오류는 유한 재시도, 결정적 오류는 1회로 끝난다. launch 실패 자체(fd 고갈)는 Manager가 고친다.
+
+## ADR-54: Dagster run 하나는 프로세스 하나이고, 할 일 없는 source scan은 run을 띄우지 않는다
+
+- 상태: accepted
+- 날짜: 2026-12-12
+- 결정자: human(공유 Dagster 비용 절감 지시), Claude
+
+배경: 2026-12-11 n150 공유 Dagster 실측. concierge location 24시간 tick은 dispatch sensor(15초) 5,316회·유지보수
+sensor(30초) 2,847회·회수 sensor(60초) 1,439회였고 run은 concierge_batch 283회·concierge_source_scan 282회였다.
+source scan 7일 1,973회 중 1,971회가 대상 0·후속 0이었다 — 5분마다 빈 scan run이 crawl_run 하나를 만들고 dispatch
+sensor가 그것을 batch run으로 한 번 더 띄웠다(run당 enqueue→종료 p50 약 20초). 모든 job이
+`multiprocess_executor(max_concurrent=1)`이라 run worker가 location을 import한 뒤 step 자식 프로세스가 같은 import를
+반복했다(event 기준 step 자식 기동 약 1.3초, import CPU 약 4초). code server 이미지는 `USER concierge`라 /app 아래에
+bytecode cache를 쓰지 못해 프로세스마다 앱 소스를 다시 컴파일했다(/app 소스 222개, .pyc 0개).
+
+결정:
+- 모든 job은 `kortravelcommon.dagster_runtime.executor_for`로 executor를 고른다. op에 재시도 대기(`RetryPolicy.delay`)가
+  없으므로 in-process executor다.
+- 유지보수 op의 일시 오류 재시도(ADR-53, 최대 2회)는 `kortravelcommon.dagster_retry.retry_in_op`으로 op 안에서
+  기다린 뒤 `RetryRequested(seconds_to_wait=0)`을 올린다. executor 대기는 in-process에서 종료 요청·max_runtime·drain을
+  막는다. 대기는 job 이름을 key로 한 equal jitter(기준 30초·상한 120초)다.
+- 유지보수 sensor는 source scan 주기마다 `has_scan_work`(due 대상 또는 poi_batch 없는 DISCOVERED 백로그 — scan
+  handler와 같은 조건)를 먼저 묻고, 없으면 run을 띄우지 않는다. 판정 실패·5초 초과는 띄우고 op가 같은 판정을 다시 한다.
+- dispatch sensor 15초 → 30초(대화형 발화 지연 최대 30초), 유지보수 sensor 30초 → 60초. 회수 sensor(60초)는 Common
+  `reconciliation_sensor`가 고정한다.
+- `concierge_batch`와 `concierge_source_scan`을 `consolidated_job`으로 합치지 않는다. batch run은 dispatch sensor가
+  claim한 crawl_run 행 하나를 실행하고(run config에 행 id·재시도·세대), source scan은 그 행을 만드는 쪽이라 같은
+  주기의 독립 사슬이 아니다. 빈 scan을 띄우지 않으면 둘 다 사라진다.
+- code server 이미지는 빌드에서 `kortravelcommon.build_bytecode --stdlib --source /app/backend/ktc --source /app/scheduler`
+  (checked-hash)로 bytecode를 만든다.
+
+결과: 할 일 없는 날의 run은 하루 약 566회(batch 283 + scan 282) → 0회, dispatch tick은 5,316 → 약 2,880회,
+유지보수 tick은 2,847 → 약 1,440회. run마다 step 자식 프로세스 하나(기동 약 1.3초·import CPU 약 4초)가 빠진다.
+대신 대화형 작업 발화가 최대 15초 늦고, step 장애(OOM)는 run worker를 함께 끝낸다(job이 op 하나라 잃는 step은 없다).
+

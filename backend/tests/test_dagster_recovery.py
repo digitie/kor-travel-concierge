@@ -5,6 +5,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from kortravelcommon.dagster_runtime import SINGLE_PROCESS_EXECUTOR
 from ktc.dagster import runtime as rt
 from ktc.dagster.definitions import concierge_batch, concierge_dispatch, defs
 from ktc.models import RunState, SchedulerControl, utcnow
@@ -353,7 +354,10 @@ def test_defs_resolved_executor_and_paid_retry_policy():
     for job in jobs:
         assert job.tags["dagster/max_retries"] == "0"
         assert job.tags["dagster/retry_on_asset_or_op_failure"] == "false"
-        assert job.executor_def.name == "multiprocess"
+        # 모든 job이 op 하나이고 재시도 대기는 op 안에서 한다 — step 자식 프로세스 없이 run 하나 =
+        # 프로세스 하나(T-214).
+        assert job.executor_def is SINGLE_PROCESS_EXECUTOR
+        assert len(job.graph.node_dict) == 1
 
 
 async def test_native_timeout_preserves_owned_lease_and_spends_recovery_budget(
@@ -457,7 +461,7 @@ def test_unknown_metadata_advances_partial_page_cursor_with_evaluation_budget(
     ] + [("interactive", i) for i in range(6, 11)]
 
 
-def test_actual_resolved_executor_limits_each_job_to_one_step():
+def test_actual_resolved_executor_runs_steps_in_the_run_worker():
     from dagster._core.system_config.objects import ResolvedRunConfig
 
     for job in defs.resolve_all_job_defs():
@@ -466,7 +470,16 @@ def test_actual_resolved_executor_limits_each_job_to_one_step():
         if job.name in rt.LANE_JOBS.values():
             config.update(run_id=1, retry_count=0, attempt=0)
         resolved = ResolvedRunConfig.build(job, {"ops": {op_name: {"config": config}}})
-        assert resolved.execution.execution_engine_config["max_concurrent"] == 1
+        # in-process executor는 multiprocess 설정(`max_concurrent`)을 받지 않는다.
+        assert "max_concurrent" not in (resolved.execution.execution_engine_config or {})
+        # op 정의에 재시도 대기(RetryPolicy.delay)를 붙이면 in-process 대기가 종료 요청을 막는다.
+        assert job.graph.node_dict[op_name].definition.retry_policy is None
+
+
+def test_sensor_intervals_match_latency_budget():
+    sensors = {s.name: s for s in defs.sensors}
+    assert sensors[rt.DISPATCH_NAME].minimum_interval_seconds == 30
+    assert sensors["concierge_maintenance"].minimum_interval_seconds == 60
 
 
 @pytest.mark.parametrize("failing_lane", ["interactive", "batch"])
@@ -617,6 +630,8 @@ def test_scoped_maintenance_active_unknown_holds_only_job_and_recovers(
 
     monkeypatch.setattr(rt, "control_snapshot", control)
     monkeypatch.setattr(module.time, "time", lambda: now[0])
+    # source scan 할 일 판정은 test_source_scan_gate가 다룬다. 여기서는 항상 있다.
+    monkeypatch.setattr(module, "wants_scan", lambda context: True)
     monkeypatch.setattr(
         module,
         "get_settings",
@@ -693,6 +708,7 @@ def test_admin_refresh_admission_and_unknown_metadata_are_scoped(monkeypatch, un
 
     monkeypatch.setattr(rt, "control_snapshot", control)
     monkeypatch.setattr(module.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(module, "wants_scan", lambda context: True)
     monkeypatch.setattr(module, "get_settings", lambda: SimpleNamespace(
         SCHEDULER_ENABLED=True, SOURCE_SCAN_ENABLED=unknown,
         SOURCE_SCAN_INTERVAL_SECONDS=3600,

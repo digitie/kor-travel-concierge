@@ -60,6 +60,11 @@ RUN pip install --no-cache-dir --build-constraint /app/backend/application-const
     && useradd --uid 10001 --create-home concierge \
     && mkdir -p /opt/dagster/dagster_home /opt/dagster/state/artifacts /opt/dagster/state/compute_logs \
     && chown -R concierge:concierge /opt/dagster
+# code server는 `USER concierge`라 root 소유 /app 아래에 bytecode cache를 쓰지 못한다. 그래서 run
+# worker가 뜰 때마다 location이 import하는 앱 소스(ktc·scheduler)를 다시 컴파일했다(2026-12-11 n150:
+# /app 소스 222개 중 .pyc 0개, T-214). 빌드에서 root로 한 번 만든다 — checked-hash라 소스가 바뀐
+# 경우 낡은 bytecode를 쓰지 않는다. test·alembic 트리는 code server가 import하지 않아 넘기지 않는다.
+RUN python -m kortravelcommon.build_bytecode --stdlib --source /app/backend/ktc --source /app/scheduler
 ENV DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS=600
 ENV DAGSTER_HOME=/opt/dagster/dagster_home
 USER concierge
