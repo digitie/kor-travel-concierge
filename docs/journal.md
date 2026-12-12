@@ -11,6 +11,17 @@
 - 이미지에는 ENTRYPOINT가 없다(`python:3.12-slim` 기본 없음) — Manager가 command를 `python -m kortravelcommon.heartbeat run ... -- dagster code-server start ...`로 덮어써도 그대로 실행된다. Common `cda3c1a`부터 `--` 뒤 대상은 `/usr/local/bin/dagster` 같은 경로여도 이름으로 찾는다.
 - 시험: `backend/tests/test_dagster_heartbeat_contract.py` — 두 requirements의 같은 Common commit, 이미지 CMD·HEALTHCHECK argv, 선언된 find argv의 신선/낡음/없음 판정.
 
+## 2026-12-12 — HTTP healthcheck을 curl exec로, 30초 이상 주기, init (H1 A, T-218)
+
+- 1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다(H1 리뷰).
+- 문제: 운영 호스트(odroid 4코어 ARM, n150)가 포화일 때 점검마다 새 Python 인터프리터를 띄우는 Docker healthcheck이 그 자체로 timeout이 나 건강한 서비스를 unhealthy로 만든다. 저장소 compose의 `api`는 10초마다 `python -c "import urllib.request ..."`(하루 약 8,640회)를 띄웠다. 같은 x86 측정에서 probe 1회 자식 CPU는 Python 약 25.8 ms, curl 약 5.9 ms다.
+- `api` healthcheck: 셸 없는 exec 형식 curl — `["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:8000/health"]`. 옛 판정과 같다: 2xx만 성공, 3xx는 47(따라가지 않음), 4xx/5xx 22, 잘린 본문 18, 1 MiB 초과 63, 멈춘 응답 28(2초, Docker timeout 3초 전), 출력 없음, proxy env 무시. 옛 `urlopen(timeout=2)` 예산 2초를 유지했다.
+- 주기: interval 10s→30s, retries 12→4(실패 창 약 120초 유지), start_period 15s→30s, `start_interval: 5s`를 더해 기동 중에는 5초마다 보므로 `depends_on: service_healthy`(mcp·scheduler·frontend) 대기가 늘지 않는다(Docker Engine 25+).
+- 이미지: `Dockerfile.python` runtime stage apt 줄에 `curl`을 더했다(api·mcp·scheduler·dagster 공용 base). 크기 차이는 PR 본문 표.
+- `init: true`: `api`(ffmpeg·whisper 자식 프로세스 코드 경로 공유)와 `frontend`(이미지 CMD `npm run start`가 next를 fork)에 추가. `mcp`는 단일 Python 프로세스라 그대로 두고 healthcheck도 없다.
+- 운영 정의는 `kor-travel-docker-manager` `docker-compose.yml`이 가진다 — 이 저장소는 이미지에 curl을 넣고 같은 argv를 계약으로 고정한다. Manager 쪽 전환은 별도 PR이다.
+- 시험: `backend/tests/test_healthcheck_contract.py` — 선언 argv·주기·init·Dockerfile curl 설치 계약과, 선언 argv를 호스트 curl로 로컬 HTTP 서버에 실제 실행한 판정(200/204/299→0, 302→47, 503→22, 잘림→18, >1 MiB→63, 멈춤→28 2초 안, 출력 없음).
+
 ## 2026-12-12 — 공용 운영 콘솔 P1 채택 등록 (T-221, 문서)
 
 - 소유자가 concierge를 common 운영 콘솔 P1에 더했다. common PR #121이 설계 §1.3·§13·§13.2에 concierge를 넣었고, 이 저장소에는 포인터 `docs/ops-console-adoption.md`와 T-221을 둔다.

@@ -2,11 +2,13 @@
 # api / mcp / scheduler / etl 가 동일 이미지를 공유하고, compose에서 command로 분기한다.
 FROM python:3.12-slim AS runtime
 
-# FFmpeg(대표 프레임 추출) 시스템 의존성
+# FFmpeg(대표 프레임 추출) 시스템 의존성. curl은 compose healthcheck가 점검마다
+# Python 인터프리터를 띄우지 않고 exec 형식으로 부르는 HTTP probe다(H1) — 지우지 않는다.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ffmpeg \
         ca-certificates \
+        curl \
         git \
         && rm -rf /var/lib/apt/lists/*
 

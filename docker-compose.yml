@@ -74,6 +74,8 @@ services:
     # 무기한 보존: lifecycle 만료 정책을 두지 않는다.
 
   api:
+    # ffmpeg·whisper 같은 자식 프로세스를 띄우는 코드 경로를 공유하므로 tini가 PID 1에서 zombie를 거둔다.
+    init: true
     build:
       context: .
       dockerfile: Dockerfile.python
@@ -85,16 +87,17 @@ services:
       <<: *python-env
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # 점검마다 Python 인터프리터를 띄우지 않는다(H1): 이미지의 curl을 셸 없이 exec로 부른다.
+    # 2xx만 성공, redirect(3xx)는 47로 실패, 본문 1 MiB 상한, 2초 안에 스스로 끝남, proxy env 무시.
+    # (1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다(H1 리뷰).)
+    # 기동 중에는 start_interval 5초로 빨리 healthy가 되어 depends_on 대기를 늘리지 않는다.
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"
-      interval: 10s
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 30s
       timeout: 3s
-      retries: 12
-      start_period: 15s
+      retries: 4
+      start_period: 30s
+      start_interval: 5s
 
   mcp:
     build:
@@ -164,6 +167,8 @@ services:
       - "host.docker.internal:host-gateway"
 
   frontend:
+    # 이미지 CMD `npm run start`가 next 자식 프로세스를 fork하므로 tini가 신호 전달과 zombie 회수를 맡는다.
+    init: true
     build:
       context: ./frontend
       # 공개 client 입력만 build에 전달한다. server-only 값은 runtime env에 둔다.
