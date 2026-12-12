@@ -310,6 +310,31 @@ def run_export(monkeypatch, errors):
 def test_maintenance_transient_error_retries_then_succeeds(monkeypatch):
     result, calls, retries = run_export(monkeypatch, [TimeoutError()])
     assert result.success and calls == ["export", "export"] and len(retries) == 1
+    # 대기는 op 안에서 끝낸다(retry_in_op). executor 대기(op 밖 sleep)는 in-process에서
+    # 종료 요청을 막으므로 0초여야 한다.
+    assert retries[0].event_specific_data.seconds_to_wait == 0
+
+
+def test_maintenance_retry_waits_inside_op_with_backoff(monkeypatch):
+    waits = []
+    monkeypatch.setattr(module.time, "sleep", waits.append)
+    monkeypatch.setattr(module, "MAINTENANCE_BACKOFF_BASE_SECONDS", 30)
+    calls = []
+
+    async def maintenance(config, kind):
+        calls.append(kind)
+        if len(calls) == 1:
+            raise TimeoutError()
+        return {"changed": 0}
+
+    monkeypatch.setattr(module, "maintenance", maintenance)
+    result = module.concierge_feature_exports.execute_in_process(
+        run_config={"ops": {"feature_exports": {"config": {"control_generation": 1}}}},
+        raise_on_error=False,
+    )
+    assert result.success and len(calls) == 2
+    # 첫 재시도 대기: 기준 30초의 equal jitter [15, 30].
+    assert len(waits) == 1 and 15 <= waits[0] <= 30
 
 
 def test_maintenance_transient_retry_is_bounded(monkeypatch):

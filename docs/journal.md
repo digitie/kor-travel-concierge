@@ -1,3 +1,15 @@
+## 2026-12-12 — Dagster run 비용 절감: in-process executor·빈 source scan 미발화·sensor 간격·bytecode (T-214)
+
+- 배경(2026-12-11 n150 실측, 공유 Dagster `dagster_shared`): concierge 24시간 tick dispatch 5,316(run 289)·유지보수 2,847(run 306)·회수 1,439, run은 concierge_batch 283·concierge_source_scan 282·feature_exports 24·admin_region_refresh 24. source scan 7일 1,973회 중 1,971회가 대상 0·후속 0(`crawl_runs.result_json`). batch run event: STEP_WORKER_STARTING→STARTED 1.3초(multiprocess step 자식 기동), step 0.24초. code server /app 소스 222개·.pyc 0개(USER concierge라 cache를 못 씀).
+- Common py 0.1.0.dev5 채택: 핀 `f1faf56`(dev2) → `8216eeb4`(dev5 태그 `py-v0.1.0.dev5` 병합 커밋), backend·dagster requirements 둘 다.
+- executor: `multiprocess_executor(max_concurrent=1)` → `executor_for(op)`(전부 in-process). 유지보수 op 재시도는 `retry_in_op`(op 안 대기 + `seconds_to_wait=0`) — 횟수·분류(ADR-53)는 그대로. admin region refresh의 결정적 오류 → `Failure(metadata)` 변환은 재시도 판정 뒤에 한다.
+- 빈 scan: `source_scan_service.has_scan_work`(due active target 또는 poi_batch 없는 DISCOVERED 영상 — scan handler와 같은 조건)를 유지보수 sensor가 scan 주기마다 묻고 없으면 run을 띄우지 않는다(tick skip 사유 기록). 판정 실패·5초 초과는 띄우고 op가 다시 거른다(`{"state": "idle"}`, crawl_run 안 만듦). 운영 EXPLAIN ANALYZE 5회: due 0.04ms(1 블록)·poi_batch 0.05ms(index 2 블록)·backlog 1.6~2.2ms(seq 281 블록).
+- sensor: dispatch 15→30초, 유지보수 30→60초. 회수 sensor 60초는 Common `reconciliation_sensor` 고정이라 그대로(줄이려면 Common 인자 추가가 필요).
+- `consolidated_job`은 쓰지 않았다 — batch(claim한 행 하나)와 source scan(행을 만드는 쪽)은 독립 사슬이 아니다. 빈 scan 미발화로 둘 다 사라진다(ADR-54).
+- 이미지: dagster target에서 root로 `python -m kortravelcommon.build_bytecode --stdlib --source /app/backend/ktc --source /app/scheduler`(checked-hash). test·alembic 트리는 넘기지 않는다.
+- 리뷰 반영: backend CI(`.github/workflows/backend.yml`) 신설 — PostGIS 18-3.6 service, 이미지와 같은 requirements·constraints로 설치 뒤 `pytest backend/tests`. 그전에는 backend 시험이 로컬 실행으로만 검증됐다. 병합 순서: #296을 #295(requirements 충돌)보다 먼저.
+- 로컬 측정·시험은 PR 본문. 배포 전이라 운영 after 수치는 NOT_RUN(배포) — 배포 뒤 같은 질의(`job_ticks`·`runs` 24시간)로 확인한다.
+
 ## 2026-12-02 — 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관 (T-213)
 
 - 새 라이브러리 `python-places-api`(import `placesapi`, digitie/python-places-api#1)가 Kakao 로컬·네이버 지역 검색·NCP Geocoding·Google Places Text Search의 HTTP·엄격 파싱·형식 변경 감지·타입 예외(키 마스킹, `Retry-After`)를 맡는다. concierge에는 후보 dict 변환·백오프·캐시·평가 정책만 남는다.
