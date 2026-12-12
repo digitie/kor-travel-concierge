@@ -70,8 +70,10 @@ async def require_api_key(
     if not settings.auth_required:
         return
 
-    if resolve_admin_proxy_actor(request, settings) is not None:
+    actor = resolve_admin_proxy_actor(request, settings)
+    if actor is not None:
         request.state.api_scope = "admin"
+        request.state.actor = actor  # 운영 콘솔 요청 로그 actor(T-221)
         return
 
     if _is_admin_proxy_only_path(request.url.path):
@@ -212,6 +214,8 @@ async def require_admin_proxy(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="관리자 proxy 인증이 필요하다.",
         )
+    # 운영 콘솔 요청 로그(`ops_request_log.actor`)가 읽는다(scope state — 미들웨어와 task가 달라도 보인다).
+    request.state.actor = actor
     return actor
 
 

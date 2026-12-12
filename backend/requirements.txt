@@ -25,5 +25,5 @@ python-vworld-api @ https://github.com/digitie/python-vworld-api/archive/3b174ab
 # Kakao·Naver·Google 장소 검색/지오코딩 HTTP·파싱. digitie/python-places-api#1 머지된 main 커밋.
 python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c
 
-# 공용 HTTP만 설치해 API/MCP에 Dagster를 적재하지 않는다.
-kor-travel-common[http] @ git+https://github.com/digitie/kor-travel-common.git@088fa9450471b5317580f0c23139633115a1728e#subdirectory=packages/py/kor-travel-common
+# 공용 HTTP·운영 콘솔(ops)만 설치해 API/MCP에 Dagster를 적재하지 않는다.
+kor-travel-common[http,ops] @ git+https://github.com/digitie/kor-travel-common.git@060ee844b6e57db68b17a32344201e41b9316315#subdirectory=packages/py/kor-travel-common

@@ -22,6 +22,8 @@ def create_engine() -> AsyncEngine:
         settings.DATABASE_URL,
         echo=False,
         future=True,
+        # 오류 문장에 bind 값(설정 키·자막 등)을 싣지 않는다 — 예외 문장은 로그와 운영 콘솔 `ops_log`로 간다(T-221).
+        hide_parameters=True,
         pool_pre_ping=True,
         pool_size=settings.DATABASE_POOL_SIZE,
         max_overflow=settings.DATABASE_MAX_OVERFLOW,
@@ -168,6 +170,11 @@ async def init_db() -> None:
         if settings.is_local_env:
             await conn.run_sync(Base.metadata.create_all)
             await ensure_candidate_place_revision_triggers(conn)
+            # 운영 콘솔 관측 스키마(운영은 migration 0033). ORM 모델이 아니라 common DDL 생성기다.
+            from ktc.core import ops_console
+
+            await ops_console.ensure_schema(conn)
+            await ops_console.ensure_crawl_run_trigger(conn)
         else:
             logging.getLogger(__name__).info(
                 "비-local 환경(APP_ENV=%s): create_all을 건너뛴다. 운영 schema는 "

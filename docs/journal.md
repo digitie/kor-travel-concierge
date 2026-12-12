@@ -11,6 +11,26 @@
 - 이미지에는 ENTRYPOINT가 없다(`python:3.12-slim` 기본 없음) — Manager가 command를 `python -m kortravelcommon.heartbeat run ... -- dagster code-server start ...`로 덮어써도 그대로 실행된다. Common `cda3c1a`부터 `--` 뒤 대상은 `/usr/local/bin/dagster` 같은 경로여도 이름으로 찾는다.
 - 시험: `backend/tests/test_dagster_heartbeat_contract.py` — 두 requirements의 같은 Common commit, 이미지 CMD·HEALTHCHECK argv, 선언된 find argv의 신선/낡음/없음 판정.
 
+## 2026-12-12 — 공용 운영 콘솔 P1-2 실시간 채널·Dagster 브리지 (T-221)
+
+- `{ops}` = `/api/v1/admin/ops`(`ktc/api/ops.py`): `GET capabilities`(관리자 proxy 인증, `ops_contract: 1`), common `build_live_router`로 `WS live`·`GET live/events`(polling 대체). WS는 쿠키·proxy 비밀이 아니라 BFF가 발급할 30초 1회용 ticket + 서버 `Origin` 허용 목록(`KT_OPS_LIVE_ALLOWED_ORIGINS`, Manager 파생 env)으로만 연다. ticket 키는 새 비밀 없이 `KTC_ADMIN_PROXY_SECRET`에서 용도 분리 파생(`HMAC(secret, "kor-travel-concierge/ops-live-ticket/v1")`). 비밀·origin이 비면 실시간 채널을 열지 않는다(capability에서 빠짐).
+- topic은 실제로 내는 것만: `dagster.run`·`dagster.step`(브리지), `log.tail`, `x.concierge.crawl_run`. 작업 큐 상태는 여러 경로(API·sensor·run worker·회수)가 바꾸므로 migration 0034의 `crawl_runs` 행 trigger 하나가 생산 지점이다(`state`가 바뀔 때만, data는 id·job_type·lane·state 코드뿐). local `init_db`도 같은 문장.
+- Dagster 브리지: common `DagsterBridge`가 공용 webserver에서 concierge code location만 읽는다(leader 전용 NullPool 연결, API 단일 프로세스). 브리지 GraphQL은 2~5초 polling이라 호출 로그에 남기지 않는다. 실패 서명·`ops_run_summary`·`failures`는 common DDL이 아직 없어 뒤로.
+- 체크리스트 8: run worker DB 세션 `application_name = dagster-run:<run_id 앞 8자>`(op 동안 `run_id` contextvar). geo 호출은 요청 ID가 있으면 `X-Request-ID`를 전달한다(§9.1).
+- 시험: `test_ops_live.py` — migration↔bootstrap SQL 대조, ticket 키 파생, `live` 활성 조건·origin 정규화, capabilities 인증, 비활성 시 라우트 없음, 남의 Origin 거절, 실제 PostGIS에서 trigger(상태 변화만)·WS ticket→hello→subscribe→`x.concierge.crawl_run` 이벤트 수신·같은 ticket 재사용 4401, geo 요청 ID 전달, run `application_name`.
+- 적대 리뷰 2인 반영: ticket 키를 관리자 proxy 비밀에서 파생하던 것을 전용 비밀 `KTC_OPS_LIVE_TICKET_SECRET`(32바이트 이상, 쉼표로 교체 목록)로 — ticket은 브라우저에 보이므로 관리자 쓰기 경계 비밀과 엮지 않는다(설계 §13.2). 허용 origin은 scheme://host[:port] 소문자로 정규화하고 `null`·wildcard·경로·userinfo·(운영의) http를 버린다. 실시간 채널이 꺼지면 hub를 만들지 않는다. trigger의 `data_ref`는 NULL(경로가 아님). 브리지는 local·test·e2e에서 돌지 않는다. 종료 때 브리지 task가 늦으면 leader 연결을 직접 놓는다.
+- 남김: BFF ticket 발급 route·화면(ui 0.2.10)은 PR 3. `logs`·`calls`·`timeline`·`dagster` REST는 common 응답 모델(T-323·T-324, common #120·#122) 발행 뒤.
+
+## 2026-12-12 — 공용 운영 콘솔 P1-1 데이터 평면 (T-221)
+
+- Common py `0.1.0.dev8`(`060ee844`) + `ops` extra로 핀을 올렸다(backend `[http,ops]`·dagster `[dagster,http,ops]`, Python 정책 ref `02d08af8`).
+- migration `20261212_0033`: `ops_console` 스키마에 common DDL 생성기(`ledger_upgrade_sql`·`store_upgrade_sql`)로 원장·ticket claim·브리지 상태·`ops_action`·`ops_log`·`ops_request_log`·`ops_call_log`. DB 역할이 하나라 runtime grant가 없다 — 원장 표 직접 쓰기 금지는 시험(grep)으로 지킨다. local `init_db`는 같은 생성기로 스키마를 만든다.
+- `ktc.core.ops_console`: 요청 ID(`RequestIdMiddleware` — 수신 ID는 관리자 proxy 비밀을 가진 BFF 요청만 신뢰), 요청 로그(`RequestLogMiddleware`, actor = 관리자 proxy actor), system 로그(`OpsLogHandler` WARNING 이상 + `log.tail`), 호출 로그. 호출 로그는 `http_client()`(transport가 요청 host로 target을 정하고 응답 없는 실패도 기록)로 YouTube·장소 검색·지오코딩·geo·RustFS health를, `recorded_post`로 Gemini·DeepSeek(동기 `requests`, 시도마다)를, `bounded_request(sink=)`로 Dagster GraphQL을 남긴다. 본문은 저장하지 않고 URL의 키는 common 가림이 지운다.
+- Dagster run worker: op 본문을 `run_telemetry`(작은 전용 engine, 상관 키 `run_id`·`step_key`) 안에서 돈다 — ETL 호출·경고 로그가 run에 붙는다.
+- 보존: API 주기 loop(기본 1시간, 첫 실행은 한 주기 뒤)가 common `purge_older_than`(로그 14일·요청 7일·호출 30일·동작 400일)·`purge_ledger`(24시간 seq 기준).
+- 적대 리뷰 2인(정확성·수명 / 보안·계약) 반영: (1) SQLAlchemy 예외 문장의 `[parameters: …]`(설정 키 평문 가능)가 `ops_log`·`log.tail`로 가던 경로 — 업무·run engine `hide_parameters=True` + handler가 한 번 더 지움. (2) BFF가 브라우저 `X-Request-ID`를 그대로 넘겨 신뢰 경계가 뚫리던 것 — BFF가 버리고 자기가 발급, API 신뢰 판정은 관리자 API 인증과 같은 함수(CIDR + 비밀 + actor). (3) 종료 flush 상한 5초(DB 무응답 때 op·API 종료가 걸리지 않게, 남은 기록은 버림). (4) API 관측 기록은 업무 pool이 아니라 전용 작은 engine. (5) 보존 삭제는 원장 먼저·표마다 따로 실패·`ops_action`은 `done`만. (6) `http_client`는 평소 client를 만든 뒤 transport·proxy mount를 감싼다(환경 proxy 유지). (7) sink를 열지 않은 프로세스(MCP·CLI·sensor)는 기록을 큐에 쌓지 않는다. (8) 원장 직접 쓰기 grep을 `TRUNCATE`·`COPY`·`nextval`·`SET CONSTRAINTS ALL`과 alembic·scripts·dagster까지 넓혔다. 다음 PR로: geo 호출 `X-Request-ID` 전달, `application_name`·`kortravel/request_id` run tag(체크리스트 8).
+- 남김: `python-vworld-api` 클라이언트(`VworldClient`)는 자체 httpx client라 호출 로그에 없다. MCP 프로세스는 sink를 열지 않는다(LLM 호출 기록은 큐 상한에서 버려진다). `{ops}` REST·WS·브리지·화면은 다음 PR.
+
 ## 2026-12-12 — HTTP healthcheck을 curl exec로, 30초 이상 주기, init (H1 A, T-218)
 
 - 1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다(H1 리뷰).

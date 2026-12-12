@@ -8,9 +8,11 @@ from datetime import datetime
 from typing import Any, Literal
 
 import httpx
+from kortravelcommon.ops.request_id import current_request_id
 from sqlalchemy import BigInteger, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ktc.core import ops_console
 from ktc.core.config import Settings, get_settings
 from ktc.models import AuditLog, TravelPlace, utcnow
 
@@ -18,6 +20,15 @@ ADMIN_CODE_SOURCE = "kor-travel-geo-v2"
 ADMIN_CODE_SOURCE_UNRESOLVED = "kor-travel-geo-v2:unresolved"
 GEO_HTTP_TIMEOUT = httpx.Timeout(10.0, connect=2.0)
 _PLACE_XMIN = literal_column("travel_places.xmin::text::bigint", type_=BigInteger)
+
+
+def _geo_headers(api_key):
+    """geo 호출 헤더. 요청 ID가 있으면 전달해 앱 간 요청 타임라인이 잇는다(common 설계 §9.1·§9.3, T-221)."""
+    headers = {"X-KTG-API-Key": api_key}
+    request_id = current_request_id()
+    if request_id:
+        headers["X-Request-ID"] = request_id
+    return headers
 
 
 @dataclass(frozen=True)
@@ -92,7 +103,7 @@ async def resolve_admin_region(
 
     if http_client is not None:
         return await _fetch(http_client)
-    async with httpx.AsyncClient(timeout=GEO_HTTP_TIMEOUT) as client:
+    async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
         return await _fetch(client)
 
 
@@ -175,7 +186,7 @@ async def resolve_admin_region_lookup(
             base_url=base_url,
             api_key=api_key,
         )
-    async with httpx.AsyncClient(timeout=GEO_HTTP_TIMEOUT) as client:
+    async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
         return await fetch_admin_region_lookup(
             client,
             lat=snapshot.latitude,
@@ -379,7 +390,7 @@ async def enrich_place_admin_codes(
         if http_client is not None:
             region = await _fetch(http_client)
         else:
-            async with httpx.AsyncClient(timeout=GEO_HTTP_TIMEOUT) as client:
+            async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
                 region = await _fetch(client)
     except Exception:
         return False
@@ -419,7 +430,7 @@ async def fetch_admin_region_lookup(
     """kor-travel-geo v2 reverse 응답에서 행정구역 정보를 추출한다."""
     response = await client.post(
         f"{base_url.rstrip('/')}/v2/reverse",
-        headers={"X-KTG-API-Key": api_key},
+        headers=_geo_headers(api_key),
         json={
             "lon": lon,
             "lat": lat,
@@ -487,7 +498,7 @@ async def _fetch_region_within_radius(
 ) -> AdminLookup:
     response = await client.post(
         f"{base_url.rstrip('/')}/v2/regions/within-radius",
-        headers={"X-KTG-API-Key": api_key},
+        headers=_geo_headers(api_key),
         json={
             "lon": lon,
             "lat": lat,
