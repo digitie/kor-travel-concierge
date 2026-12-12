@@ -4,7 +4,7 @@
 // 질의를 다시 읽게 한다 — 이벤트 payload를 데이터로 쓰지 않는다(스냅샷 정본은 각 목록 API). 실시간 채널이 꺼져
 // 있으면(설정 없음) 아무것도 하지 않고 기존 polling이 그대로 동작한다.
 import { OpsLiveBadge, type OpsLiveState, type OpsLiveSubscription, useOpsLive } from "@kor-travel/ui/ops";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 const CRAWL_RUN_TOPIC = "x.concierge.crawl_run";
@@ -64,8 +64,22 @@ async function snapshotWithRetry(alive: () => boolean): Promise<Snapshot | null>
 
 export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null; children: ReactNode }) {
   const queryClient = useQueryClient();
-  // 첫 시작점만 상태로 둔다. reset 뒤에는 클라이언트의 `resume`으로 같은 구독을 이어 간다(subs를 갈아끼우지 않는다).
-  const [initial, setInitial] = useState<Snapshot | null>(null);
+  // 첫 시작점만 질의로 둔다(일시 실패는 1·5·15·60초 재시도). reset 뒤에는 클라이언트의 `resume`으로 같은 구독을
+  // 이어 간다(subs를 갈아끼우지 않는다).
+  const snapshotQuery = useQuery({
+    queryKey: ["ops-live-snapshot", liveUrl],
+    queryFn: async () => {
+      const next = await fetchSnapshot();
+      return next === "disabled" ? null : next;
+    },
+    enabled: Boolean(liveUrl),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: true,
+    retryDelay: (attempt) => SNAPSHOT_RETRY_MS[Math.min(attempt, SNAPSHOT_RETRY_MS.length - 1)],
+  });
+  const initial = snapshotQuery.data ?? null;
   const [broken, setBroken] = useState(false);
   const alive = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,21 +92,20 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
     }, INVALIDATE_DEBOUNCE_MS);
   }, [queryClient]);
 
+  // 시작점을 처음 받으면 그 이전의 변화를 놓치지 않게 작업 질의를 한 번 다시 읽는다.
+  const startedAt = snapshotQuery.dataUpdatedAt;
+  useEffect(() => {
+    if (initial) invalidateRuns();
+  }, [initial, startedAt, invalidateRuns]);
+
   useEffect(() => {
     alive.current = true;
-    if (liveUrl) {
-      void snapshotWithRetry(() => alive.current).then((next) => {
-        if (!alive.current || !next) return;
-        setInitial(next);
-        invalidateRuns(); // 시작점 이전의 변화를 놓치지 않게 한 번 다시 읽는다
-      });
-    }
     return () => {
       alive.current = false;
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [liveUrl, invalidateRuns]);
+  }, []);
 
   const subs = useMemo<OpsLiveSubscription[]>(
     () => (initial ? [{ name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since: initial.since, ledgerId: initial.ledgerId }] : []),
