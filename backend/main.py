@@ -17,6 +17,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
+from ktc.api import ops as ops_api
 from ktc.api import router
 from ktc.core import ops_console
 from ktc.core.config import get_settings
@@ -42,11 +43,11 @@ def _warn_on_risky_auth_config() -> None:
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     """애플리케이션 lifespan: 인증 구성 경고 후 DB를 준비하고 운영 콘솔 관측 기록을 연다."""
     _warn_on_risky_auth_config()
     await init_db()
-    async with ops_console.api_lifespan():
+    async with ops_console.api_lifespan(), ops_api.ops_lifespan(app.state.ops_runtime):
         yield
 
 
@@ -133,6 +134,9 @@ def create_app() -> FastAPI:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(router)
+    # 운영 콘솔 `{ops}`(T-221): 실시간 채널·브리지·capabilities. 수명은 lifespan이 쥔다.
+    app.state.ops_runtime = ops_api.OpsRuntime(settings)
+    app.include_router(ops_api.build_router(app.state.ops_runtime))
     return app
 
 
