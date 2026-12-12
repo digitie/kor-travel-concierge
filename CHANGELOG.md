@@ -2,7 +2,7 @@
 
 ## 2026-12-12
 
-- Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common`을 PR #111 head `cda3c1a`(merge 전)로 고정했다.
+- Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common`을 py-v0.1.0.dev7 `088fa94`(Common PR115 병합 커밋 — 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 포함)로 고정했다.
 
 - Changed: 주기 source scan은 수집할 대상(예약 시각이 지난 반복 수집 대상)이나 처리 못 한 영상이 있을 때만 작업을 만든다. 할 일이 없는 5분마다 '예약 스캔' 작업이 작업 목록에 쌓이지 않는다.
 - Changed: 웹에서 시작한 수집이 실행되기까지 최대 30초 걸릴 수 있다(이전 15초).

@@ -64,7 +64,7 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 
 ## 진행 중
 
-- [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common`을 PR #111 head `cda3c1a`(0.1.0.dev6)로 고정하고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: Common #111 merge 뒤 merge commit으로 재고정·psycopg 정책 ref 갱신, 리뷰·merge, Manager 운영 compose 전환(별도).
+- [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common`을 py-v0.1.0.dev7 `088fa94`로 고정하고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
 
 - [ ] **T-214 Dagster run 비용 절감**: Common py dev5 채택(핀 `8216eeb4`), 모든 job in-process(`executor_for`)·유지보수 재시도 `retry_in_op`, 할 일 없는 source scan은 run 미발화(`has_scan_work`), dispatch 15→30초·유지보수 30→60초, code server 이미지 앱 소스 bytecode(ADR-54). 남은 일: PR 리뷰·병합 → code server 이미지 재빌드·배포 → 24시간 뒤 `job_ticks`·`runs`로 tick/run 감소 확인. 회수 sensor 간격(60초 고정)은 Common 인자 추가가 선행.
 - [ ] **T-213 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관**: `etl/place_search.py`(Google·Kakao·Naver 지역 검색)와 `etl/geocoding.py`(Kakao 주소·키워드, NCP Geocoding)의 직접 httpx 호출·파싱을 `placesapi` 클라이언트로 옮겼다. 순위·병합·중복 제거·점수·캐시 정책은 그대로 concierge에 있다. 라이브러리(digitie/python-places-api#1)는 머지됐고 그 main 커밋 `2863c2b`에 고정했다. 값 의미 변화: 네이버 이름·주소·분류의 HTML 엔터티 해제, 한도 오류는 429+Retry-After만 재시도, 빈 문자열 → None, NCP 200 본문 오류는 빈 결과가 아니라 오류, 원천 형식 변경은 오류(`PlacesApiSchemaDriftError`). 보조 지오코딩 실패는 ERROR/WARNING 로그 + `ktc_geocode_provider_errors` 지표로 드러난다. **소유자 조치: 운영 NCP 키(`NAVER_CLIENT_ID`/`SECRET`)가 Maps Geocoding 401 — Maps 이용 신청된 키로 교체 필요.**
