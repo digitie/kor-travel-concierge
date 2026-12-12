@@ -9,6 +9,11 @@
 - 운영 정의는 `kor-travel-docker-manager` `docker-compose.yml`이 가진다 — 이 저장소는 이미지에 curl을 넣고 같은 argv를 계약으로 고정한다. Manager 쪽 전환은 별도 PR이다.
 - 시험: `backend/tests/test_healthcheck_contract.py` — 선언 argv·주기·init·Dockerfile curl 설치 계약과, 선언 argv를 호스트 curl로 로컬 HTTP 서버에 실제 실행한 판정(200/204/299→0, 302→47, 503→22, 잘림→18, >1 MiB→63, 멈춤→28 2초 안, 출력 없음).
 
+## 2026-12-12 — 공용 운영 콘솔 P1 채택 등록 (T-221, 문서)
+
+- 소유자가 concierge를 common 운영 콘솔 P1에 더했다. common PR #121이 설계 §1.3·§13·§13.2에 concierge를 넣었고, 이 저장소에는 포인터 `docs/ops-console-adoption.md`와 T-221을 둔다.
+- 조사 요지: 공용 Dagster plane의 code location 하나(job 5·sensor 3·schedule 없음), 관리자 세션은 Next BFF(ticket도 BFF 발급), system 로그·요청 ID 없음, LLM은 동기 `requests`·ETL 호출은 run worker 프로세스, DB 역할 하나(§5.7 권한 강제는 코드 규칙 + CI grep). `datasets` capability는 두지 않는다.
+
 ## 2026-12-12 — sensor 연결 재사용·유휴 run storage 조회 제거·feature export·crawl_runs 색인 (T-220)
 
 - 측정(n150 읽기 전용, #296 `a49dfeb1` 배포 뒤): `pg_stat_statements` 시간 창 05:34→06:36Z(1.03h, delta·중복 행 합산). concierge DB는 유휴 상태 — run은 시간당 feature_exports·admin_region_refresh 2개뿐, crawl_runs 쓰기 0. 창 안의 실행 시간 38s 중 대부분은 같은 시간대 live UI e2e(로그인 86회)의 조회였다.
