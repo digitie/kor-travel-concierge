@@ -126,7 +126,7 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["ops_contract"] == 1
-    assert data["capabilities"] == ["live"]
+    assert data["capabilities"] == ["logs", "calls", "dagster", "live"]
     assert set(data["topics"]) == {"dagster.run", "dagster.step", "log.tail", "x.concierge.crawl_run"}
     assert data["actions"] == []
 
@@ -135,7 +135,7 @@ def test_live_routes_absent_when_disabled():
     app, _ = _app(_settings(KT_OPS_LIVE_ALLOWED_ORIGINS=""))
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         data = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["data"]
-        assert data["capabilities"] == [] and data["topics"] == []
+        assert data["capabilities"] == ["logs", "calls", "dagster"] and data["topics"] == []
         assert client.get("/api/v1/admin/ops/live/events", headers=_admin_headers()).status_code == 404
 
 
@@ -303,3 +303,110 @@ def test_run_worker_db_sessions_carry_run_application_name():
 def test_bridge_never_runs_in_local_env():
     assert ops_api.OpsRuntime(_settings(APP_ENV="local", KTC_OPS_DAGSTER_BRIDGE_ENABLED=True)).bridge_enabled is False
     assert ops_api.OpsRuntime(_settings(APP_ENV="production", KTC_OPS_DAGSTER_BRIDGE_ENABLED=True)).bridge_enabled is True
+
+
+async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
+    request_id = "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77"
+    prefix = "/api/v1/admin/ops"
+    async with ops_db.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (log_id, at, level, logger, message, request_id, run_id)
+            VALUES ('log-a', now(), 'WARNING', 'test', '첫 로그', :rid, NULL),
+                   ('log-b', now(), 'ERROR', 'test', 'token=fake-fixture-token', :rid, NULL),
+                   ('log-run', now(), 'INFO', 'test', '실행 로그', :rid, 'run-id')
+        """), {"rid": request_id})
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_request_log
+              (request_log_id, request_id, at, method, route, status, duration_ms)
+            VALUES ('req-one', :rid, now() - INTERVAL '2 seconds', 'GET', '/test', 502, 12)
+        """), {"rid": request_id})
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_call_log
+              (call_id, direction, request_id, target, method, url, status, duration_ms, started_at, ended_at)
+            VALUES ('call-one', 'outbound', :rid, 'test-peer', 'GET',
+                    'https://example.invalid/?token=fake-fixture-token', 502, 10, now() - INTERVAL '1 second', now())
+        """), {"rid": request_id})
+
+    app, _ = _app(_settings())
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        endpoints = ("/logs", "/calls/outbound", "/calls/inbound", "/calls/call-one",
+                     f"/timeline/{request_id}")
+        for endpoint in endpoints:
+            assert client.get(prefix + endpoint).status_code == 403
+        for endpoint in endpoints:
+            response = client.get(prefix + endpoint, headers=_admin_headers())
+            assert response.status_code == 200, endpoint
+            assert "fake-fixture-token" not in response.text
+
+        first = client.get(prefix + "/logs", params={"page_size": 1}, headers=_admin_headers()).json()
+        assert first["data"]["items"][0]["log_id"] == "log-b"
+        cursor = first["meta"]["page"]["next_cursor"]
+        later = client.get(prefix + "/logs", params={"cursor": cursor}, headers=_admin_headers()).json()
+        assert [item["log_id"] for item in later["data"]["items"]] == ["log-a"]
+        assert client.get(prefix + "/logs", params={"source": "run", "cursor": cursor},
+                          headers=_admin_headers()).status_code == 422
+        assert client.get(prefix + "/logs", params={"cursor": "tampered"}, headers=_admin_headers()).status_code == 422
+
+        aggregate = client.get(prefix + "/calls/outbound", headers=_admin_headers()).json()["data"]["targets"][0]
+        assert (aggregate["calls"], aggregate["errors"], aggregate["p95_ms"]) == (1, 1, 10)
+        timeline = client.get(prefix + f"/timeline/{request_id}", headers=_admin_headers()).json()
+        assert [item["kind"] for item in timeline["data"]["items"]] == ["request", "call", "log", "log", "log"]
+        assert timeline["meta"]["sources"][0]["name"] == "concierge"
+
+
+def test_ops_dagster_filters_location_and_validates_cursor(monkeypatch):
+    import httpx
+
+    from ktc.api import ops_dagster
+
+    own = "6cdef1b5-8104-486c-9556-b6621c404ffd"
+    foreign = "8b439b45-cc48-4031-8fbd-ee94bbb79695"
+    settings = _settings()
+    location = settings.KTC_DAGSTER_LOCATION
+
+    def node(run_id, site):
+        return {
+            "__typename": "Run", "runId": run_id, "jobName": "harvest", "status": "SUCCESS",
+            "startTime": 1000, "endTime": 1010, "tags": [],
+            "repositoryOrigin": {"repositoryLocationName": site, "repositoryName": "__repository__"},
+        }
+
+    async def fake_request(_client, method, url, *, json, **kwargs):
+        assert method == "POST" and url.endswith("/graphql")
+        variables = json["variables"]
+        if json["operationName"] == "KtOpsConciergeRuns":
+            assert variables["filter"]["tags"] == [
+                {"key": ".dagster/repository", "value": f"__repository__@{location}"},
+            ]
+            assert variables["limit"] == 2
+            payload = {"runsOrError": {"__typename": "Runs", "results": [
+                node(own, location), node(foreign, "elsewhere"),
+            ]}}
+        elif json["operationName"] == "KtOpsConciergeRun":
+            which = variables["runId"]
+            payload = {"runOrError": node(which, location if which == own else "elsewhere")}
+        else:
+            assert json["operationName"] == "KtOpsConciergeRunEvents"
+            assert variables["runId"] == own
+            payload = {"logsForRun": {"__typename": "EventConnection", "hasMore": False, "events": [
+                {"level": "ERROR", "message": "token=fake-fixture-token", "timestamp": "1010000"},
+            ]}}
+        return httpx.Response(200, request=httpx.Request(method, url), json={"data": payload})
+
+    monkeypatch.setattr(ops_dagster, "bounded_request", fake_request)
+    app, _ = _app(settings)
+    prefix = "/api/v1/admin/ops/dagster"
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        result = client.get(prefix + "/runs", params={"page_size": 1}, headers=_admin_headers())
+        assert result.status_code == 200
+        assert [item["run_id"] for item in result.json()["data"]["items"]] == [own]
+        cursor = result.json()["meta"]["page"]["next_cursor"]
+        assert client.get(prefix + "/runs", params={"cursor": cursor, "status": "FAILURE"},
+                          headers=_admin_headers()).status_code == 422
+        assert client.get(prefix + f"/runs/{foreign}/events", headers=_admin_headers()).status_code == 404
+        run = client.get(prefix + f"/runs/{own}", headers=_admin_headers())
+        assert run.json()["data"]["run"]["elapsed_ms"] == 10000
+        events = client.get(prefix + f"/runs/{own}/events", headers=_admin_headers())
+        assert events.status_code == 200
+        assert events.json()["data"]["items"][0]["level"] == "ERROR"
+        assert "fake-fixture-token" not in events.text

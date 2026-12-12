@@ -1,0 +1,340 @@
+"""Concierge 코드 위치로 제한한 운영 콘솔 Dagster GraphQL 읽기."""
+
+from datetime import UTC, datetime, timedelta
+from hmac import digest
+from secrets import token_bytes
+from time import monotonic
+from typing import Annotated
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
+from kortravelcommon.http import bounded_request
+from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
+from kortravelcommon.ops.models import (
+    LogLevel,
+    OpsCatalogJob,
+    OpsCodeLocation,
+    OpsDagsterCatalog,
+    OpsJobStats7d,
+    OpsPageMeta,
+    OpsRun,
+    OpsRunDetail,
+    OpsRunEvent,
+    OpsRunListItem,
+    OpsRunStripItem,
+    OpsRunTrigger,
+    OpsScheduleItem,
+    OpsScheduleList,
+    OpsSourceStatus,
+    OpsStep,
+    OpsTickSummary,
+    RunStatus,
+)
+from kortravelcommon.ops.redaction import redact_text
+
+from ktc.api.dagster import REPOSITORY
+from ktc.api.ops_reads import CURSOR, LEVELS, PAGE, envelope, no_cache
+from ktc.core import ops_console
+from ktc.core.config import Settings
+from ktc.core.security import require_admin_proxy
+
+_RUN = """runId jobName status creationTime startTime endTime updateTime
+          repositoryOrigin { repositoryLocationName repositoryName } tags { key value }"""
+_TICK = "status ticks(limit: 1) { status timestamp runIds }"
+_OPERATIONS = {
+    "KtOpsConciergeRepository": """
+        query KtOpsConciergeRepository($selector: RepositorySelector!) {
+          repositoryOrError(repositorySelector: $selector) {
+            __typename
+            ... on Repository {
+              name location { name } pipelines { name isJob } assetNodes { id }
+              schedules { name pipelineName cronSchedule executionTimezone defaultStatus
+                scheduleState { TICK } futureTicks(limit: 1) { results { timestamp } } }
+              sensors { name defaultStatus targets { pipelineName }
+                sensorState { TICK nextTick { timestamp } } }
+            }
+          }
+        }
+    """.replace("TICK", _TICK),
+    "KtOpsConciergeRuns": """
+        query KtOpsConciergeRuns($filter: RunsFilter!, $cursor: String, $limit: Int!) {
+          runsOrError(filter: $filter, cursor: $cursor, limit: $limit) {
+            __typename ... on Runs { results { RUN } }
+          }
+        }
+    """.replace("RUN", _RUN),
+    "KtOpsConciergeRun": """
+        query KtOpsConciergeRun($runId: ID!) {
+          runOrError(runId: $runId) {
+            __typename ... on Run { RUN parentRunId
+              stepStats { stepKey status startTime endTime attempts { startTime endTime } } }
+          }
+        }
+    """.replace("RUN", _RUN),
+    "KtOpsConciergeRunEvents": """
+        query KtOpsConciergeRunEvents($runId: ID!, $cursor: String, $limit: Int!) {
+          logsForRun(runId: $runId, afterCursor: $cursor, limit: $limit) {
+            __typename ... on EventConnection { cursor hasMore
+              events { ... on MessageEvent { message timestamp level stepKey eventType } }
+            }
+          }
+        }
+    """,
+}
+_FAILURE = "Dagster에서 운영 정보를 확인하지 못했습니다."
+_STEP_STATUSES = {
+    "IN_PROGRESS": "RUNNING", "SUCCESS": "SUCCEEDED", "FAILURE": "FAILED", "SKIPPED": "SKIPPED",
+}
+
+
+def instant(seconds):
+    return datetime.fromtimestamp(float(seconds), UTC) if seconds is not None else None
+
+
+def duration(start, end):
+    return max(0, int((end - start).total_seconds() * 1000)) if start and end else None
+
+
+def tags(node):
+    return {item["key"]: item["value"] for item in node.get("tags", [])}
+
+
+def trigger(values):
+    for kind in ("schedule", "sensor"):
+        if name := values.get(f"dagster/{kind}_name"):
+            return OpsRunTrigger(kind=kind, name=name)
+    return OpsRunTrigger(kind="reexecution" if values.get("dagster/parent_run_id") else "manual")
+
+
+def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRouter:
+    router = APIRouter(prefix="/dagster", dependencies=[Depends(require_admin_proxy), Depends(no_cache)])
+    location = settings.KTC_DAGSTER_LOCATION
+    secret = settings.KTC_ADMIN_PROXY_SECRET
+    key = digest(secret.encode(), b"concierge-ops-dagster-cursors", "sha256") if secret else token_bytes(32)
+    codec = CursorCodec({"v1": key}, "v1")
+    selector = {"repositoryName": REPOSITORY, "repositoryLocationName": location}
+    repository_tag = {"key": ".dagster/repository", "value": f"{REPOSITORY}@{location}"}
+
+    def job_key(name):
+        return f"{location}:{name}"
+
+    async def gql(operation, variables, field, expected=None):
+        sink = ops_console.dagster_sink()
+        try:
+            response = await bounded_request(
+                client, "POST", settings.KTC_DAGSTER_URL.rstrip("/") + "/graphql",
+                json={"query": _OPERATIONS[operation], "operationName": operation, "variables": variables},
+                sink=sink, call_target="dagster" if sink is not None else None,
+                call_operation=operation if sink is not None else None,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if payload.get("errors"):
+                raise ValueError("GraphQL 오류")
+            node = payload["data"][field]
+            if not isinstance(node, dict) or (expected and node.get("__typename") != expected):
+                raise ValueError("GraphQL 결과 유형 오류")
+            return node
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise HTTPException(status_code=503, detail=_FAILURE) from exc
+
+    def owned(node):
+        origin = node.get("repositoryOrigin") or {}
+        return origin.get("repositoryLocationName") == location and origin.get("repositoryName") == REPOSITORY
+
+    async def repository():
+        repo = await gql("KtOpsConciergeRepository", {"selector": selector}, "repositoryOrError", "Repository")
+        if repo.get("name") != REPOSITORY or (repo.get("location") or {}).get("name") != location:
+            raise HTTPException(status_code=503, detail=_FAILURE)
+        return repo
+
+    async def run_nodes(filters, cursor, limit):
+        return (await gql(
+            "KtOpsConciergeRuns",
+            {"filter": {**filters, "tags": [repository_tag]}, "cursor": cursor, "limit": limit},
+            "runsOrError", "Runs",
+        ))["results"]
+
+    async def run_node(run_id):
+        try:
+            UUID(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="실행을 찾을 수 없습니다.") from exc
+        node = await gql("KtOpsConciergeRun", {"runId": run_id}, "runOrError")
+        if node.get("__typename") == "PythonError":
+            raise HTTPException(status_code=503, detail=_FAILURE)
+        if node.get("__typename") != "Run" or not owned(node):
+            raise HTTPException(status_code=404, detail="실행을 찾을 수 없습니다.")
+        return node
+
+    def schedule_items(repo):
+        for group, kind, state_key in (("schedules", "schedule", "scheduleState"), ("sensors", "sensor", "sensorState")):
+            for row in repo[group]:
+                state = row[state_key]
+                status = "RUNNING" if state["status"] == "RUNNING" else "STOPPED"
+                default = row.get("defaultStatus")
+                default = default if default in ("RUNNING", "STOPPED") else None
+                ticks = state.get("ticks", [])
+                last = ticks[0] if ticks else None
+                targets = row.get("targets") or []
+                job = row.get("pipelineName") or (targets[0]["pipelineName"] if len(targets) == 1 else None)
+                future = ((row.get("futureTicks") or {}).get("results") or []) if kind == "schedule" else []
+                next_tick = future[0] if future else (state.get("nextTick") or {})
+                at = instant(next_tick.get("timestamp")) if status == "RUNNING" else None
+                yield OpsScheduleItem(
+                    name=row["name"], kind=kind, job_key=job_key(job) if job else None,
+                    code_location=location, repository=REPOSITORY, status=status, default_status=default,
+                    cron=row.get("cronSchedule"), timezone=row.get("executionTimezone"),
+                    flags={"override": bool(default and status != default),
+                           "overdue": bool(at and at + timedelta(minutes=5) < datetime.now(UTC))},
+                    holds=[], last_tick=OpsTickSummary(
+                        status=last["status"], at=instant(last.get("timestamp")),
+                        run_id=next(iter(last.get("runIds") or []), None), error_code=None,
+                    ) if last else None,
+                    next_tick_at=at, src_ver=str(last["timestamp"]) if last else status, allowed_actions=[],
+                )
+
+    def list_item(node):
+        start, end = instant(node.get("startTime")), instant(node.get("endTime"))
+        return OpsRunListItem(
+            run_id=node["runId"], job_key=job_key(node["jobName"]), status=node["status"],
+            started_at=start, ended_at=end, duration_ms=duration(start, end), trigger=trigger(tags(node)), signature=None,
+        )
+
+    def decode(cursor, kind, fingerprint):
+        try:
+            return codec.decode(cursor, kind=kind, fingerprint=fingerprint) if cursor else None
+        except CursorTampered as exc:
+            raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
+
+    @router.get("/catalog")
+    async def catalog():
+        started = monotonic()
+        repo = await repository()
+        since = (datetime.now(UTC) - timedelta(days=7)).timestamp()
+        raw = await run_nodes({"createdAfter": since}, None, 501)
+        latest = [list_item(node) for node in raw[:500] if owned(node)]
+        schedules = list(schedule_items(repo))
+        jobs = []
+        for row in repo["pipelines"]:
+            if not row["isJob"]:
+                continue
+            key = job_key(row["name"])
+            history = [run for run in latest if run.job_key == key]
+            durations = sorted(run.duration_ms for run in history if run.duration_ms is not None)
+            finished = [run for run in history if run.status in {"SUCCESS", "FAILURE", "CANCELED"}]
+            next_times = [item.next_tick_at for item in schedules if item.job_key == key and item.next_tick_at]
+            jobs.append(OpsCatalogJob(
+                job_key=key, name=row["name"], last_runs=[
+                    OpsRunStripItem(run_id=run.run_id, status=run.status, started_at=run.started_at,
+                                    duration_ms=run.duration_ms) for run in reversed(history[:20])
+                ],
+                stats_7d=OpsJobStats7d(
+                    runs=len(history),
+                    success_rate=sum(run.status == "SUCCESS" for run in finished) / len(finished) if finished else None,
+                    avg_ms=sum(durations) // len(durations) if durations else None,
+                    p95_ms=durations[(95 * len(durations) + 99) // 100 - 1] if durations else None,
+                ),
+                next_run_at=min(next_times, default=None),
+                schedule_names=[item.name for item in schedules if item.job_key == key and item.kind == "schedule"],
+                open_signatures=0,
+            ))
+        return envelope(OpsDagsterCatalog(locations=[OpsCodeLocation(
+            name=location, load_status="LOADED", error_code=None, updated_at=None, jobs=jobs,
+            asset_count=len(repo["assetNodes"]), schedule_count=len(repo["schedules"]),
+            sensor_count=len(repo["sensors"]), assets_stale=None,
+        )]), started, sources=[OpsSourceStatus(
+            name="dagster", status="stale" if len(raw) > 500 else "ok", checked_at=datetime.now(UTC),
+        )])
+
+    @router.get("/runs")
+    async def runs(
+        page_size: PAGE = 50, cursor: CURSOR = None, status: RunStatus | None = None,
+        job: Annotated[str | None, Query(alias="job_key", max_length=256)] = None,
+    ):
+        started = monotonic()
+        filters = {}
+        if job:
+            prefix, separator, name = job.partition(":")
+            if not separator or prefix != location or not name:
+                raise HTTPException(status_code=422, detail="작업 키가 올바르지 않습니다.")
+            filters["pipelineName"] = name
+        if status:
+            filters["statuses"] = [status]
+        fp = query_fingerprint("dagster-native", filters)
+        after = decode(cursor, "dagster-runs", fp)
+        nodes = await run_nodes(filters, after, page_size + 1)
+        next_cursor = codec.encode(kind="dagster-runs", fingerprint=fp, key=nodes[page_size - 1]["runId"]) \
+            if len(nodes) > page_size else None
+        return envelope({"items": [list_item(node) for node in nodes[:page_size] if owned(node)]},
+                        started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
+
+    @router.get("/runs/{run_id}")
+    async def detail(run_id: str):
+        started = monotonic()
+        node = await run_node(run_id)
+        item = list_item(node)
+        run_tags = tags(node)
+        limit = run_tags.get("dagster/max_runtime", "")
+        steps = []
+        for step in node.get("stepStats") or []:
+            state = _STEP_STATUSES.get(step["status"], "PENDING")
+            steps.append(OpsStep(
+                step_key=step["stepKey"], status=state, started_at=instant(step.get("startTime")),
+                ended_at=instant(step.get("endTime")), attempts=[
+                    {"n": i, "status": "RETRYING" if i < len(step["attempts"]) else state,
+                     "started_at": instant(attempt.get("startTime")), "ended_at": instant(attempt.get("endTime"))}
+                    for i, attempt in enumerate(step.get("attempts") or [], 1)
+                ],
+            ))
+        return envelope(OpsRunDetail(
+            run=OpsRun(
+                run_id=item.run_id, job_key=item.job_key, status=item.status,
+                created_at=instant(node.get("creationTime")), started_at=item.started_at, ended_at=item.ended_at,
+                elapsed_ms=duration(item.started_at, item.ended_at or datetime.now(UTC)),
+                max_runtime_ms=int(limit) * 1000 if limit.isascii() and limit.isdigit() and len(limit) <= 9 else None,
+                trigger=item.trigger, parent_run_id=node.get("parentRunId"), root_run_id=run_tags.get("dagster/root_run_id"),
+                tags={key: value for key, value in run_tags.items()
+                      if key == "concierge/crawl_run_id" and value.isascii() and value.isdigit() and len(value) <= 10},
+                process=None, attempt=None, src_ver=str(node.get("updateTime") or ""),
+            ), steps=steps, stall=None, failure=None, signature=None, same_signature_count_30d=None,
+            event_cursor=None, allowed_actions=[],
+        ), started)
+
+    @router.get("/runs/{run_id}/events")
+    async def events(
+        run_id: str, page_size: PAGE = 100, cursor: CURSOR = None, min_level: LogLevel = "DEBUG",
+        errors_only: bool = False, step_key: Annotated[str | None, Query(max_length=200)] = None,
+    ):
+        started = monotonic()
+        await run_node(run_id)
+        fp = query_fingerprint("dagster-native", {
+            "run_id": run_id, "min_level": min_level, "errors_only": errors_only, "step_key": step_key,
+        })
+        after = decode(cursor, "dagster-events", fp)
+        data = await gql("KtOpsConciergeRunEvents", {"runId": run_id, "cursor": after, "limit": page_size},
+                         "logsForRun", "EventConnection")
+        floor = max(LEVELS.index(min_level), LEVELS.index("ERROR") if errors_only else 0)
+        items = []
+        for i, event in enumerate(data["events"]):
+            level = str(event.get("level", "INFO")).upper()
+            level = level if level in LEVELS else "INFO"
+            key = event.get("stepKey")
+            if not event.get("timestamp") or LEVELS.index(level) < floor or (step_key and key != step_key):
+                continue
+            items.append(OpsRunEvent(
+                log_id=f"{run_id}:{event['timestamp']}:{after or ''}:{i}",
+                at=instant(float(event["timestamp"]) / 1000), level=level, step_key=key,
+                event=event.get("eventType") or "LOG_MESSAGE", message=redact_text(event.get("message") or "")[:2048],
+            ))
+        next_cursor = codec.encode(kind="dagster-events", fingerprint=fp, key=data["cursor"]) \
+            if data.get("hasMore") and data.get("cursor") else None
+        return envelope({"items": items}, started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
+
+    @router.get("/schedules")
+    async def schedules():
+        started = monotonic()
+        return envelope(OpsScheduleList(items=list(schedule_items(await repository()))), started)
+
+    return router
