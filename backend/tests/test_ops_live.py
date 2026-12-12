@@ -201,6 +201,14 @@ async def test_crawl_run_trigger_emits_only_on_state_change(ops_db):
     assert all(r.data_ref is None and r.dedupe_key is None for r in refs)
 
 
+async def test_capabilities_meta_has_live_cursor(ops_db):
+    app, _ = _app(_settings())
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        meta = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["meta"]
+    assert meta["live_cursor"].isdigit()
+    assert meta["ledger_id"]
+
+
 async def test_ws_ticket_subscribe_and_receive_crawl_run_event(ops_db):
     _pg_dsn()
     settings = _settings()

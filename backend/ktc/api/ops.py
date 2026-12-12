@@ -29,6 +29,7 @@ import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from kortravelcommon.ops.dagster_bridge import DagsterBridge, DagsterGraphQL
+from kortravelcommon.ops.events import read_live_cursor, read_watermark
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, Principal, app_topic, build_live_router
 from kortravelcommon.ops.request_id import current_request_id
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -224,6 +225,16 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
     async def capabilities(_actor: str = Depends(require_admin_proxy)) -> JSONResponse:  # noqa: B008
         started = time.monotonic()
         rid = current_request_id() or "-"
+        meta: dict[str, Any] = {"request_id": rid}
+        if runtime.hub is not None:
+            # 실시간 구독의 시작점(§4.2 `live_cursor`·`ledger_id`). concierge 화면은 이벤트를 목록 재조회 신호로만
+            # 쓰므로(스냅샷은 각 목록 API) 연결 시점부터 구독하고 (재)연결 때 목록을 다시 읽는다.
+            try:
+                async with runtime.engine.connect() as conn:
+                    meta["live_cursor"] = await read_live_cursor(conn, ops_console.SCHEMA)
+                    meta["ledger_id"] = (await read_watermark(conn, ops_console.SCHEMA))[1]
+            except Exception as exc:  # noqa: BLE001 - 원장 조회 실패는 capability 응답을 막지 않는다
+                _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         return JSONResponse(
             {
                 "data": {
@@ -232,7 +243,7 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
                     "topics": runtime.topics(),
                     "actions": [],
                 },
-                "meta": {"request_id": rid, "duration_ms": int((time.monotonic() - started) * 1000)},
+                "meta": {**meta, "duration_ms": int((time.monotonic() - started) * 1000)},
             },
             headers={"Cache-Control": "no-store"},
         )
