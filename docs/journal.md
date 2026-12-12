@@ -1,3 +1,7 @@
+## 2026-12-12 — 공용 운영 콘솔 Codex 인계 가이드 (T-221)
+
+- 소유자 결정으로 남은 운영 콘솔 일을 Codex가 맡는다. `docs/ops-console-adoption-guide.md`에 병합 내역(#298~#303·common #121·Manager #693), env 이름, n150 배포 순서, 남은 일, 다른 앱 리뷰에서 반복된 지적을 모았다. T-221은 "Codex 진행".
+
 ## 2026-12-12 — 운영 콘솔 ticket 비밀 정본 이름 `KT_OPS_LIVE_TICKET_SECRET` (T-221)
 
 - Manager #694가 다섯 앱 공통 정본 `KT_OPS_LIVE_TICKET_SECRET`을 주입한다(전환 동안 옛 `KTC_OPS_LIVE_TICKET_SECRET`도 함께). API(`Settings.ops_live_ticket_secret`)와 BFF(`readTicketSecret`)가 정본을 먼저 읽고, 정본이 비었을 때만 옛 이름을 읽는다. 정본이 있지만 짧거나 자리표시자이거나 관리자 proxy 비밀과 같으면 옛 이름으로 넘어가지 않고 꺼진다(fail closed). `KT_OPS_LIVE_ALLOWED_ORIGINS`는 이미 정본 이름이다. `KT_OPS_APP`·`KT_OPS_TELEGRAM_*`는 concierge가 아직 쓰지 않는다(경보 미구현; topic 접두 `x.concierge`는 계약이라 env에서 읽지 않는다).
