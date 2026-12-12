@@ -33,6 +33,8 @@ const SKIP_HEADERS = new Set([
   "x-api-key",
   "x-ktc-actor",
   "x-ktc-admin-proxy-secret",
+  // 백엔드는 이 BFF가 보낸 요청 ID를 믿는다(운영 콘솔 요청 타임라인, T-221) — 브라우저 값은 버리고 여기서 발급한다.
+  "x-request-id",
 ]);
 
 async function proxy(request: NextRequest, path: string[]): Promise<Response> {
@@ -55,6 +57,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   if (BACKEND_API_KEY) {
     headers.set("X-API-Key", BACKEND_API_KEY);
   }
+  headers.set("X-Request-ID", crypto.randomUUID());
   if (ADMIN_PROXY_SECRET) {
     headers.set("X-KTC-Actor", adminUsernameFromEnv());
     headers.set("X-KTC-Admin-Proxy-Secret", ADMIN_PROXY_SECRET);

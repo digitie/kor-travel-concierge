@@ -70,8 +70,10 @@ async def require_api_key(
     if not settings.auth_required:
         return
 
-    if resolve_admin_proxy_actor(request, settings) is not None:
+    actor = resolve_admin_proxy_actor(request, settings)
+    if actor is not None:
         request.state.api_scope = "admin"
+        request.state.actor = actor  # 운영 콘솔 요청 로그 actor(T-221)
         return
 
     if _is_admin_proxy_only_path(request.url.path):

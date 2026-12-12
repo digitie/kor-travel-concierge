@@ -22,6 +22,8 @@ def create_engine() -> AsyncEngine:
         settings.DATABASE_URL,
         echo=False,
         future=True,
+        # 오류 문장에 bind 값(설정 키·자막 등)을 싣지 않는다 — 예외 문장은 로그와 운영 콘솔 `ops_log`로 간다(T-221).
+        hide_parameters=True,
         pool_pre_ping=True,
         pool_size=settings.DATABASE_POOL_SIZE,
         max_overflow=settings.DATABASE_MAX_OVERFLOW,

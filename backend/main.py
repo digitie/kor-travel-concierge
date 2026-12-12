@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.api import router
-from ktc.core import database, ops_console
+from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.core.database import get_session, init_db
 from ktc.core.security import require_prometheus_access
@@ -46,7 +46,7 @@ async def lifespan(_app: FastAPI):
     """애플리케이션 lifespan: 인증 구성 경고 후 DB를 준비하고 운영 콘솔 관측 기록을 연다."""
     _warn_on_risky_auth_config()
     await init_db()
-    async with ops_console.api_lifespan(database.engine):
+    async with ops_console.api_lifespan():
         yield
 
 

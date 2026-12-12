@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,6 +36,8 @@ class Collector:
 def collector(monkeypatch):
     sink = Collector()
     monkeypatch.setattr(ops_console, "call_sink", sink)
+    # sink를 연 프로세스에서만 기록한다(`_engine`이 열려 있어야 한다).
+    monkeypatch.setattr(ops_console, "_engine", object())
     return sink
 
 
@@ -58,18 +61,48 @@ def test_migration_constants_match_app():
     assert module.down_revision == "20261212_0032"
 
 
+# 원장 표·sequence 직접 쓰기와 deferred trigger 우회(§5.7①·§13.1 #2). common 생성기·`emit_event`만 원장을 쓴다.
+_LEDGER_TABLE = r"\S*ops_event(?:_pending|_txmark|_watermark|_seq)?\b"
+LEDGER_WRITE = re.compile(
+    rf"(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|COPY)\s+{_LEDGER_TABLE}"
+    r"|nextval\s*\(\s*'\S*ops_event_seq"
+    r"|SET\s+CONSTRAINTS\s+ALL",
+    re.IGNORECASE,
+)
+
+
 def test_no_direct_ledger_writes_outside_generator():
     """DB 역할이 하나라 §5.7 권한 강제가 DB 경계로 안 된다 — 원장 표 직접 쓰기 금지를 코드로 지킨다."""
-    pattern = re.compile(
-        r"(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+\S*ops_event(_pending|_txmark|_watermark)?\b",
-        re.IGNORECASE,
-    )
+    root = BACKEND.parent
+    sources = [
+        path
+        for folder in ("backend/ktc", "backend/alembic", "scheduler", "mcp", "etl", "scripts", "dagster")
+        if (root / folder).exists()
+        for path in (root / folder).rglob("*")
+        if path.suffix in {".py", ".sql", ".sh"}
+    ]
+    assert sources
     offenders = [
-        str(path.relative_to(BACKEND))
-        for path in (BACKEND / "ktc").rglob("*.py")
-        if pattern.search(path.read_text(encoding="utf-8"))
+        str(path.relative_to(root))
+        for path in sources
+        if LEDGER_WRITE.search(path.read_text(encoding="utf-8", errors="replace"))
     ]
     assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "INSERT INTO ops_console.ops_event (seq) VALUES (1)",
+        "truncate ops_console.ops_event_pending",
+        "SELECT nextval('ops_console.ops_event_seq')",
+        "SET CONSTRAINTS ALL IMMEDIATE",
+        "UPDATE ops_console.ops_event_watermark SET purged_through = 0",
+    ],
+)
+def test_ledger_grep_catches_violations(bad):
+    assert LEDGER_WRITE.search(bad)
+    assert not LEDGER_WRITE.search("SELECT ops_console.emit_event(:topic)")
 
 
 @pytest.mark.parametrize(
@@ -205,17 +238,78 @@ def test_gemini_client_records_each_attempt(monkeypatch, collector):
     ]
 
 
-def test_trust_request_id_only_with_proxy_secret(monkeypatch):
-    monkeypatch.setattr(
-        ops_console, "get_settings", lambda: _settings(KTC_ADMIN_PROXY_SECRET="s3cret")
-    )
-    good = {"headers": [(b"x-ktc-admin-proxy-secret", b"s3cret")]}
-    bad = {"headers": [(b"x-ktc-admin-proxy-secret", b"nope")]}
-    assert ops_console.trust_request_id(good) is True
-    assert ops_console.trust_request_id(bad) is False
-    assert ops_console.trust_request_id({"headers": []}) is False
+def _scope(headers, client=("127.0.0.1", 50000)):
+    return {"type": "http", "method": "GET", "path": "/", "headers": headers, "client": client}
+
+
+def test_trust_request_id_only_from_admin_bff(monkeypatch):
+    from ktc.core.config import Settings
+
+    monkeypatch.setattr(ops_console, "get_settings", lambda: Settings(KTC_ADMIN_PROXY_SECRET="s3cret"))
+    good = [(b"x-ktc-admin-proxy-secret", b"s3cret"), (b"x-ktc-actor", b"admin")]
+    assert ops_console.trust_request_id(_scope(good)) is True
+    assert ops_console.trust_request_id(_scope([(b"x-ktc-admin-proxy-secret", b"nope"),
+                                                (b"x-ktc-actor", b"admin")])) is False
+    assert ops_console.trust_request_id(_scope(good[:1])) is False  # actor 없음
+    assert ops_console.trust_request_id(_scope(good, client=("203.0.113.9", 1))) is False  # 신뢰 CIDR 밖
+    monkeypatch.setattr(ops_console, "get_settings", lambda: Settings(KTC_ADMIN_PROXY_SECRET=""))
+    assert ops_console.trust_request_id(_scope(good)) is False
+
+
+def test_log_handler_strips_sql_parameters():
+    record = logging.LogRecord("ktc.x", logging.ERROR, __file__, 1, "저장 실패", None, None)
+    try:
+        raise RuntimeError(
+            "(asyncpg.exceptions.LockNotAvailableError) lock timeout\n"
+            "[SQL: UPDATE system_settings SET value=$1 WHERE key=$2]\n"
+            "[parameters: ('AIzaSyD-PLAINTEXT-KEY', 'youtube_api_key')]\n"
+            "(Background on this error at: https://sqlalche.me/e/20/e3q8)"
+        )
+    except RuntimeError:
+        import sys as _sys
+
+        record.exc_info = _sys.exc_info()
+    built = ops_console.log_handler.build_record(record)
+    assert "PLAINTEXT" not in built["message"]
+    assert "[parameters: [REDACTED]]" in built["message"]
+
+
+def test_http_client_wraps_proxy_mounts(monkeypatch, collector):
     monkeypatch.setattr(ops_console, "get_settings", lambda: _settings())
-    assert ops_console.trust_request_id(good) is False
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    client = ops_console.http_client(timeout=5)
+    assert client._mounts, "환경 proxy mount가 그대로 있어야 한다"
+    assert all(
+        t is None or isinstance(t, ops_console.CallLogTransport) for t in client._mounts.values()
+    )
+
+
+def test_submit_call_skips_when_no_sink_opened(monkeypatch):
+    sink = Collector()
+    monkeypatch.setattr(ops_console, "call_sink", sink)
+    monkeypatch.setattr(ops_console, "_engine", None)
+    monkeypatch.setattr(ops_console, "get_settings", lambda: _settings())
+    ops_console.submit_call({"call_id": "c_1"})
+    assert sink.records == []
+
+
+async def test_stop_writers_is_bounded_when_db_hangs(monkeypatch):
+    import asyncio
+
+    async def hang(records):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(ops_console, "STOP_BUDGET_SECONDS", 0.3)
+    monkeypatch.setattr(ops_console, "get_settings", lambda: SimpleNamespace(KTC_OPS_LOG_LEVEL="WARNING"))
+    sink = ops_console.MeteredQueueSink("call", hang)
+    monkeypatch.setattr(ops_console, "call_sink", sink)
+    ops_console._start_writers(object())
+    sink.submit({"call_id": "c_1"})
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await ops_console._stop_writers()
+    assert loop.time() - started < 3
+    assert ops_console._engine is None and ops_console.log_handler.sink is None
 
 
 async def test_app_issues_request_id_and_ignores_untrusted_incoming():
@@ -295,3 +389,25 @@ async def test_writers_log_tail_and_purge(ops_engine, monkeypatch):
     totals = await ops_console.purge_once(ops_engine)
     assert totals["ops_call_log"] == 1
     assert totals["ops_log"] == 0
+    assert totals["ops_event"] == 0
+
+
+async def test_purge_keeps_in_progress_actions(ops_engine):
+    insert = text(
+        f"INSERT INTO {ops_console.SCHEMA}.ops_action (actor, action_id, action, target_kind, target_id, "
+        "tier, request_fingerprint, state, result, lease_until, attempt_token, created_at) VALUES "
+        "('admin', :aid, 'failure.ack', 'signature', 'v1:x', 1, 'f', :state, :result, :lease, :tok, "
+        "now() - interval '500 days')"
+    )
+    async with ops_engine.begin() as conn:
+        await conn.execute(insert, {"aid": uuid.uuid4(), "state": "done", "result": "accepted",
+                                    "lease": None, "tok": None})
+        await conn.execute(insert, {"aid": uuid.uuid4(), "state": "in_progress", "result": None,
+                                    "lease": datetime(2000, 1, 1, tzinfo=UTC), "tok": uuid.uuid4()})
+    totals = await ops_console.purge_once(ops_engine)
+    assert totals["ops_action"] == 1
+    async with ops_engine.connect() as conn:
+        left = (
+            await conn.execute(text(f"SELECT state FROM {ops_console.SCHEMA}.ops_action"))
+        ).scalars().all()
+    assert left == ["in_progress"]
