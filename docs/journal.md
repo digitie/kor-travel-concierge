@@ -1,5 +1,6 @@
 ## 2026-12-12 — HTTP healthcheck을 curl exec로, 30초 이상 주기, init (H1 A, T-218)
 
+- 1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다(H1 리뷰).
 - 문제: 운영 호스트(odroid 4코어 ARM, n150)가 포화일 때 점검마다 새 Python 인터프리터를 띄우는 Docker healthcheck이 그 자체로 timeout이 나 건강한 서비스를 unhealthy로 만든다. 저장소 compose의 `api`는 10초마다 `python -c "import urllib.request ..."`(하루 약 8,640회)를 띄웠다. 같은 x86 측정에서 probe 1회 자식 CPU는 Python 약 25.8 ms, curl 약 5.9 ms다.
 - `api` healthcheck: 셸 없는 exec 형식 curl — `["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:8000/health"]`. 옛 판정과 같다: 2xx만 성공, 3xx는 47(따라가지 않음), 4xx/5xx 22, 잘린 본문 18, 1 MiB 초과 63, 멈춘 응답 28(2초, Docker timeout 3초 전), 출력 없음, proxy env 무시. 옛 `urlopen(timeout=2)` 예산 2초를 유지했다.
 - 주기: interval 10s→30s, retries 12→4(실패 창 약 120초 유지), start_period 15s→30s, `start_interval: 5s`를 더해 기동 중에는 5초마다 보므로 `depends_on: service_healthy`(mcp·scheduler·frontend) 대기가 늘지 않는다(Docker Engine 25+).
