@@ -183,3 +183,35 @@ test('live 설정의 모든 시험 파일은 운영 write 차단을 건다', () 
   }
   assert.ok(readFileSync(join(testsDir, 'playwright.config.ts'), 'utf8').includes("testIgnore: ['**/*.write.live.spec.ts']"));
 });
+
+test('설치 키는 lockfile·Node/npm·이미지 해시로 docker에 넘기고, 같은 입력이면 같다', () => {
+  const box = sandbox();
+  writeFileSync(box.cred, validFile);
+  const keyOf = (env = {}) => {
+    const result = run(box, { env });
+    assert.equal(result.status, 0, result.output);
+    const match = readFileSync(box.args, 'utf8').match(/^LIVE_E2E_INSTALL_KEY=([0-9a-f]{64})$/m);
+    assert.ok(match, 'LIVE_E2E_INSTALL_KEY가 없습니다');
+    return match[1];
+  };
+  const key = keyOf();
+  assert.equal(keyOf(), key);
+  assert.notEqual(keyOf({ KTC_LIVE_E2E_IMAGE: 'mcr.microsoft.com/playwright:v0.0.0-noble' }), key);
+  assert.match(readFileSync(box.args, 'utf8'), /^LIVE_E2E_FORCE_NPM_CI=0$/m);
+  keyOf({ KTC_LIVE_E2E_FORCE_NPM_CI: '1' });
+  assert.match(readFileSync(box.args, 'utf8'), /^LIVE_E2E_FORCE_NPM_CI=1$/m);
+  assert.equal(run(box, { env: { KTC_LIVE_E2E_FORCE_NPM_CI: 'yes' } }).status, 2);
+});
+
+test('컨테이너 설치 단계: stamp·트리 검사가 맞을 때만 npm ci를 건너뛰고, 설치는 nice/ionice·--prefer-offline', () => {
+  const source = readFileSync(script, 'utf8');
+  assert.match(source, /"\$\(cat "\$install_stamp"\)" == "\$LIVE_E2E_INSTALL_KEY"/);
+  assert.match(source, /node scripts\/verify-node-modules-lock\.mjs \/work/);
+  assert.match(source, /nice -n 19 ionice -c 3 -t npm ci --no-audit/);
+  assert.match(source, /--strict-peer-deps --ignore-scripts --prefer-offline/);
+  // stamp는 설치와 트리 검사가 모두 끝난 뒤에만 쓴다.
+  const install = source.indexOf('nice -n 19 ionice');
+  const stampWrite = source.indexOf('>"$install_stamp"');
+  assert.ok(install > 0 && stampWrite > source.indexOf('verify-node-modules-lock.mjs /work >/dev/null\n  printf'));
+  assert.ok(stampWrite > install);
+});

@@ -23,8 +23,14 @@ usage() {
   KTC_LIVE_E2E_CREDENTIALS  자격 파일 경로(기본 /root/.concierge-e2e.env, root 소유 0600)
   KTC_LIVE_E2E_GATE         test gate 실행 파일(기본 ~/gate-slot.sh)
   KTC_LIVE_E2E_IMAGE        Playwright 이미지(기본 tests/package.json 버전의 공식 noble 이미지)
-  KTC_LIVE_E2E_SKIP_NPM_CI  1이면 named volume의 node_modules를 재사용한다
+  KTC_LIVE_E2E_SKIP_NPM_CI  1이면 named volume의 node_modules를 lockfile 검사 없이 재사용한다(디버깅용)
+  KTC_LIVE_E2E_FORCE_NPM_CI 1이면 설치 키가 같아도 npm ci를 다시 한다
   KTC_LIVE_E2E_WRITE        1이면 쓰기 스펙(*.write.live.spec.ts)도 수집한다(기본 제외)
+
+의존성: tests/package-lock.json·package.json·.npmrc, Node/npm 버전, 이미지, 아키텍처의 sha256(설치 키)이
+node_modules volume의 stamp와 같고 tests/scripts/verify-node-modules-lock.mjs가 트리 = lockfile을 확인하면
+npm ci를 건너뛴다. 아니면 nice/ionice·--prefer-offline으로 npm ci를 한 뒤 같은 검사를 거쳐 stamp를 쓴다.
+I/O: ~/gate-slot.sh가 ~/io-guard.sh(PSI io full avg60 ≤ 20%)를 통과한 뒤에만 docker를 띄운다.
 
 자격 파일에 허용하는 키: E2E_ADMIN_USERNAME, E2E_ADMIN_PASSWORD(필수), E2E_BASE_URL(선택,
 기본 http://127.0.0.1:12605).
@@ -65,6 +71,8 @@ write_opt_in="${KTC_LIVE_E2E_WRITE:-0}"
 [[ "$write_opt_in" == 0 || "$write_opt_in" == 1 ]] || die "KTC_LIVE_E2E_WRITE는 0 또는 1이어야 합니다"
 skip_npm_ci="${KTC_LIVE_E2E_SKIP_NPM_CI:-0}"
 [[ "$skip_npm_ci" == 0 || "$skip_npm_ci" == 1 ]] || die "KTC_LIVE_E2E_SKIP_NPM_CI는 0 또는 1이어야 합니다"
+force_npm_ci="${KTC_LIVE_E2E_FORCE_NPM_CI:-0}"
+[[ "$force_npm_ci" == 0 || "$force_npm_ci" == 1 ]] || die "KTC_LIVE_E2E_FORCE_NPM_CI는 0 또는 1이어야 합니다"
 
 # root 권한으로 자격 파일을 검사한 뒤 내용을 stdout으로만 낸다. 파일은 root 소유 일반 파일(심볼릭
 # 링크 아님)이고 mode가 0600 또는 0400이어야 하며, 담은 디렉터리도 root 소유에 group·other 쓰기가
@@ -147,6 +155,17 @@ if [[ -f "$repo_root/.nvmrc" && "$(tr -d '[:space:]' <"$repo_root/.nvmrc")" != "
   die "러너 Node $node_version이 .nvmrc와 다릅니다 — 고정 tarball과 SHA-256을 함께 갱신하세요"
 fi
 
+# 설치 키 — 매 실행 fresh npm ci가 n150 SATA SSD의 PSI io를 끌어올려 IO 게이트(20%)와 부딪혔다
+# (2026-12-12). 설치 결과를 정하는 입력 전부의 내용 해시가 같을 때만 node_modules volume을 재사용한다.
+install_inputs=""
+for input in package-lock.json package.json .npmrc; do
+  [[ -f "$tests_dir/$input" ]] || continue
+  install_inputs+="$(sha256sum <"$tests_dir/$input" | cut -d' ' -f1)  $input"$'\n'
+done
+[[ "$install_inputs" == *" package-lock.json"* ]] || die "tests/package-lock.json이 없어 설치 키를 만들 수 없습니다"
+install_key="$(printf '%snode=%s npm=%s image=%s arch=%s\n' "$install_inputs" "$node_version" "$npm_version" \
+  "$image" "$(uname -m)" | sha256sum | cut -d' ' -f1)"
+
 # 컨테이너 안 스크립트. 자격 값은 환경변수로만 들어오고, 출력은 LIVE_E2E_REDACT에 적힌 변수의 값을
 # ***로 가린 뒤 터미널에 낸다.
 inner=$(cat <<'INNER'
@@ -175,16 +194,38 @@ if [[ ! -f "$node_tarball" ]] || ! printf '%s  %s\n' "$node_sha" "$node_tarball"
     || { echo "error: ${node_dist}.tar.gz SHA-256 불일치" >&2; exit 1; }
   mv -f "$node_part" "$node_tarball"
 fi
-mkdir -p /tmp/live-e2e-node
-tar -xzf "$node_tarball" -C /tmp/live-e2e-node --strip-components=1 --no-same-owner
-export PATH="/tmp/live-e2e-node/bin:$PATH"
+# 검증된 tarball을 풀고 exact npm을 얹은 Node는 cache volume에 한 번만 만든다(매 실행 압축 해제·
+# npm 전역 설치를 하지 않는다). ready 표식은 tarball SHA-256과 npm 버전이다.
+node_root="$node_cache/${node_dist}-npm${LIVE_E2E_NPM_VERSION}"
+node_ready="${node_sha} npm@${LIVE_E2E_NPM_VERSION}"
+if [[ ! -f "$node_root/.live-e2e-node-ready" || "$(cat "$node_root/.live-e2e-node-ready")" != "$node_ready" ]]; then
+  rm -rf "$node_root" "$node_root.part"
+  mkdir -p "$node_root.part"
+  tar -xzf "$node_tarball" -C "$node_root.part" --strip-components=1 --no-same-owner
+  env "${unset_args[@]}" PATH="$node_root.part/bin:$PATH" "$node_root.part/bin/npm" install --global \
+    --no-audit --no-fund "npm@${LIVE_E2E_NPM_VERSION}" >/dev/null
+  printf '%s\n' "$node_ready" >"$node_root.part/.live-e2e-node-ready"
+  mv "$node_root.part" "$node_root"
+fi
+export PATH="$node_root/bin:$PATH"
 hash -r
 [[ "$(node --version)" == "v${LIVE_E2E_NODE_VERSION}" ]] || { echo "error: Node 버전 불일치" >&2; exit 1; }
-env "${unset_args[@]}" npm install --global --no-audit --no-fund "npm@${LIVE_E2E_NPM_VERSION}" >/dev/null
-hash -r
 [[ "$(npm --version)" == "$LIVE_E2E_NPM_VERSION" ]] || { echo "error: npm 버전 불일치" >&2; exit 1; }
-if [[ "$LIVE_E2E_SKIP_NPM_CI" != 1 ]]; then
-  env "${unset_args[@]}" npm ci --no-audit --no-fund --engine-strict --strict-peer-deps --ignore-scripts >/dev/null
+# node_modules 재사용: 설치 키 stamp가 같고 트리가 package-lock.json과 같을 때만 npm ci를 건너뛴다.
+# 설치가 필요하면 nice/ionice(idle)로 낮춘 npm ci가 cache volume을 먼저 본다(--prefer-offline).
+install_stamp=/work/node_modules/.live-e2e-install-key
+if [[ "$LIVE_E2E_SKIP_NPM_CI" == 1 ]]; then
+  echo "live_e2e_npm=reuse-unchecked"
+elif [[ "$LIVE_E2E_FORCE_NPM_CI" != 1 && -f "$install_stamp" && "$(cat "$install_stamp")" == "$LIVE_E2E_INSTALL_KEY" ]] \
+  && node scripts/verify-node-modules-lock.mjs /work >/dev/null; then
+  echo "live_e2e_npm=reuse key=${LIVE_E2E_INSTALL_KEY:0:12}"
+else
+  rm -f "$install_stamp"
+  echo "live_e2e_npm=install key=${LIVE_E2E_INSTALL_KEY:0:12}"
+  env "${unset_args[@]}" nice -n 19 ionice -c 3 -t npm ci --no-audit --no-fund --engine-strict \
+    --strict-peer-deps --ignore-scripts --prefer-offline >/dev/null
+  node scripts/verify-node-modules-lock.mjs /work >/dev/null
+  printf '%s\n' "$LIVE_E2E_INSTALL_KEY" >"$install_stamp"
 fi
 
 redact_js=$(cat <<'JS'
@@ -292,6 +333,8 @@ docker_args=(
   -e "LIVE_E2E_LIST_ONLY=$list_only"
   -e "LIVE_E2E_OWNER=$(id -u):$(id -g)"
   -e "LIVE_E2E_SKIP_NPM_CI=$skip_npm_ci"
+  -e "LIVE_E2E_FORCE_NPM_CI=$force_npm_ci"
+  -e "LIVE_E2E_INSTALL_KEY=$install_key"
   -e "LIVE_E2E_NODE_VERSION=$node_version"
   -e "LIVE_E2E_NPM_VERSION=$npm_version"
   -e "LIVE_E2E_NODE_SHA256_X64=$node_sha256_x64"

@@ -1,3 +1,8 @@
+## 2026-12-12 — n150 live UI 러너 node_modules 재사용(설치 키)·nice/ionice 설치
+
+- 매 live e2e 실행의 fresh `npm ci`가 n150 SATA SSD의 PSI io를 끌어올려 IO 게이트(20%)와 prod 적재에 부딪혔다(PinVi 실측: fresh `npm ci` 실행 PSI full 평균 69%·avg10 정점 86%). `scripts/n150-live-ui-e2e.sh`가 설치 키(tests lockfile·package.json·.npmrc·Node/npm·이미지·arch의 sha256)를 호스트에서 만들어 넘기고, 컨테이너는 volume stamp가 같고 `tests/scripts/verify-node-modules-lock.mjs`가 트리 = lockfile을 확인하면 `npm ci`를 건너뛴다. 설치가 필요하면 `nice -n 19 ionice -c 3`·`--prefer-offline`, 끝나면 같은 검사 뒤 stamp. exact Node+npm은 cache volume에 한 번만 푼다(매 실행 tar 해제·npm 전역 설치 제거). `KTC_LIVE_E2E_FORCE_NPM_CI=1`로 강제 재설치. 시작은 기존대로 gate-slot → io-guard.
+- 시험: 러너 계약 시험(설치 키 전달·안정성·이미지 변경 시 키 변경·FORCE 값 검사·stamp 순서)과 트리 검사 시험(`verify-node-modules-lock.test.mjs`) — CI `frontend.yml`에 추가.
+
 ## 2026-12-12 — 운영 콘솔 ticket 비밀 정본 이름 `KT_OPS_LIVE_TICKET_SECRET` (T-221)
 
 - Manager #694가 다섯 앱 공통 정본 `KT_OPS_LIVE_TICKET_SECRET`을 주입한다(전환 동안 옛 `KTC_OPS_LIVE_TICKET_SECRET`도 함께). API(`Settings.ops_live_ticket_secret`)와 BFF(`readTicketSecret`)가 정본을 먼저 읽고, 정본이 비었을 때만 옛 이름을 읽는다. 정본이 있지만 짧거나 자리표시자이거나 관리자 proxy 비밀과 같으면 옛 이름으로 넘어가지 않고 꺼진다(fail closed). `KT_OPS_LIVE_ALLOWED_ORIGINS`는 이미 정본 이름이다. `KT_OPS_APP`·`KT_OPS_TELEGRAM_*`는 concierge가 아직 쓰지 않는다(경보 미구현; topic 접두 `x.concierge`는 계약이라 env에서 읽지 않는다).
