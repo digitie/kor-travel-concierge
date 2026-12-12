@@ -1,5 +1,6 @@
 ## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
 
+- (갱신) main이 그 뒤 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)와 ui 0.2.10으로 올라가, 병합 때 핀·policy ref·frontend(UI) 변경은 main 것을 쓰고 이 PR은 heartbeat 이미지 변경만 남긴다.
 - kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `psycopg-policy.yml`·frontend guard ref도 같은 기록 커밋.
 
 ## 2026-12-12 — Common heartbeat 고정·code server healthcheck을 heartbeat 파일로 (H1 B, T-219)
@@ -11,6 +12,14 @@
 - 이미지에는 ENTRYPOINT가 없다(`python:3.12-slim` 기본 없음) — Manager가 command를 `python -m kortravelcommon.heartbeat run ... -- dagster code-server start ...`로 덮어써도 그대로 실행된다. Common `cda3c1a`부터 `--` 뒤 대상은 `/usr/local/bin/dagster` 같은 경로여도 이름으로 찾는다.
 - 시험: `backend/tests/test_dagster_heartbeat_contract.py` — 두 requirements의 같은 Common commit, 이미지 CMD·HEALTHCHECK argv, 선언된 find argv의 신선/낡음/없음 판정.
 
+## 2026-12-12 — 공용 운영 콘솔 P1-3 화면: ui 0.2.10·BFF ticket·실시간 작업 큐 (T-221)
+
+- Common ui 0.2.10·tokens 0.1.11(main artifact 16603492602, catalog `02d08af8`)로 올렸다. frontend guard ref도 `02d08af8`. Toast는 설치하지 않는다.
+- BFF `POST /api/ops/live-ticket`: 세션 → same-origin → `Origin` ∈ `KT_OPS_LIVE_ALLOWED_ORIGINS`(API와 같은 정규화) → `Sec-Fetch-Site: same-origin` → 주체별 분당 10회 → `issueOpsTicket`(전용 `KTC_OPS_LIVE_TICKET_SECRET` 첫째 항목, 30초). API가 `issue_tickets=False`라 이 route가 유일한 발급 경계다.
+- `OpsLiveProvider`(관리자 레이아웃): `capabilities` meta의 `live_cursor`부터 `x.concierge.crawl_run`을 구독하고, 이벤트·reset마다 작업 질의(`runs`·`run`·`run-video-stats`·`job-videos`·`job-places`)를 다시 읽는다(payload를 데이터로 쓰지 않음). WS URL은 실행 시 env `KTC_OPS_LIVE_URL`(wss, API origin). 세 설정 중 하나라도 없으면 아무것도 하지 않고 기존 polling 그대로. rail 아래 `OpsLiveBadge`(live·reconnecting·polling·offline).
+- 시험: `ops-live.test.ts`(WS URL·ticket 비밀·origin 정규화·발급 상한). 컨테이너(node 26.13.1·npm 12.0.1)에서 check:dependencies·lint·type-check·vitest 436·production build 통과.
+- 적대 리뷰 2인 반영: reset 뒤 구독이 죽은 채 배지만 `live`로 남던 것 — 클라이언트 `resume(새 시작점)`으로 같은 구독을 잇고 `error:*` reset은 멈춰 polling에 맡긴다. 시작점 조회는 1·5·15·60초 재시도. 재조회 대상에 `run-queue`·`source-targets` 추가, 400ms로 묶음. ticket route는 `Sec-Fetch-Site: same-origin` 필수, `sub`은 관리자 이름 대신 SHA-256 hex, origin 해석이 API와 갈리는 값(비 ASCII·`//` 없음·역슬래시) 거부. 배지는 drawer에서도 보인다.
+- 남김: 로그·호출·타임라인·파이프라인 공용 화면 부품(common #120·#122)과 그 REST — 발행 뒤 다음 PR.
 ## 2026-12-12 — 공용 운영 콘솔 P1-2 실시간 채널·Dagster 브리지 (T-221)
 
 - `{ops}` = `/api/v1/admin/ops`(`ktc/api/ops.py`): `GET capabilities`(관리자 proxy 인증, `ops_contract: 1`), common `build_live_router`로 `WS live`·`GET live/events`(polling 대체). WS는 쿠키·proxy 비밀이 아니라 BFF가 발급할 30초 1회용 ticket + 서버 `Origin` 허용 목록(`KT_OPS_LIVE_ALLOWED_ORIGINS`, Manager 파생 env)으로만 연다. ticket 키는 새 비밀 없이 `KTC_ADMIN_PROXY_SECRET`에서 용도 분리 파생(`HMAC(secret, "kor-travel-concierge/ops-live-ticket/v1")`). 비밀·origin이 비면 실시간 채널을 열지 않는다(capability에서 빠짐).
