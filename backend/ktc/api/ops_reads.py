@@ -1,0 +1,216 @@
+"""관리자 운영 콘솔의 로그·호출·로컬 요청 타임라인 읽기."""
+
+from datetime import UTC, datetime, timedelta
+from hmac import digest
+from secrets import token_bytes
+from time import monotonic
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
+from kortravelcommon.ops.models import (
+    LogLevel,
+    LogSource,
+    OpsCallRecord,
+    OpsEnvelope,
+    OpsInboundRequestRecord,
+    OpsLogListData,
+    OpsLogRecord,
+    OpsMeta,
+    OpsOutboundCallsData,
+    OpsOutboundTargetStats,
+    OpsPageMeta,
+    OpsSourceStatus,
+    OpsTimelineData,
+    OpsTimelineItem,
+)
+from kortravelcommon.ops.redaction import redact_text, redact_url, redact_value
+from kortravelcommon.ops.request_id import current_request_id, is_valid_request_id
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from ktc.core.security import require_admin_proxy
+
+APP = "concierge"
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+PAGE = Annotated[int, Query(ge=1, le=200)]
+CURSOR = Annotated[str | None, Query(max_length=2048)]
+IDENTIFIER = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[\w.-]+$")]
+
+LOG_COLUMNS = """log_id, level, at, logger, event, message, request_id, run_id, actor, detail"""
+LOGS = {
+    "system": f"SELECT {LOG_COLUMNS} FROM ops_console.ops_log WHERE run_id IS NULL",
+    "run": f"SELECT {LOG_COLUMNS} FROM ops_console.ops_log WHERE run_id IS NOT NULL",
+    "audit": """SELECT id::text AS log_id, created_at AS at, 'INFO' AS level, NULL AS logger,
+                       action AS event, concat_ws(' ', action, result) AS message, request_id,
+                       NULL AS run_id, actor, NULL AS detail
+                 FROM ops_console.ops_action""",
+    "request": """SELECT request_log_id AS log_id, at,
+                         CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING'
+                              ELSE 'INFO' END AS level,
+                         NULL AS logger, NULL AS event, concat_ws(' ', method, route, status) AS message,
+                         request_id, NULL AS run_id, actor, NULL AS detail
+                  FROM ops_console.ops_request_log""",
+}
+TIMELINE = """
+    (SELECT at, 'request' AS kind, request_log_id AS tie, request_id AS ref,
+            concat_ws(' ', method, route, status) AS summary,
+            CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING' ELSE 'INFO' END AS level
+       FROM ops_console.ops_request_log WHERE request_id = :rid ORDER BY at, request_log_id LIMIT 200)
+    UNION ALL
+    (SELECT started_at, 'call', call_id, call_id, concat_ws(' ', method, target, operation, status), NULL
+       FROM ops_console.ops_call_log WHERE request_id = :rid ORDER BY started_at, call_id LIMIT 200)
+    UNION ALL
+    (SELECT at, 'log', log_id, log_id, message, level
+       FROM ops_console.ops_log WHERE request_id = :rid ORDER BY at, log_id LIMIT 200)
+    UNION ALL
+    (SELECT created_at, 'action', id::text, action_id::text, concat_ws(' ', action, result), NULL
+       FROM ops_console.ops_action WHERE request_id = :rid ORDER BY created_at, id::text LIMIT 200)
+    ORDER BY at, kind, tie LIMIT 200
+"""
+
+
+def no_cache(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def envelope(data, started, *, page=None, sources=None):
+    return OpsEnvelope(
+        data=data,
+        meta=OpsMeta(
+            request_id=current_request_id() or "-", duration_ms=int((monotonic() - started) * 1000),
+            page=page, sources=sources,
+        ),
+    )
+
+
+async def rows(engine, sql, params):
+    async with engine.connect() as conn:
+        return (await conn.execute(text(sql), params)).mappings().all()
+
+
+def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
+    router = APIRouter(dependencies=[Depends(require_admin_proxy), Depends(no_cache)])
+    # 관리자 자격에서 목록 전용 HMAC 키를 도출한다. 로컬에서는 프로세스 수명 동안만 유효하다.
+    key = digest(secret.encode(), b"concierge-ops-list-cursors", "sha256") if secret else token_bytes(32)
+    codec = CursorCodec({"v1": key}, "v1")
+
+    async def page(sql, *, kind, filters, size, cursor, time_col, id_col, params):
+        fingerprint = query_fingerprint("newest", filters)
+        # 열 이름과 SQL 조각은 아래 고정 호출 지점의 값만 사용한다.
+        where = ""
+        if cursor:
+            try:
+                at, row_id = codec.decode(cursor, kind=kind, fingerprint=fingerprint)
+                where = f"WHERE ({time_col}, {id_col}) < (:boundary_at, :boundary_id)"
+                params = {**params, "boundary_at": datetime.fromisoformat(at), "boundary_id": row_id}
+            except (CursorTampered, TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
+        result = await rows(
+            engine,
+            f"""SELECT * FROM ({sql}) AS records {where}
+                ORDER BY {time_col} DESC, {id_col} DESC LIMIT :size""",
+            {**params, "size": size + 1},
+        )
+        next_cursor = None
+        if len(result) > size:
+            last = result[size - 1]
+            next_cursor = codec.encode(
+                kind=kind, fingerprint=fingerprint, key=[last[time_col].isoformat(), last[id_col]]
+            )
+        return result[:size], OpsPageMeta(page_size=size, next_cursor=next_cursor)
+
+    @router.get("/logs", response_model=OpsEnvelope[OpsLogListData])
+    async def logs(
+        source: LogSource = "system",
+        min_level: LogLevel = "DEBUG",
+        q: Annotated[str, Query(max_length=200)] = "",
+        page_size: PAGE = 50,
+        cursor: CURSOR = None,
+    ):
+        started = monotonic()
+        filters = {"source": source, "min_level": min_level, "q": q.strip()}
+        result, meta = await page(
+            f"""SELECT * FROM ({LOGS[source]}) AS logs
+                WHERE level = ANY(:levels) AND strpos(lower(message), lower(:q)) > 0""",
+            kind="logs", filters=filters, size=page_size, cursor=cursor, time_col="at", id_col="log_id",
+            params={"levels": list(LEVELS[LEVELS.index(min_level):]), "q": filters["q"]},
+        )
+        items = [
+            OpsLogRecord.model_validate({
+                **row, "source": source, "app": APP,
+                "message": redact_text(row["message"]), "detail": redact_value(row["detail"]),
+            })
+            for row in result
+        ]
+        return envelope(OpsLogListData(items=items), started, page=meta)
+
+    @router.get("/calls/outbound", response_model=OpsEnvelope[OpsOutboundCallsData])
+    async def outbound(window_hours: Annotated[int, Query(ge=1, le=168)] = 24):
+        started = monotonic()
+        end = datetime.now(UTC)
+        start = end - timedelta(hours=window_hours)
+        result = await rows(
+            engine,
+            """SELECT target, count(*) AS calls, count(*) FILTER (WHERE status >= 400 OR error_class IS NOT NULL)
+                       AS errors, percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms,
+                       max(started_at) AS last_call_at
+                 FROM ops_console.ops_call_log
+                WHERE direction = 'outbound' AND started_at >= :start AND started_at < :end
+                GROUP BY target ORDER BY calls DESC, target LIMIT 200""",
+            {"start": start, "end": end},
+        )
+        return envelope(OpsOutboundCallsData(
+            window_from=start, window_to=end, targets=[OpsOutboundTargetStats.model_validate(row) for row in result],
+        ), started)
+
+    @router.get("/calls/outbound/records")
+    async def outbound_records(
+        target: Annotated[str | None, Query(max_length=256)] = None,
+        page_size: PAGE = 50,
+        cursor: CURSOR = None,
+    ):
+        started = monotonic()
+        condition = "AND target = :target" if target else ""
+        result, meta = await page(
+            f"SELECT * FROM ops_console.ops_call_log WHERE direction = 'outbound' {condition}",
+            kind="outbound-records", filters={"target": target}, size=page_size, cursor=cursor,
+            time_col="started_at", id_col="call_id", params={"target": target} if target else {},
+        )
+        return envelope({"items": [OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}) for row in result]},
+                        started, page=meta)
+
+    @router.get("/calls/inbound")
+    async def inbound(page_size: PAGE = 50, cursor: CURSOR = None):
+        started = monotonic()
+        result, meta = await page(
+            "SELECT * FROM ops_console.ops_request_log",
+            kind="inbound", filters={}, size=page_size, cursor=cursor, time_col="at", id_col="request_log_id", params={},
+        )
+        return envelope({"items": [OpsInboundRequestRecord.model_validate(row) for row in result]}, started, page=meta)
+
+    @router.get("/calls/{call_id}", response_model=OpsEnvelope[OpsCallRecord])
+    async def call_detail(call_id: IDENTIFIER):
+        started = monotonic()
+        result = await rows(engine, "SELECT * FROM ops_console.ops_call_log WHERE call_id = :id", {"id": call_id})
+        if not result:
+            raise HTTPException(status_code=404, detail="호출 기록을 찾을 수 없습니다.")
+        row = result[0]
+        return envelope(OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}), started)
+
+    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsTimelineData])
+    async def timeline(request_id: IDENTIFIER):
+        started = monotonic()
+        if not is_valid_request_id(request_id):
+            raise HTTPException(status_code=422, detail="요청 ID 형식이 올바르지 않습니다.")
+        result = await rows(engine, TIMELINE, {"rid": request_id})
+        items = [
+            OpsTimelineItem.model_validate({
+                **{key: value for key, value in row.items() if key != "tie"}, "app": APP, "summary": redact_text(row["summary"])[:500],
+            })
+            for row in result
+        ]
+        return envelope(OpsTimelineData(request_id=request_id, items=items), started,
+                        sources=[OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC))])
+
+    return router

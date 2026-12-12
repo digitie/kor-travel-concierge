@@ -35,6 +35,8 @@ from kortravelcommon.ops.request_id import current_request_id
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from ktc.api.ops_dagster import build_dagster_router
+from ktc.api.ops_reads import build_reads_router
 from ktc.core import ops_console
 from ktc.core.config import Settings, get_settings
 from ktc.core.security import require_admin_proxy
@@ -166,9 +168,10 @@ class OpsRuntime:
         self._bridge_task: asyncio.Task[None] | None = None
         self._leader_engine: AsyncEngine | None = None
         self._http: httpx.AsyncClient | None = None
+        self.dagster_http = httpx.AsyncClient(timeout=10, trust_env=False)
 
     def capabilities(self) -> list[str]:
-        return ["live"] if self.live else []
+        return ["logs", "calls", "dagster", *(["live"] if self.live else [])]
 
     def topics(self) -> list[str]:
         return [spec.name for spec in TOPICS] if self.live else []
@@ -210,6 +213,7 @@ class OpsRuntime:
             await self._http.aclose()
         if self._leader_engine is not None:
             await self._leader_engine.dispose()
+        await self.dagster_http.aclose()
         await self.engine.dispose()
 
 
@@ -248,6 +252,8 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
             headers={"Cache-Control": "no-store"},
         )
 
+    router.include_router(build_dagster_router(runtime.settings, runtime.dagster_http))
+    router.include_router(build_reads_router(runtime.engine, runtime.settings.KTC_ADMIN_PROXY_SECRET))
     if runtime.hub is not None:
         router.include_router(
             build_live_router(runtime.hub, authenticate=ops_principal, issue_tickets=False)

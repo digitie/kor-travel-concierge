@@ -1,3 +1,8 @@
+## 2026-12-13 — 공용 운영 콘솔 조회 화면 연결 (T-221)
+
+- Common dev10·UI 0.2.12·tokens 0.1.13으로 올리고 0035에서 기존 운영 저장소에 Common 보강 SQL을 적용한다. 관리자 BFF 전용 로그·호출·로컬 요청 타임라인, Concierge 코드 위치에 한정한 Dagster 조회와 공용 화면을 연결했다.
+- WSL2 ext4에서 운영 콘솔·Dagster 백엔드 67건, 프런트엔드 437건과 프로덕션 빌드, Alembic 0032↔0035 왕복을 확인했다. n150 공용 Dagster에서 조회 operation 네 개만 읽기 전용으로 확인했다.
+
 ## 2026-12-12 — Common 운영 콘솔 통합 릴리스 재고정 (T-221)
 
 - backend와 Dagster의 Common Python을 0.1.0.dev9로, 프런트엔드를 UI 0.2.11과 tokens 0.1.12로 올렸다. Python 릴리스와 main CI 패키지가 `16f3c42`에서 생성됐음을 확인하고 체크섬과 SRI를 검증했다. Python 정책과 프런트엔드 guard는 카탈로그 커밋 `8f613fc`에 고정했다.
