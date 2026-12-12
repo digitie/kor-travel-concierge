@@ -225,6 +225,9 @@ async def test_ws_ticket_subscribe_and_receive_crawl_run_event(ops_db):
         ) as ws:
             hello = ws.receive_json()
             assert hello["type"] == "hello"
+            # 화면은 capabilities `ledger_id`로 구독한다 — hello와 다르면 reset 고리가 된다.
+            caps = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["meta"]
+            assert caps["ledger_id"] == hello["ledger_id"]
             assert "x.concierge.crawl_run" in hello["topics_allowed"]
             ws.send_json(
                 {"type": "subscribe", "id": "s1",
