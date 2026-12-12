@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     api_parser.add_argument("--reload", action="store_true")
 
     subparsers.add_parser("mcp", help="MCP 서버를 실행합니다.")
+    subparsers.add_parser("ops-purge", help="운영 콘솔 관측 자료의 보존 정책을 한 번 적용합니다.")
     subparsers.add_parser("scheduler", help="APScheduler 실행자를 실행합니다.")
     control = subparsers.add_parser("scheduler-backend", help="drain 후 실행 방식/세대를 전환합니다.")
     control.add_argument("--activate", choices=["legacy", "dagster"])
@@ -40,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--activate에는 --expected-generation이 필요합니다")
         from ktc.dagster.control import main as control_main
         return control_main(args.activate, args.expected_generation)
+    if args.command == "ops-purge":
+        return _run_ops_purge()
     if args.command == "etl":
         return _run_etl()
     _unreachable(args.command)
@@ -64,6 +67,23 @@ def _run_scheduler() -> int:
 
     scheduler_main()
     return 0
+
+
+def _run_ops_purge() -> int:
+    import asyncio
+
+    from ktc.core.ops_console import RETENTION, _telemetry_engine, purge_once
+
+    async def purge() -> int:
+        engine = _telemetry_engine()
+        try:
+            result = await purge_once(engine)
+        finally:
+            await engine.dispose()
+        print(result)
+        return 0 if result.keys() == {*RETENTION, "ops_event"} else 1
+
+    return asyncio.run(purge())
 
 
 def _run_etl() -> int:
