@@ -1,3 +1,17 @@
+## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
+
+- (갱신) main이 그 뒤 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)와 ui 0.2.10으로 올라가, 병합 때 핀·policy ref·frontend(UI) 변경은 main 것을 쓰고 이 PR은 heartbeat 이미지 변경만 남긴다.
+- kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `psycopg-policy.yml`·frontend guard ref도 같은 기록 커밋.
+
+## 2026-12-12 — Common heartbeat 고정·code server healthcheck을 heartbeat 파일로 (H1 B, T-219)
+
+- 문제: Dagster code server 이미지 HEALTHCHECK이 30초마다 `python -I -m kortravelcommon.dagster_health 12603`(새 Python + grpc import, x86 1회 약 81.5 ms 자식 CPU)를 띄웠다. 포화 호스트에서 probe 자체가 timeout이 나 건강한 code server를 unhealthy로 만든다.
+- Common 고정: `backend/requirements.txt`·`dagster/requirements.txt`의 `kor-travel-common`을 `f1faf56`(0.1.0.dev2) → `cda3c1a7fcdc64acde9a2ab6b2cfeebf35bc73c1`(0.1.0.dev6, kor-travel-common PR #111 head — **아직 merge 전**)로 올렸다. #111이 merge되면 그 merge commit으로 다시 고정하고, `psycopg-policy.yml`의 Common 정책 ref도 새 canonical ref가 등록된 Common commit으로 함께 올려야 한다(현 정책 ref `120c749`는 package tree `f1faf56`만 허용).
+- `Dockerfile.python` dagster target: 기본 CMD가 `python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat --probe kortravelcommon.dagster_heartbeat:code_server_probe -- dagster code-server start -h 0.0.0.0 -p 12603 -m ktc.dagster.definitions`가 된다. 같은 프로세스 안 heartbeat 루프가 Manager inline probe와 같은 판정(proxy Check → 자식 ListRepositories, 종류별 시간 문턱으로 PID 1 SIGTERM, 첫 healthy 뒤 고아 run 정리)을 하고 성공할 때만 파일을 갱신한다. HEALTHCHECK은 `["find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]`(신선 0, 낡음·없음 1)이고 interval 30s·timeout 15s·start_period 60s·retries 3은 그대로다.
+- 저장소 compose `dagster-code-server`는 command/healthcheck을 두지 않아 이미지 기본값을 쓰고 `init: true`가 이미 있어 PID 1 SIGTERM이 tini → `restart: unless-stopped`로 이어진다. 운영 정의는 Manager compose가 덮어쓰므로 운영 전환은 Manager PR에서 한다.
+- 이미지에는 ENTRYPOINT가 없다(`python:3.12-slim` 기본 없음) — Manager가 command를 `python -m kortravelcommon.heartbeat run ... -- dagster code-server start ...`로 덮어써도 그대로 실행된다. Common `cda3c1a`부터 `--` 뒤 대상은 `/usr/local/bin/dagster` 같은 경로여도 이름으로 찾는다.
+- 시험: `backend/tests/test_dagster_heartbeat_contract.py` — 두 requirements의 같은 Common commit, 이미지 CMD·HEALTHCHECK argv, 선언된 find argv의 신선/낡음/없음 판정.
+
 ## 2026-12-12 — 공용 운영 콘솔 P1-3 화면: ui 0.2.10·BFF ticket·실시간 작업 큐 (T-221)
 
 - Common ui 0.2.10·tokens 0.1.11(main artifact 16603492602, catalog `02d08af8`)로 올렸다. frontend guard ref도 `02d08af8`. Toast는 설치하지 않는다.

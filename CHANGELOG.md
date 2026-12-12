@@ -2,8 +2,8 @@
 
 ## 2026-12-12
 
+- Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common` 핀은 main이 이미 올린 py-v0.1.0.dev8 `060ee84`(dev7의 앞 컨테이너 실행·앞 부팅 파일로 escalation하지 않는 heartbeat 수정 포함)를 그대로 쓴다.
 - Changed: own Compose `api` healthcheck이 점검마다 Python을 띄우지 않고 이미지의 curl을 셸 없이 부른다(2xx만 성공·redirect 실패). 주기는 30초(기동 중 5초)이고 Python 이미지에 curl이 들어간다. `api`·`frontend`는 `init: true`로 돈다.
-
 - Changed: 주기 source scan은 수집할 대상(예약 시각이 지난 반복 수집 대상)이나 처리 못 한 영상이 있을 때만 작업을 만든다. 할 일이 없는 5분마다 '예약 스캔' 작업이 작업 목록에 쌓이지 않는다.
 - Changed: 웹에서 시작한 수집이 실행되기까지 최대 30초 걸릴 수 있다(이전 15초).
 - Internal: Dagster sensor는 concierge DB 연결을 tick마다 새로 맺지 않고 code server 안의 공용 pool을 쓴다. 할 일 없는 tick은 Dagster run 저장소를 묻지 않는다. 시간당 전량 feature export 대조가 기존 payload를 읽지 않는다. 쓰이지 않던 `feature_exports.payload_json` GIN 인덱스를 지우고, "최근 1회성 수집" 패널·작업 목록이 쓰는 `crawl_runs(job_type, id)` 인덱스를 더했다(migration 0032).
