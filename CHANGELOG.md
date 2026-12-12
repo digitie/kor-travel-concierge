@@ -1,5 +1,11 @@
 # 변경 기록
 
+## 2026-12-13
+
+- Added: 관리자 운영 콘솔에 로그·호출·요청 타임라인과 Concierge Dagster 조회를 추가했다. `/ops/x/jobs`에서 작업 큐를 확인할 수 있다.
+- Fixed: 운영 WebSocket 연결과 마지막 커서부터 재연결을 지원한다. WebSocket 연결이 불가능하면 운영 이벤트 조회로 전환한다.
+- Security: 운영 API·MCP·Dagster를 제한된 DB 역할로 실행한다. 운영 콘솔 보존 삭제에는 별도 정비 역할을 쓴다.
+
 ## 2026-12-12
 
 - Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common` 핀은 main이 이미 올린 py-v0.1.0.dev8 `060ee84`(dev7의 앞 컨테이너 실행·앞 부팅 파일로 escalation하지 않는 heartbeat 수정 포함)를 그대로 쓴다.
