@@ -29,6 +29,7 @@ def _settings(**overrides) -> Settings:
     base = {
         "KTC_ADMIN_PROXY_SECRET": SECRET,
         "KTC_OPS_LIVE_TICKET_SECRET": TICKET_SECRET,
+        "KT_OPS_LIVE_TICKET_SECRET": "",  # 개발 환경의 정본 env가 시험의 옛 이름 값을 덮지 않게
         "KT_OPS_LIVE_ALLOWED_ORIGINS": ORIGIN,
         "KTC_OPS_DAGSTER_BRIDGE_ENABLED": False,
         "DATABASE_URL": os.getenv("KTC_TEST_PG_DSN") or "postgresql+asyncpg://x:x@127.0.0.1:1/x",
