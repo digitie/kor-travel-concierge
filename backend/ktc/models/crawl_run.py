@@ -80,7 +80,11 @@ class RunSource(str, Enum):
 class CrawlRun(TimestampMixin, Base):
     __tablename__ = "crawl_runs"
     __table_args__ = (
+        # state 단독 조회도 이 index의 선두 컬럼으로 충분하다(옛 `ix_crawl_runs_state`는 T-220에서 제거).
         Index("ix_crawl_runs_claim_pending", "state", "id"),
+        # job_type별 최신순(1회성 수집 패널·작업 목록 filter·count). 행의 99%가 source_scan이라
+        # pkey 역순 scan + filter는 harvest 50건에 16,000행을 버렸다(n150 325ms, T-220).
+        Index("ix_crawl_runs_job_type_id", "job_type", "id"),
         # 레인별 claim 조회용(T-163). 선두 컬럼 lane으로 레인 필터를 좁힌 뒤
         # state='pending' ORDER BY id를 커버한다.
         Index("ix_crawl_runs_lane_claim", "lane", "state", "id"),
@@ -111,7 +115,7 @@ class CrawlRun(TimestampMixin, Base):
     target_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     target_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     state: Mapped[str] = mapped_column(
-        String(16), nullable=False, default=RunState.PENDING, index=True
+        String(16), nullable=False, default=RunState.PENDING
     )
     progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     current_message: Mapped[str | None] = mapped_column(Text, nullable=True)
