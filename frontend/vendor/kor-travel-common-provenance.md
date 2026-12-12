@@ -1,4 +1,10 @@
-# 현재 Common 운영 콘솔 프리미티브 정본(ui 0.2.10)
+# 현재 Common 운영 콘솔 산출물 정본(ui 0.2.11)
+
+UI 0.2.11과 tokens 0.1.12는 [Common 16f3c426](https://github.com/digitie/kor-travel-common/commit/16f3c426e2dacef901b9181ea3673dc2085b801b)의 main CI artifact 16621478017 원본이다. Python [0.1.0.dev9](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev9)도 같은 소스에서 발행됐다.
+
+artifact ZIP의 SHA-256 `f9d317a761d46d0d7cc98c3b08511a4345c98451a18221f99f1fad6959bc6910`을 GitHub 기록과 확인했다. 원본의 `SOURCE_SHA`, `SHA256SUMS`, `SRI`가 [Common 카탈로그 기록](https://github.com/digitie/kor-travel-common/blob/8f613fc9b7b8a79456fb05961b8374927676c32c/docs/evidence/releases/ops-console-ui-0.2.11-catalog.md)과 일치한다. Python 정책과 프런트엔드 guard는 이 카탈로그를 포함한 Common 커밋 `8f613fc`에 고정했다.
+
+## 이전 Common 운영 콘솔 프리미티브 정본(ui 0.2.10)
 
 UI 0.2.10과 tokens 0.1.11은 [Common 060ee844](https://github.com/digitie/kor-travel-common/commit/060ee844b6e57db68b17a32344201e41b9316315)(PR #116 머지, py 0.1.0.dev8과 같은 소스)의 main CI artifact 16603492602 원본이다(ZIP sha256 `852da6a7…e130` = artifact digest, `sha256sum -c SHA256SUMS` OK, SRI 일치). 로컬 pack 재생성은 하지 않았다. [Common catalog 02d08af](https://github.com/digitie/kor-travel-common/blob/02d08af847a4994e7a9e76f5c66b8dc7ecc2e871/frontend-artifacts.json)(PR #119, [기록](https://github.com/digitie/kor-travel-common/blob/main/docs/evidence/releases/ops-console-ui-0.2.10-catalog.md))의 버전·파일명·SRI를 common-artifacts.json과 lock에 연결했다. 새로 쓰는 것은 `@kor-travel/ui/ops`(useOpsLive·OpsLiveBadge)와 서버 전용 `@kor-travel/ui/ops-ticket`(BFF ticket 발급)이다(T-221).
 

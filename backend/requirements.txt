@@ -26,4 +26,4 @@ python-vworld-api @ https://github.com/digitie/python-vworld-api/archive/3b174ab
 python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c
 
 # 공용 HTTP·운영 콘솔(ops)만 설치해 API/MCP에 Dagster를 적재하지 않는다.
-kor-travel-common[http,ops] @ git+https://github.com/digitie/kor-travel-common.git@060ee844b6e57db68b17a32344201e41b9316315#subdirectory=packages/py/kor-travel-common
+kor-travel-common[http,ops] @ git+https://github.com/digitie/kor-travel-common.git@16f3c426e2dacef901b9181ea3673dc2085b801b#subdirectory=packages/py/kor-travel-common
