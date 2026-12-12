@@ -129,6 +129,18 @@ def job_tags(name):
     ).tags(project=PROJECT, job_name=name)
 
 
+def _server_settings():
+    settings = {"statement_timeout": "30000", "lock_timeout": "2000"}
+    # 운영 콘솔(T-221, common 설계 §7.2·§13.1 #8): run worker의 DB 세션을 `pg_stat_activity`에서 run에 잇는다.
+    # `run_telemetry`가 op 동안 run_id를 contextvar에 둔다(sensor loop engine에는 없다).
+    from kortravelcommon.ops.context import run_id_var
+
+    run_id = run_id_var.get()
+    if run_id:
+        settings["application_name"] = f"dagster-run:{run_id[:8]}"
+    return settings
+
+
 def _engine(*, pool_size):
     return create_async_engine(
         get_settings().DATABASE_URL,
@@ -140,7 +152,7 @@ def _engine(*, pool_size):
         connect_args={
             "timeout": 5,
             "command_timeout": 30,
-            "server_settings": {"statement_timeout": "30000", "lock_timeout": "2000"},
+            "server_settings": _server_settings(),
         },
     )
 

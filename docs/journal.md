@@ -1,3 +1,13 @@
+## 2026-12-12 — 공용 운영 콘솔 P1-2 실시간 채널·Dagster 브리지 (T-221)
+
+- `{ops}` = `/api/v1/admin/ops`(`ktc/api/ops.py`): `GET capabilities`(관리자 proxy 인증, `ops_contract: 1`), common `build_live_router`로 `WS live`·`GET live/events`(polling 대체). WS는 쿠키·proxy 비밀이 아니라 BFF가 발급할 30초 1회용 ticket + 서버 `Origin` 허용 목록(`KT_OPS_LIVE_ALLOWED_ORIGINS`, Manager 파생 env)으로만 연다. ticket 키는 새 비밀 없이 `KTC_ADMIN_PROXY_SECRET`에서 용도 분리 파생(`HMAC(secret, "kor-travel-concierge/ops-live-ticket/v1")`). 비밀·origin이 비면 실시간 채널을 열지 않는다(capability에서 빠짐).
+- topic은 실제로 내는 것만: `dagster.run`·`dagster.step`(브리지), `log.tail`, `x.concierge.crawl_run`. 작업 큐 상태는 여러 경로(API·sensor·run worker·회수)가 바꾸므로 migration 0034의 `crawl_runs` 행 trigger 하나가 생산 지점이다(`state`가 바뀔 때만, data는 id·job_type·lane·state 코드뿐). local `init_db`도 같은 문장.
+- Dagster 브리지: common `DagsterBridge`가 공용 webserver에서 concierge code location만 읽는다(leader 전용 NullPool 연결, API 단일 프로세스). 브리지 GraphQL은 2~5초 polling이라 호출 로그에 남기지 않는다. 실패 서명·`ops_run_summary`·`failures`는 common DDL이 아직 없어 뒤로.
+- 체크리스트 8: run worker DB 세션 `application_name = dagster-run:<run_id 앞 8자>`(op 동안 `run_id` contextvar). geo 호출은 요청 ID가 있으면 `X-Request-ID`를 전달한다(§9.1).
+- 시험: `test_ops_live.py` — migration↔bootstrap SQL 대조, ticket 키 파생, `live` 활성 조건·origin 정규화, capabilities 인증, 비활성 시 라우트 없음, 남의 Origin 거절, 실제 PostGIS에서 trigger(상태 변화만)·WS ticket→hello→subscribe→`x.concierge.crawl_run` 이벤트 수신·같은 ticket 재사용 4401, geo 요청 ID 전달, run `application_name`.
+- 적대 리뷰 2인 반영: ticket 키를 관리자 proxy 비밀에서 파생하던 것을 전용 비밀 `KTC_OPS_LIVE_TICKET_SECRET`(32바이트 이상, 쉼표로 교체 목록)로 — ticket은 브라우저에 보이므로 관리자 쓰기 경계 비밀과 엮지 않는다(설계 §13.2). 허용 origin은 scheme://host[:port] 소문자로 정규화하고 `null`·wildcard·경로·userinfo·(운영의) http를 버린다. 실시간 채널이 꺼지면 hub를 만들지 않는다. trigger의 `data_ref`는 NULL(경로가 아님). 브리지는 local·test·e2e에서 돌지 않는다. 종료 때 브리지 task가 늦으면 leader 연결을 직접 놓는다.
+- 남김: BFF ticket 발급 route·화면(ui 0.2.10)은 PR 3. `logs`·`calls`·`timeline`·`dagster` REST는 common 응답 모델(T-323·T-324, common #120·#122) 발행 뒤.
+
 ## 2026-12-12 — 공용 운영 콘솔 P1-1 데이터 평면 (T-221)
 
 - Common py `0.1.0.dev8`(`060ee844`) + `ops` extra로 핀을 올렸다(backend `[http,ops]`·dagster `[dagster,http,ops]`, Python 정책 ref `02d08af8`).
