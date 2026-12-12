@@ -7,6 +7,7 @@
 - sensor: dispatch 15→30초, 유지보수 30→60초. 회수 sensor 60초는 Common `reconciliation_sensor` 고정이라 그대로(줄이려면 Common 인자 추가가 필요).
 - `consolidated_job`은 쓰지 않았다 — batch(claim한 행 하나)와 source scan(행을 만드는 쪽)은 독립 사슬이 아니다. 빈 scan 미발화로 둘 다 사라진다(ADR-54).
 - 이미지: dagster target에서 root로 `python -m kortravelcommon.build_bytecode --stdlib --source /app/backend/ktc --source /app/scheduler`(checked-hash). test·alembic 트리는 넘기지 않는다.
+- 리뷰 반영: backend CI(`.github/workflows/backend.yml`) 신설 — PostGIS 18-3.6 service, 이미지와 같은 requirements·constraints로 설치 뒤 `pytest backend/tests`. 그전에는 backend 시험이 로컬 실행으로만 검증됐다. 병합 순서: #296을 #295(requirements 충돌)보다 먼저.
 - 로컬 측정·시험은 PR 본문. 배포 전이라 운영 after 수치는 NOT_RUN(배포) — 배포 뒤 같은 질의(`job_ticks`·`runs` 24시간)로 확인한다.
 
 ## 2026-12-02 — 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관 (T-213)
