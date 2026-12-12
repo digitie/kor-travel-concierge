@@ -1,3 +1,8 @@
+## 2026-12-12 — n150 live UI 러너 node_modules 재사용(설치 키)·nice/ionice 설치
+
+- 매 live e2e 실행의 fresh `npm ci`가 n150 SATA SSD의 PSI io를 끌어올려 IO 게이트(20%)와 prod 적재에 부딪혔다(PinVi 실측: fresh `npm ci` 실행 PSI full 평균 69%·avg10 정점 86%). `scripts/n150-live-ui-e2e.sh`가 설치 키(tests lockfile·package.json·.npmrc·Node/npm·이미지·arch의 sha256)를 호스트에서 만들어 넘기고, 컨테이너는 volume stamp가 같고 `tests/scripts/verify-node-modules-lock.mjs`가 트리 = lockfile을 확인하면 `npm ci`를 건너뛴다. 설치가 필요하면 `nice -n 19 ionice -c 3`·`--prefer-offline`, 끝나면 같은 검사 뒤 stamp. exact Node+npm은 cache volume에 한 번만 푼다(매 실행 tar 해제·npm 전역 설치 제거). `KTC_LIVE_E2E_FORCE_NPM_CI=1`로 강제 재설치. 시작은 기존대로 gate-slot → io-guard.
+- 시험: 러너 계약 시험(설치 키 전달·안정성·이미지 변경 시 키 변경·FORCE 값 검사·stamp 순서)과 트리 검사 시험(`verify-node-modules-lock.test.mjs`) — CI `frontend.yml`에 추가.
+
 ## 2026-12-12 — 공용 운영 콘솔 Codex 인계 가이드 (T-221)
 
 - 소유자 결정으로 남은 운영 콘솔 일을 Codex가 맡는다. `docs/ops-console-adoption-guide.md`에 병합 내역(#298~#303·common #121·Manager #693), env 이름, n150 배포 순서, 남은 일, 다른 앱 리뷰에서 반복된 지적을 모았다. T-221은 "Codex 진행".

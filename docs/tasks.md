@@ -64,6 +64,7 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 
 ## 진행 중
 
+- [ ] **T-222 n150 live UI 러너 의존성 재사용**: 설치 키 + 트리 검사로 `npm ci`를 lockfile이 바뀐 실행에만, 설치는 nice/ionice·--prefer-offline. 남은 일: 리뷰·merge → n150 첫 실행이 stamp를 쓰고 다음 실행부터 `live_e2e_npm=reuse` 확인.
 - [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common` 핀은 main의 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)를 쓰고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
 
 - [ ] **T-221 공용 운영 콘솔(common ops console) P1 채택 — Codex 진행**: 2026-12-12 소유자 결정으로 남은 일은 Codex가 맡는다. 인계 가이드 [`ops-console-adoption-guide.md`](ops-console-adoption-guide.md)(병합 #298~#303·common #121·Manager #693, env 이름, n150 배포 순서, 남은 일, 반복 리뷰 지적), 포인터 [`ops-console-adoption.md`](ops-console-adoption.md). 남은 일: common dev9·ui ~0.2.11 재핀 뒤 logs·calls·timeline·dagster REST와 공용 화면, 실패 서명(common DDL), Telegram 경보(`KT_OPS_TELEGRAM_*`), 자원 화면(P3), 라이브 e2e, #694 배포 뒤 옛 `KTC_OPS_LIVE_TICKET_SECRET` 제거, DB 역할 분리(Manager). 배포 전(n150).
