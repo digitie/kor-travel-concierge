@@ -6,6 +6,8 @@ import signal
 import time
 
 from kortravelcommon.dagster import has_active_run, reconciliation_sensor
+from kortravelcommon.dagster_retry import retry_in_op
+from kortravelcommon.dagster_runtime import executor_for
 from kortravelcommon.deadline import call_with_deadline
 
 from dagster import (
@@ -15,12 +17,10 @@ from dagster import (
     DefaultSensorStatus,
     Definitions,
     Failure,
-    RetryRequested,
     RunRequest,
     SensorResult,
     SkipReason,
     job,
-    multiprocess_executor,
     op,
     sensor,
 )
@@ -94,15 +94,17 @@ def batch_run(context, config: CrawlConfig):
     return cooperative(execute(context, config, "batch"))
 
 
-executor = multiprocess_executor.configured({"max_concurrent": 1})
-
-
-@job(executor_def=executor, tags=rt.job_tags("concierge_interactive"))
+# 모든 job은 op 하나라 step 자식 프로세스가 격리할 것이 없다. `executor_for`는 재시도 대기가 있는
+# op(`RetryPolicy(delay=...)`)가 없으면 in-process executor를 고른다 — run 하나 = 프로세스 하나다.
+# 예전 `multiprocess_executor(max_concurrent=1)`은 run worker가 location을 import한 뒤 step마다 자식
+# 프로세스를 하나 더 띄워 같은 import를 반복했다(T-214). 유지보수 op의 재시도 대기는 op 안에서
+# 하므로(`retry_in_op`) 종료 요청을 막지 않는다.
+@job(executor_def=executor_for(interactive_run), tags=rt.job_tags("concierge_interactive"))
 def concierge_interactive():
     interactive_run()
 
 
-@job(executor_def=executor, tags=rt.job_tags("concierge_batch"))
+@job(executor_def=executor_for(batch_run), tags=rt.job_tags("concierge_batch"))
 def concierge_batch():
     batch_run()
 
@@ -122,6 +124,9 @@ async def maintenance(config, kind):
         if kind == "scan":
             from ktc.services import source_scan_service
 
+            # sensor 판정 뒤 상태가 바뀌었거나 판정이 UNKNOWN이었으면 여기서 다시 거른다.
+            if not await source_scan_service.has_scan_work(s):
+                return {"state": "idle"}
             row, created = await source_scan_service.ensure_source_scan_run(
                 s,
                 payload={
@@ -145,54 +150,57 @@ MAINTENANCE_BACKOFF_BASE_SECONDS = 30
 MAINTENANCE_BACKOFF_MAX_SECONDS = 120
 
 
-def retry_transient(context, error, *, transient=None):
-    """일시 오류면 유한 재시도를 요청한다. 결정적 오류·예산 소진이면 돌아가 실패를 잇는다."""
-    if transient is None:
-        transient = rt.is_transient_error(error)
-    if not transient or context.retry_number >= MAINTENANCE_RETRIES:
-        return
-    wait = rt.backoff_seconds(
-        context.retry_number + 1,
-        key=context.run_id,
-        base=MAINTENANCE_BACKOFF_BASE_SECONDS,
-        cap=MAINTENANCE_BACKOFF_MAX_SECONDS,
+def is_maintenance_transient(error):
+    """다시 시도하면 나아질 수 있는 유지보수 오류. geo 갱신 오류는 스스로 분류를 들고 온다."""
+    from ktc.etl.admin_region_refresh import RefreshError
+
+    if isinstance(error, RefreshError):
+        return error.transient
+    return rt.is_transient_error(error)
+
+
+def maintenance_retry(label):
+    """일시 오류만 op 안에서 기다린 뒤 같은 run에서 다시 시도한다(`retry_in_op`).
+
+    대기를 executor(`RetryRequested(seconds_to_wait=...)`)에 맡기면 in-process executor는 op 밖
+    `time.sleep`이라 그동안 종료 요청·`dagster/max_runtime`·배포 drain을 보지 않는다.
+    """
+    return retry_in_op(
+        should_retry=is_maintenance_transient,
+        max_retries=MAINTENANCE_RETRIES,
+        # 전역을 호출 때 읽는다(시험이 기준 대기를 0으로 바꾼다). 유지보수 job은 location에 하나씩만
+        # 도므로 run 사이 jitter가 필요 없어 key는 job 이름이다.
+        delay_seconds=lambda attempt: rt.backoff_seconds(
+            attempt + 1,
+            key=label,
+            base=MAINTENANCE_BACKOFF_BASE_SECONDS,
+            cap=MAINTENANCE_BACKOFF_MAX_SECONDS,
+        ),
+        label=f"{label} 일시 오류",
     )
-    context.log.warning(
-        "일시 오류(%s): %.0f초 뒤 재시도(%s/%s)",
-        type(error).__name__,
-        wait,
-        context.retry_number + 1,
-        MAINTENANCE_RETRIES,
-    )
-    raise RetryRequested(
-        max_retries=MAINTENANCE_RETRIES, seconds_to_wait=wait
-    ) from error
 
 
 @op
+@maintenance_retry("concierge_source_scan")
 def source_scan(context, config: MaintenanceConfig):
-    try:
-        return cooperative(maintenance(config, "scan"))
-    except Exception as error:
-        retry_transient(context, error)
-        raise
+    return cooperative(maintenance(config, "scan"))
 
 
 @op
+@maintenance_retry("concierge_feature_exports")
 def feature_exports(context, config: MaintenanceConfig):
-    try:
-        return cooperative(maintenance(config, "export"))
-    except Exception as error:
-        retry_transient(context, error)
-        raise
+    return cooperative(maintenance(config, "export"))
 
 
-@job(executor_def=executor, tags=rt.job_tags("concierge_source_scan"))
+@job(executor_def=executor_for(source_scan), tags=rt.job_tags("concierge_source_scan"))
 def concierge_source_scan():
     source_scan()
 
 
-@job(executor_def=executor, tags=rt.job_tags("concierge_feature_exports"))
+@job(
+    executor_def=executor_for(feature_exports),
+    tags=rt.job_tags("concierge_feature_exports"),
+)
 def concierge_feature_exports():
     feature_exports()
 
@@ -211,25 +219,30 @@ async def refresh_maintenance(config):
         return (await refresh_admin_regions(factory, settings=settings)).metadata()
 
 
+@maintenance_retry("concierge_admin_region_refresh")
+def refresh_attempt(context, config):
+    return cooperative(refresh_maintenance(config))
+
+
 @op
 def admin_region_refresh(context, config: MaintenanceConfig):
     from ktc.etl.admin_region_refresh import RefreshError
 
     try:
-        result = cooperative(refresh_maintenance(config))
+        # 일시 오류는 `refresh_attempt`가 재시도를 요청한다(`RetryRequested`는 여기서 잡히지 않는다).
+        result = refresh_attempt(context, config)
     except RefreshError as error:
-        retry_transient(context, error, transient=error.transient)
         raise Failure(
             str(error), metadata=error.stats.metadata(), allow_retries=False
         ) from None
-    except Exception as error:
-        retry_transient(context, error)
-        raise
     context.add_output_metadata(result)
     return result
 
 
-@job(executor_def=executor, tags=rt.job_tags("concierge_admin_region_refresh"))
+@job(
+    executor_def=executor_for(admin_region_refresh),
+    tags=rt.job_tags("concierge_admin_region_refresh"),
+)
 def concierge_admin_region_refresh():
     admin_region_refresh()
 
@@ -272,10 +285,17 @@ async def exhaust(row, generation, last=None):
         return await rt.exhaust_dispatch(factory, row, generation, last)
 
 
+# 대화형 작업의 발화 지연은 최대 이 간격이다. 15초 → 30초(T-214): 2026-12-11 n150 24시간 tick
+# 5,316회 중 run을 낸 것은 289회였고 그 대부분은 빈 source scan의 batch run이었다.
+DISPATCH_INTERVAL_SECONDS = 30
+# 유지보수 job 주기(기본 300·3600초)보다 충분히 짧으면 된다. 30초 → 60초(T-214).
+MAINTENANCE_SENSOR_INTERVAL_SECONDS = 60
+
+
 @sensor(
     name=rt.DISPATCH_NAME,
     jobs=JOBS[:2],
-    minimum_interval_seconds=15,
+    minimum_interval_seconds=DISPATCH_INTERVAL_SECONDS,
     default_status=DefaultSensorStatus.RUNNING,
 )
 def concierge_dispatch(context):
@@ -380,6 +400,26 @@ def concierge_dispatch(context):
     return SensorResult(run_requests=requests, cursor=json.dumps(cursor))
 
 
+async def scan_has_work():
+    from ktc.services import source_scan_service
+
+    async with rt.database() as factory, factory() as s:
+        return await source_scan_service.has_scan_work(s)
+
+
+def wants_scan(context):
+    """할 일이 없으면 source scan run(과 그것이 만드는 batch run)을 띄우지 않는다.
+
+    판정 UNKNOWN(조회 실패·5초 초과)은 띄운다 — op가 같은 판정을 다시 한다.
+    """
+    try:
+        # tick 전체(다른 유지보수 job 발화 포함)가 느린 DB에 묶이지 않게 짧게 끊는다.
+        return asyncio.run(asyncio.wait_for(scan_has_work(), timeout=5))
+    except Exception as exc:  # noqa: BLE001 - op가 같은 판정을 다시 하므로 발화로 둔다
+        context.log.warning("source scan 판정 UNKNOWN(%s)", type(exc).__name__)
+        return True
+
+
 async def owned_page(after):
     async with rt.database() as factory:
         return await rt.page(factory, after=after, owned=True)
@@ -422,7 +462,7 @@ concierge_recovery = reconciliation_sensor(
 
 @sensor(
     jobs=JOBS[2:],
-    minimum_interval_seconds=30,
+    minimum_interval_seconds=MAINTENANCE_SENSOR_INTERVAL_SECONDS,
     default_status=DefaultSensorStatus.RUNNING,
 )
 def concierge_maintenance(context):
@@ -431,6 +471,7 @@ def concierge_maintenance(context):
     if control.backend != "dagster" or not settings.SCHEDULER_ENABLED:
         return SkipReason("실행 backend가 Dagster가 아니거나 중지됐습니다")
     previous = json.loads(context.cursor or "{}")
+    idle = False
     requests = []
     now = time.time()
     for name, op_name, enabled, interval in [
@@ -458,6 +499,12 @@ def concierge_maintenance(context):
         last = float(previous.get(name, 0))
         if last and now - last < interval:
             continue
+        if name == "concierge_source_scan" and not wants_scan(context):
+            # 빈 scan run과 그 뒤 batch run을 만들지 않고 다음 주기에 다시 본다. 같은 주기 안에서
+            # 판정을 반복하지 않게 cursor 시각만 옮긴다.
+            previous[name] = now
+            idle = True
+            continue
         # cursor는 sensor tick의 durable run-request 인계와 함께 저장된다. 첫 발화는 즉시다.
         key = f"{name}:{control.generation}:{int(last)}"
         requests.append(
@@ -473,7 +520,11 @@ def concierge_maintenance(context):
             )
         )
         previous[name] = now
-    return SensorResult(run_requests=requests, cursor=json.dumps(previous))
+    # 판정을 했고 띄울 것이 없으면 tick에 이유를 남긴다(빈 SKIPPED tick과 구분).
+    reason = "source scan 할 일 없음(due 대상·POI 백로그 0)" if idle and not requests else None
+    return SensorResult(
+        run_requests=requests, cursor=json.dumps(previous), skip_reason=reason
+    )
 
 
 defs = Definitions(
