@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,12 @@ COMMON_RE = re.compile(
     r"@([0-9a-f]{40})#subdirectory=packages/py/kor-travel-common$",
     re.M,
 )
-HEARTBEAT_FIND = ["find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+HEARTBEAT_FIND = [
+    "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m",
+    "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600",
+    "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+",
+]
 
 
 def _dagster_stage() -> str:
@@ -68,6 +74,7 @@ def test_declared_find_probe_reports_fresh_stale_and_missing(tmp_path):
     heartbeat = tmp_path / "kt-heartbeat"
     argv = [*HEARTBEAT_FIND]
     argv[1] = str(heartbeat)
+    argv[argv.index("python")] = sys.executable  # 시험 인터프리터(같은 Common 설치)로 check를 실행한다.
 
     def run() -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(argv, capture_output=True, timeout=5, check=False)

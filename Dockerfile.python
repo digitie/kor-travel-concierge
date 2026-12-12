@@ -64,9 +64,11 @@ USER concierge
 WORKDIR /app
 # 점검마다 Python+grpc를 새로 띄우지 않는다(H1): code server 프로세스 안 heartbeat 루프가 proxy Check와
 # 자식 ListRepositories를 돌고(Manager inline probe와 같은 판정·고아 run 정리·장기 실패 시 PID 1 종료)
-# 성공할 때만 /tmp/kt-heartbeat를 갱신한다. Docker는 GNU find로 파일 신선도(2분)만 본다.
+# 성공할 때만 /tmp/kt-heartbeat를 갱신한다. Docker는 GNU find로 파일 신선도(2분)만 본다. 낡았을 때만 Common
+# `heartbeat check`(별도 프로세스)가 떠서 10분(첫 healthy 전 30분, run worker 있으면 2시간) 넘게 낡으면 writer를
+# SIGKILL한다 — GIL을 쥔 채 정지한 프로세스는 스스로 PID 1을 끝내지 못한다(H1 적대 리뷰 P1).
 HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
-    CMD ["find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+    CMD ["find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
 CMD ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat", "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--", "dagster", "code-server", "start", "-h", "0.0.0.0", "-p", "12603", "-m", "ktc.dagster.definitions"]
 
 FROM runtime AS api

@@ -2,7 +2,7 @@
 
 ## 2026-12-12
 
-- Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common`을 PR #111 head `291cc6d`(merge 전)로 고정했다.
+- Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common`을 PR #111 head `df280c0`(merge 전)로 고정했다.
 
 ## 2026-11-26
 
