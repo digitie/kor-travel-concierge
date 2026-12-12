@@ -1,3 +1,7 @@
+# Common UI 0.2.9·tokens 0.1.10(2026-12-12, H1 B PR — 전 프로젝트 Common 최신 통일)
+
+UI 0.2.6 → 0.2.9, tokens 0.1.7 → 0.1.10. 사이 판(0.2.7 Dialog overflow, 0.2.8 수집 파이프라인 진입점, 0.2.9 pressed toggle·coarse 칩 해제 44px)은 모두 patch이고 의존 그래프는 같다(tgz package.json 차이는 version·ui peer tokens·새 export `collection-pipeline`·`dagster-workbench`뿐). 제작 SHA `6aacddb4c5622a87a7c6be0761166491e2358084`, [카탈로그 b1367d7](https://github.com/digitie/kor-travel-common/blob/b1367d7d74b01aa0a2748b558ca5ee974f1dc0e5/docs/evidence/releases/pressed-toggle-ui-0.2.9-catalog.md). tarball은 Manager #678과 같은 바이트이고 SHA512 SRI가 common-artifacts.json·lock과 일치한다. lock은 두 항목의 version·resolved·integrity와 ui peer만 바뀐다.
+
 # 현재 Common 터치 영역·포커스·Dialog 제목 정본(ui 0.2.6)
 
 UI0.2.6과 tokens0.1.7은 [Common producer 05d7f91](https://github.com/digitie/kor-travel-common/commit/05d7f91a4151a69d72b8bf1dc0007291c6ab2a61)의 main CI artifact14803131043 원본이다(PR #83: VirtualTable md 미만 선택 칸 44px, AccordionContent 포커스 outline 잘림 수정, 닫기 버튼이 있는 DialogTitle의 `pr-7`·`wrap-anywhere`). 로컬 pack 재생성은 하지 않았다. [Common catalog 309b881](https://github.com/digitie/kor-travel-common/blob/309b881f8fd6d657b448f43b6fc61939fde742c2/frontend-artifacts.json)(PR #84)의 버전·파일명·SRI를 common-artifacts.json과 lock에 연결했다. artifact의 SHA256SUMS(`sha256sum -c` OK)·SRI와 내려받은 tgz의 sha512가 catalog와 같다.
