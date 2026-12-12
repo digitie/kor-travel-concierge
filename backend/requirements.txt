@@ -1,5 +1,6 @@
 fastapi>=0.110.0
 uvicorn>=0.28.0
+websockets>=17.4
 # 실제 MCPServer 공개 API 이관. 정확 버전은 소비 constraints가 소유한다.
 mcp>=2.3,<3
 sqlalchemy[asyncio]>=2.0.28
