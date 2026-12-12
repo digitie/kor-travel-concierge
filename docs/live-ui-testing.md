@@ -18,7 +18,7 @@ KTC_LIVE_E2E=1 npm run test:live-ui
 
 ## 운영 배포 뒤 자동 확인(n150)
 
-운영 배포 뒤에는 n150에서 `scripts/n150-live-ui-e2e.sh`로 위 읽기 전용 91건을 돌린다. 자격은 root 소유 0600 파일에만 두고, 러너가 그 파일을 root로 읽어 Playwright 컨테이너에 환경변수로만 넘긴다(PinVi admin live e2e의 Docker runner 방식을 따르되, 자격 파일은 사용자 홈이 아니라 root 전용이다). 값은 출력·로그·커밋하지 않는다.
+운영 배포 뒤에는 n150에서 `scripts/n150-live-ui-e2e.sh`로 위 읽기 전용 검증을 돌린다. 자격은 root 소유 0600 파일에만 두고, 러너가 그 파일을 root로 읽어 Playwright 컨테이너에 환경변수로만 넘긴다(PinVi admin live e2e의 Docker runner 방식을 따르되, 자격 파일은 사용자 홈이 아니라 root 전용이다). 값은 출력·로그·커밋하지 않는다.
 
 ### 인증 구조와 계정
 
@@ -50,15 +50,21 @@ sudo stat -c '%U:%G %a' /root/.concierge-e2e.env   # root:root 600
 
 ```bash
 sudo -v                                   # 자격 파일은 sudo -n으로 읽는다
-scripts/n150-live-ui-e2e.sh --list        # 수집만(91 tests in 5 files — 아래 범위 표는 90건 시절 기준)
+scripts/n150-live-ui-e2e.sh --list        # 수집만
 scripts/n150-live-ui-e2e.sh               # 전체 실행 + 요약
 scripts/n150-live-ui-e2e.sh --grep '로그인'   # 일부만
+```
+
+통합 운영 콘솔을 배포한 뒤에는 자격 파일의 대상 URL을 운영 HTTPS origin으로 두고 아래 세 검증을 실행한다. 운영 이벤트 조회와 WebSocket 연결에는 실제 API를 사용한다. 원장 변경과 소켓 장애는 브라우저에서 재현한다.
+
+```bash
+scripts/n150-live-ui-e2e.sh --grep "운영 WebSocket|원장 식별자|이벤트 조회로 전환"
 ```
 
 러너가 지키는 것:
 
 - 자격 파일은 root 소유 일반 파일이고 mode가 0600(또는 0400)이어야 하며, 경로에 심볼릭 링크가 끼지 않고, 담은 디렉터리도 root 소유에 group·other 쓰기가 없어야 한다. 아니면 읽지 않고 멈춘다(경로는 `KTC_LIVE_E2E_CREDENTIALS`로 바꿀 수 있다). 대상 URL은 loopback이 아니면 https여야 한다.
-- 시험 전에 사전 로그인(`tests/e2e/live-login-preflight.ts`, globalSetup)을 한 번만 해 보고 세션을 바로 회수한다. 자격이 틀리면(401)·잠겨 있으면(429) 실행 전체를 멈춘다 — 틀린 자격으로 91건이 저마다 실패해 운영 관리자 로그인(10분 5회)을 잠그지 않게 한다. `--list`는 사전 로그인을 하지 않는다.
+- 시험 전에 사전 로그인(`tests/e2e/live-login-preflight.ts`, globalSetup)을 한 번만 해 보고 세션을 바로 회수한다. 자격이 틀리면(401)·잠겨 있으면(429) 실행 전체를 멈춘다 — 틀린 자격으로 여러 시험이 연달아 실패해 운영 관리자 로그인(10분 5회)을 잠그지 않게 한다. `--list`는 사전 로그인을 하지 않는다.
 - `bash -x`로 실행하면 자격을 읽기 전에 거부한다. 값은 docker argv에 싣지 않고 환경변수 이름만 넘긴다 — 다만 실행 중에는 docker 그룹(=root 상당)이 `docker inspect`로 컨테이너 env를 볼 수 있다. Node 내려받기·`npm` 설치 단계와 브라우저 프로세스에는 자격 env를 넘기지 않는다. Playwright 출력·요약에서는 비밀번호 값(URL·base64 인코딩 포함)을 `***`로 가리고, 끝나면 결과 디렉터리의 글 파일(`error-context.md`·`report.json` 등)에서도 지운다. 실패 시 페이지 접근성 스냅샷(`PLAYWRIGHT_NO_COPY_PROMPT=1`)은 끄고(단언 실패가 싣는 스냅샷은 Playwright 1.65에서도 남는다 — 그래서 끝의 결과 파일 비밀값 제거가 최종 방어이고, 실행이 끊겨도 EXIT trap에서 돈다), 로그인 helper는 제출 뒤 비밀번호 칸을 비운다.
 - 설정은 `tests/playwright.live-ui.config.ts`로 고정이고 인자는 `--list`·`--grep`·`--grep-invert`·`--max-failures`만 받는다. 쓰기 스펙(`*.write.live.spec.ts`)은 `KTC_LIVE_E2E_WRITE=1`을 줄 때만 수집한다 — 지금은 하나도 없다.
 - 공식 Playwright 이미지(`tests/package.json` 버전)에서 `.nvmrc`와 같은 Node를 SHA-256 검증해 쓰고, 컨테이너에는 `tests/`만 싣는다(배포 트리의 `.env`는 보이지 않는다). `npm ci`는 install script 없이 돌고, 같은 저장소 러너가 겹치면 차례로 돈다. docker는 `/usr/bin/docker`를 쓴다.
