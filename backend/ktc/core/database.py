@@ -174,6 +174,7 @@ async def init_db() -> None:
             from ktc.core import ops_console
 
             await ops_console.ensure_schema(conn)
+            await ops_console.ensure_crawl_run_trigger(conn)
         else:
             logging.getLogger(__name__).info(
                 "비-local 환경(APP_ENV=%s): create_all을 건너뛴다. 운영 schema는 "

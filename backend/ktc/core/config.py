@@ -144,6 +144,11 @@ class Settings(BaseSettings):
     KTC_OPS_REQUEST_LOG_SAMPLE_RATE: float = Field(default=0.1, ge=0.0, le=1.0)
     # 보존 삭제 주기(초, API 프로세스). 0이면 끈다.
     KTC_OPS_PURGE_INTERVAL_SECONDS: int = Field(default=3600, ge=0)
+    # 운영 콘솔 실시간 채널 `WS /api/v1/admin/ops/live`의 `Origin` 허용 목록(관리자 화면 origin, 쉼표 구분). Manager가
+    # registry `ops_console` 블록에서 파생해 주입한다(env 이름은 다섯 앱 공통 `KT_OPS_*`). 비면 실시간 채널을 열지 않는다.
+    KT_OPS_LIVE_ALLOWED_ORIGINS: str = ""
+    # Dagster 브리지(공용 webserver에서 concierge code location의 run·step 변화를 원장으로). API 프로세스가 leader다.
+    KTC_OPS_DAGSTER_BRIDGE_ENABLED: bool = True
 
     # --- 2. 데이터베이스 (PostgreSQL + PostGIS, ADR-25) ---
     DATABASE_URL: str = "postgresql+asyncpg://addr:addr@localhost:5432/kor_travel_concierge"

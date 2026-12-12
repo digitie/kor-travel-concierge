@@ -1,0 +1,195 @@
+"""공용 운영 콘솔 `{ops}` = `/api/v1/admin/ops` — 실시간 채널·Dagster 브리지·capabilities(T-221 PR 2).
+
+정본: kor-travel-common `docs/architecture/ops-console.md` §4.1(경로)·§5(WS)·§6.1(브리지)·§13.2(concierge),
+ADR-022. 프리미티브는 common `kortravelcommon.ops.live`·`dagster_bridge`가 갖고, 여기는 concierge 몫만 둔다.
+
+- **인증**: REST(`capabilities`·`live/events` polling 대체)는 기존 관리자 API와 같은 `require_admin_proxy`(BFF 전용).
+  WS `live`는 쿠키·proxy 비밀이 아니라 BFF가 발급한 30초 1회용 ticket(`Sec-WebSocket-Protocol`)과 서버 `Origin`
+  허용 목록으로만 연다. 브라우저가 API origin에 직접 붙는다(설계 Q1). ticket은 API가 발급하지 않는다(세션이 BFF에 있다).
+- **ticket 키**: 새 비밀을 두지 않고 BFF·API가 이미 공유하는 `KTC_ADMIN_PROXY_SECRET`에서 용도를 분리해 파생한다
+  (`HMAC-SHA256(secret, "kor-travel-concierge/ops-live-ticket/v1")`) — BFF도 같은 식으로 만든다. 비밀이나 허용
+  origin이 비어 있으면 실시간 채널을 열지 않는다(capability에서 `live`가 빠진다).
+- **topic**: 실제로 내는 것만 등록한다 — `dagster.run`·`dagster.step`(브리지), `log.tail`(`ops_log`),
+  `x.concierge.crawl_run`(작업 큐 상태, `crawl_runs` trigger — migration 0034).
+- **브리지**: 공용 Dagster webserver에서 concierge code location만 읽는다. API 프로세스 하나라 leader도 그 프로세스다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import hmac
+import logging
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from kortravelcommon.ops.dagster_bridge import DagsterBridge, DagsterGraphQL
+from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, Principal, app_topic, build_live_router
+from kortravelcommon.ops.request_id import current_request_id
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from ktc.core import ops_console
+from ktc.core.config import Settings, get_settings
+from ktc.core.security import require_admin_proxy
+
+OPS_PREFIX = "/api/v1/admin/ops"
+AUDIENCE = "concierge-ops-live"
+TICKET_KEY_LABEL = b"kor-travel-concierge/ops-live-ticket/v1"
+# 관리자 세션 하나가 갖는 scope. concierge 관리자는 한 역할뿐이다(BFF 비밀번호 로그인).
+ADMIN_SCOPES = frozenset({"ops:read", "ops:logs", "ops:metrics"})
+
+CRAWL_RUN_TOPIC = app_topic(
+    ops_console.APP_NAME, "crawl_run", durable=True, filter_keys=("job_type", "state", "lane")
+)
+_PRODUCED = ("dagster.run", "dagster.step", "log.tail")
+TOPICS = (*(spec for spec in DEFAULT_TOPICS if spec.name in _PRODUCED), CRAWL_RUN_TOPIC)
+
+_log = logging.getLogger("ktc.ops")
+
+
+def ticket_key(settings: Settings) -> bytes | None:
+    secret = settings.KTC_ADMIN_PROXY_SECRET.strip()
+    if not secret:
+        return None
+    return hmac.new(secret.encode("utf-8"), TICKET_KEY_LABEL, hashlib.sha256).digest()
+
+
+def allowed_origins(settings: Settings) -> frozenset[str]:
+    return frozenset(
+        origin.strip().rstrip("/")
+        for origin in settings.KT_OPS_LIVE_ALLOWED_ORIGINS.split(",")
+        if origin.strip()
+    )
+
+
+def live_enabled(settings: Settings) -> bool:
+    return (
+        settings.KTC_OPS_TELEMETRY_ENABLED
+        and ticket_key(settings) is not None
+        and bool(allowed_origins(settings))
+    )
+
+
+def _engine(settings: Settings, **kwargs: Any) -> AsyncEngine:
+    return create_async_engine(
+        settings.DATABASE_URL,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        connect_args={
+            "timeout": 5,
+            "command_timeout": 30,
+            "server_settings": {"statement_timeout": "30000"},
+        },
+        **kwargs,
+    )
+
+
+class OpsRuntime:
+    """프로세스당 하나: 원장 tailer를 가진 `LiveHub`와 Dagster 브리지. 엔진은 업무 pool과 따로다."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.live = live_enabled(settings)
+        self.engine = _engine(settings, pool_size=2, max_overflow=2, pool_timeout=5)
+        key = ticket_key(settings)
+        self.hub = LiveHub(
+            self.engine,
+            ops_console.SCHEMA,
+            audience=AUDIENCE,
+            ticket_keys=key if key is not None else b"\x00" * 32,
+            allowed_origins=allowed_origins(settings) if self.live else (),
+            topics=TOPICS,
+        )
+        self.bridge_enabled = settings.KTC_OPS_TELEMETRY_ENABLED and settings.KTC_OPS_DAGSTER_BRIDGE_ENABLED
+        self._stop = asyncio.Event()
+        self._bridge_task: asyncio.Task[None] | None = None
+        self._leader_engine: AsyncEngine | None = None
+        self._http: httpx.AsyncClient | None = None
+
+    def capabilities(self) -> list[str]:
+        return ["live"] if self.live else []
+
+    def topics(self) -> list[str]:
+        return [spec.name for spec in TOPICS] if self.live else []
+
+    async def start(self) -> None:
+        if not self.bridge_enabled:
+            return
+        base = self.settings.KTC_DAGSTER_URL.rstrip("/")
+        # 2~5초 polling이라 호출 로그에 남기지 않는다(하루 수만 행의 잡음 — 실패는 `dependency`·경고 로그로 본다).
+        # `bounded_request`는 hook·감싼 transport가 아닌 평범한 client를 쓴다.
+        self._http = httpx.AsyncClient(timeout=10, trust_env=False)
+        # leader 잠금은 세션 advisory lock이라 pool로 돌아가지 않는 전용 연결(NullPool)이어야 한다(§6.1).
+        self._leader_engine = _engine(self.settings, poolclass=NullPool)
+        bridge = DagsterBridge(
+            engine=self.engine,
+            leader_engine=self._leader_engine,
+            cfg=ops_console.LEDGER,
+            graphql=DagsterGraphQL(self._http, base + "/graphql"),
+            code_locations=[self.settings.KTC_DAGSTER_LOCATION],
+            hub=self.hub,
+            leader_id=f"concierge-api-{time.monotonic_ns() % 10**9}",
+        )
+        self._bridge_task = asyncio.create_task(bridge.run(self._stop), name="ktc-ops-bridge")
+
+    async def stop(self) -> None:
+        self._stop.set()
+        if self._bridge_task is not None:
+            try:
+                await asyncio.wait_for(self._bridge_task, timeout=10)
+            except (TimeoutError, Exception):  # noqa: BLE001 - 종료는 계속한다
+                self._bridge_task.cancel()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(self.hub.shutdown(), timeout=5)
+        if self._http is not None:
+            await self._http.aclose()
+        if self._leader_engine is not None:
+            await self._leader_engine.dispose()
+        await self.engine.dispose()
+
+
+async def ops_principal(request: Request, settings: Settings = Depends(get_settings)) -> Principal:  # noqa: B008
+    actor = await require_admin_proxy(request, settings)
+    return Principal(sub=actor, scopes=ADMIN_SCOPES)
+
+
+def build_router(runtime: OpsRuntime) -> APIRouter:
+    router = APIRouter(prefix=OPS_PREFIX, tags=["ops"])
+
+    @router.get("/capabilities")
+    async def capabilities(_actor: str = Depends(require_admin_proxy)) -> JSONResponse:  # noqa: B008
+        started = time.monotonic()
+        rid = current_request_id() or "-"
+        return JSONResponse(
+            {
+                "data": {
+                    "ops_contract": 1,
+                    "capabilities": runtime.capabilities(),
+                    "topics": runtime.topics(),
+                    "actions": [],
+                },
+                "meta": {"request_id": rid, "duration_ms": int((time.monotonic() - started) * 1000)},
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    if runtime.live:
+        router.include_router(
+            build_live_router(runtime.hub, authenticate=ops_principal, issue_tickets=False)
+        )
+    return router
+
+
+@contextlib.asynccontextmanager
+async def ops_lifespan(runtime: OpsRuntime) -> AsyncIterator[None]:
+    await runtime.start()
+    try:
+        yield
+    finally:
+        await runtime.stop()

@@ -370,6 +370,38 @@ def schema_statements() -> list[str]:
     ]
 
 
+# 작업 큐 상태 → 원장 `x.concierge.crawl_run`(migration 0034와 같은 문장 — 시험이 대조한다). local bootstrap용.
+CRAWL_RUN_TRIGGER_STATEMENTS: tuple[str, ...] = (
+    """CREATE OR REPLACE FUNCTION ops_console.crawl_run_event() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.state IS NOT DISTINCT FROM OLD.state THEN
+    RETURN NULL;
+  END IF;
+  PERFORM ops_console.emit_event(
+    'x.concierge.crawl_run',
+    NEW.id::text,
+    'crawl_run.state',
+    pg_catalog.jsonb_build_object(
+      'crawl_run_id', NEW.id, 'job_type', NEW.job_type, 'lane', NEW.lane, 'state', NEW.state),
+    NULL,
+    'crawl_run:' || NEW.id::text);
+  RETURN NULL;
+END
+$fn$""",
+    "REVOKE ALL ON FUNCTION ops_console.crawl_run_event() FROM PUBLIC",
+    "DROP TRIGGER IF EXISTS crawl_runs_ops_event ON public.crawl_runs",
+    """CREATE TRIGGER crawl_runs_ops_event AFTER INSERT OR UPDATE OF state ON public.crawl_runs
+  FOR EACH ROW EXECUTE FUNCTION ops_console.crawl_run_event()""",
+)
+
+
+async def ensure_crawl_run_trigger(conn: AsyncConnection) -> None:
+    """local·test·e2e: `crawl_runs` 상태 trigger를 (다시) 만든다(멱등)."""
+    for statement in CRAWL_RUN_TRIGGER_STATEMENTS:
+        await conn.exec_driver_sql(statement)
+
+
 async def ensure_schema(conn: AsyncConnection) -> bool:
     """local·test·e2e(`create_all` bootstrap)에서 스키마가 없으면 만든다. 만들었으면 True."""
     exists = (
