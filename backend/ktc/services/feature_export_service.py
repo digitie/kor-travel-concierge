@@ -27,6 +27,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from ktc.models import (
     EvidenceSourceKind,
@@ -559,7 +560,9 @@ async def _sync_scope(
     candidates = list((await session.execute(cand_stmt)).scalars().all())
     videos, channels, playlists, places = await _load_related(session, candidates)
 
-    row_stmt = select(FeatureExport)
+    # 비교는 payload_hash로 한다. 바뀐 행에만 payload를 새로 쓰므로 기존 payload_json(행당 수 KB
+    # JSONB)은 읽지도 decode하지도 않는다 — 전량 sync에서 decode 시간의 3분의 1이었다(T-220).
+    row_stmt = select(FeatureExport).options(defer(FeatureExport.payload_json))
     if candidate_ids is not None:
         row_stmt = row_stmt.where(FeatureExport.candidate_id.in_(candidate_ids))
     existing_rows = list((await session.execute(row_stmt)).scalars().all())

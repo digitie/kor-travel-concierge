@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, timedelta
@@ -126,12 +128,10 @@ def job_tags(name):
     ).tags(project=PROJECT, job_name=name)
 
 
-@asynccontextmanager
-async def database():
-    # execution advisory connection·handler·watcher를 수용한다. 루프 간 pool 재사용 금지.
-    engine = create_async_engine(
+def _engine(*, pool_size):
+    return create_async_engine(
         get_settings().DATABASE_URL,
-        pool_size=4,
+        pool_size=pool_size,
         max_overflow=0,
         pool_pre_ping=True,
         pool_timeout=5,
@@ -141,6 +141,70 @@ async def database():
             "server_settings": {"statement_timeout": "30000", "lock_timeout": "2000"},
         },
     )
+
+
+class _SensorLoop:
+    """sensor 평가용 프로세스 공용 event loop 하나와 그 loop에 묶인 engine 하나.
+
+    sensor tick마다 `asyncio.run` + 새 engine을 만들면 DB 조회 한 번마다 새 PostgreSQL 연결
+    (backend fork·SCRAM 인증·asyncpg dialect 초기화 질의 4개)을 맺고 끊는다. 2026-12-12 n150:
+    dispatch(30초)·maintenance(60초)·recovery(60초) tick이 시간당 약 500회 연결했다(T-220).
+    sensor는 code server(grpc) 프로세스의 thread에서 평가되므로, 처음 쓰일 때 daemon thread에서
+    loop를 하나 띄우고 모든 sensor coroutine을 그 loop에 제출한다. asyncpg 연결은 만든 loop에만
+    쓸 수 있는데, 이 engine은 이 loop에서만 쓰이므로 pool을 tick 사이에 재사용해도 안전하다.
+    run worker(op)는 이 loop를 쓰지 않는다 — 처음 쓰일 때만 띄우므로 import만으로는 thread가 없다.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pid = None
+        self._loop = None
+        self._factory = None
+
+    def loop(self):
+        with self._lock:
+            # fork된 자식은 부모의 loop thread를 물려받지 못한다. 자기 loop를 새로 띄운다.
+            if self._loop is None or self._pid != os.getpid():
+                loop = asyncio.new_event_loop()
+                threading.Thread(
+                    target=loop.run_forever, name="ktc-sensor-db", daemon=True
+                ).start()
+                self._loop, self._pid, self._factory = loop, os.getpid(), None
+            return self._loop
+
+    def owns_current_loop(self):
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        return current is self._loop and self._pid == os.getpid()
+
+    def factory(self):
+        # loop thread 안에서만 불린다(owns_current_loop). 동시 sensor coroutine도 같은 thread다.
+        if self._factory is None:
+            # sensor 세 개가 동시에 한 연결씩 쓰는 정도다. 유휴 연결은 pool_size까지만 남는다.
+            self._factory = async_sessionmaker(
+                _engine(pool_size=3), expire_on_commit=False
+            )
+        return self._factory
+
+
+_sensor_loop = _SensorLoop()
+
+
+def sensor_run(coro):
+    """sensor tick의 coroutine 하나를 공용 sensor loop에서 끝까지 실행한다(`asyncio.run` 대체)."""
+    return asyncio.run_coroutine_threadsafe(coro, _sensor_loop.loop()).result()
+
+
+@asynccontextmanager
+async def database():
+    if _sensor_loop.owns_current_loop():
+        # sensor loop의 공용 pool이다. tick이 끝나도 연결을 닫지 않는다.
+        yield _sensor_loop.factory()
+        return
+    # execution advisory connection·handler·watcher를 수용한다. 루프 간 pool 재사용 금지.
+    engine = _engine(pool_size=4)
     try:
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:

@@ -74,6 +74,10 @@ run 하나가 프로세스 하나다(T-214 — 예전 `multiprocess_executor(max
 하나 더 띄워 location import를 반복했다). 유지보수 op의 일시 오류 재시도 대기는 op 안에서 한다(`retry_in_op`).
 dispatch sensor는 30초, 유지보수 sensor는 60초, 회수 sensor는 60초(Common 고정)마다 돈다. source scan은 할 일
 (due 대상·DISCOVERED 백로그)이 있을 때만 run을 띄운다.
+sensor의 concierge DB 조회는 code server(grpc) 프로세스의 공용 sensor loop 하나와 그 loop의 pool(최대
+3연결)을 쓴다(`rt.sensor_run`, T-220) — tick마다 새 engine·연결을 맺지 않는다. op(run worker)는 예전처럼 실행마다
+자기 engine을 만들고 닫는다. Dagster run storage 조회(`has_active_run`)는 매번 새 연결(dagster_postgres
+NullPool)이라, dispatch는 pending 행이 있는 lane만, 유지보수는 주기가 된 job만 묻는다.
 provider 예약은 호스트 UID의 안전한 private OFD 파일 네 슬롯(각 256MiB)으로 합산 1024MiB를
 넘지 않는다. Whisper는 네 슬롯을 단독 사용하고 captions는 최대 세 개다. 1536MiB high-water에서
 새 claim을 보류한다. 기본 native 상한은 21600초다.

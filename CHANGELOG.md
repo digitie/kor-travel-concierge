@@ -4,6 +4,7 @@
 
 - Changed: 주기 source scan은 수집할 대상(예약 시각이 지난 반복 수집 대상)이나 처리 못 한 영상이 있을 때만 작업을 만든다. 할 일이 없는 5분마다 '예약 스캔' 작업이 작업 목록에 쌓이지 않는다.
 - Changed: 웹에서 시작한 수집이 실행되기까지 최대 30초 걸릴 수 있다(이전 15초).
+- Internal: Dagster sensor는 concierge DB 연결을 tick마다 새로 맺지 않고 code server 안의 공용 pool을 쓴다. 할 일 없는 tick은 Dagster run 저장소를 묻지 않는다. 시간당 전량 feature export 대조가 기존 payload를 읽지 않는다. 쓰이지 않던 `feature_exports.payload_json` GIN 인덱스를 지웠다(migration 0032).
 - Internal: Dagster job은 step 자식 프로세스 없이 run 하나가 프로세스 하나로 돈다. code server 이미지에 앱 소스 bytecode를 미리 만든다. kor-travel-common py 0.1.0.dev5.
 
 ## 2026-11-26

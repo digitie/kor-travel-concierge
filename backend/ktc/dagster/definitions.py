@@ -299,7 +299,7 @@ MAINTENANCE_SENSOR_INTERVAL_SECONDS = 60
     default_status=DefaultSensorStatus.RUNNING,
 )
 def concierge_dispatch(context):
-    control = asyncio.run(rt.control_snapshot())
+    control = rt.sensor_run(rt.control_snapshot())
     if control.backend != "dagster" or not get_settings().SCHEDULER_ENABLED:
         return SkipReason("실행 backend가 Dagster가 아니거나 중지됐습니다")
     cursor = json.loads(context.cursor or "{}")
@@ -314,9 +314,14 @@ def concierge_dispatch(context):
     for lane, name in lanes:
         if time.monotonic() >= deadline:
             break
+        rows = rt.sensor_run(pending_page(lane, int(cursor.get(lane, 0))))
+        if not rows:
+            # 빈 lane은 Dagster run storage를 묻지 않는다. 그 조회는 매번 새 PostgreSQL 연결이다
+            # (dagster_postgres NullPool) — 유휴 시 tick당 2회였다(T-220). 빈 page는 keyset을 되감는다.
+            cursor[lane] = 0
+            continue
         if active(context, name):
             continue
-        rows = asyncio.run(pending_page(lane, int(cursor.get(lane, 0))))
         processed = 0
         for row in rows:
             if time.monotonic() >= deadline:
@@ -331,7 +336,7 @@ def concierge_dispatch(context):
                             factory, candidate, control.generation
                         )
 
-                asyncio.run(cancel())
+                rt.sensor_run(cancel())
                 continue
             try:
                 history = rt.history(context.instance, row, control.generation)
@@ -350,7 +355,7 @@ def concierge_dispatch(context):
                             factory, candidate, control.generation, native_cancel=True
                         )
 
-                asyncio.run(native_cancel())
+                rt.sensor_run(native_cancel())
                 continue
             if latest and latest.status == DagsterRunStatus.NOT_STARTED:
                 predecessor = latest.tags.get(rt.PREDECESSOR_TAG, "")
@@ -363,7 +368,7 @@ def concierge_dispatch(context):
                 if latest and not latest.is_finished:
                     continue
                 if len(history) >= rt.MAX_DISPATCH_RUNS:
-                    asyncio.run(exhaust(row, control.generation, latest))
+                    rt.sensor_run(exhaust(row, control.generation, latest))
                     continue
                 # claim 전에 끝난 실행(launch 실패·일시 오류) 뒤에는 곧바로 다시 띄우지
                 # 않는다. 실패 횟수에 따른 backoff가 지날 때까지 이 행만 건너뛴다.
@@ -414,7 +419,7 @@ def wants_scan(context):
     """
     try:
         # tick 전체(다른 유지보수 job 발화 포함)가 느린 DB에 묶이지 않게 짧게 끊는다.
-        return asyncio.run(asyncio.wait_for(scan_has_work(), timeout=5))
+        return rt.sensor_run(asyncio.wait_for(scan_has_work(), timeout=5))
     except Exception as exc:  # noqa: BLE001 - op가 같은 판정을 다시 하므로 발화로 둔다
         context.log.warning("source scan 판정 UNKNOWN(%s)", type(exc).__name__)
         return True
@@ -432,7 +437,7 @@ async def reclaim(row, native):
 
 def reconcile(context):
     after = int(context.cursor or "0")
-    rows = asyncio.run(owned_page(after))
+    rows = rt.sensor_run(owned_page(after))
     recovered = 0
     processed = 0
     deadline = time.monotonic() + 25
@@ -448,7 +453,7 @@ def reconcile(context):
                 "회수 metadata UNKNOWN(row=%s, %s)", row.id, type(exc).__name__
             )
             continue
-        recovered += int(asyncio.run(reclaim(row, native)))
+        recovered += int(rt.sensor_run(reclaim(row, native)))
     if processed == len(rows) and len(rows) < rt.PAGE_SIZE:
         after = 0
     context.update_cursor(str(after))
@@ -466,7 +471,7 @@ concierge_recovery = reconciliation_sensor(
     default_status=DefaultSensorStatus.RUNNING,
 )
 def concierge_maintenance(context):
-    control = asyncio.run(rt.control_snapshot())
+    control = rt.sensor_run(rt.control_snapshot())
     settings = get_settings()
     if control.backend != "dagster" or not settings.SCHEDULER_ENABLED:
         return SkipReason("실행 backend가 Dagster가 아니거나 중지됐습니다")
@@ -494,10 +499,14 @@ def concierge_maintenance(context):
             settings.ADMIN_REGION_REFRESH_INTERVAL_SECONDS,
         ),
     ]:
-        if not enabled or active(context, name):
+        if not enabled:
             continue
         last = float(previous.get(name, 0))
         if last and now - last < interval:
+            continue
+        # 주기가 된 job만 활성 run을 묻는다(새 PostgreSQL 연결 1회). 예전에는 60초 tick마다 세 job을
+        # 모두 물었다 — 주기 300·3600·3600초라 대부분 버려지는 조회였다(T-220).
+        if active(context, name):
             continue
         if name == "concierge_source_scan" and not wants_scan(context):
             # 빈 scan run과 그 뒤 batch run을 만들지 않고 다음 주기에 다시 본다. 같은 주기 안에서
