@@ -43,11 +43,24 @@ Common Python 0.1.0.dev11의 저장소를 0037로 설치한다. Dagster 브리�
 
 `KT_OPS_TELEGRAM_BOT_TOKEN`과 `KT_OPS_TELEGRAM_CHAT_ID`를 모두 설정하면 `ops_alert_delivery`에 대기 행을 먼저 커밋한다. 별도 작업이 예약한 뒤 `[concierge]`로 시작하는 경보를 보내고 결과를 기록한다. 전송 직후 결과 기록이 실패하면 예약 만료 후 중복 전송될 수 있다.
 
-### 후속 작업
+### 타임라인과 Dagster
 
-1. **Geo 등 연합 타임라인**: 해당 앱의 요청 타임라인과 서비스 간 인증 계약이 준비되면 같은 요청 ID를 깊이 1까지 조회한다.
-2. **기존 Dagster 경로 퇴역**: 기존 화면 기능을 공용 화면에서 확인하고 `/dagster`와 기존 요약용 BFF를 퇴역한다.
-3. **자원 화면(P3)**: `KT_OPS_PROMETHEUS_URL`과 Manager `ops_monitor`를 사용한다. n150의 SQL 문장 통계는 현재 `pg_stat_statements` 배치 때문에 비가용이다.
+- 요청 타임라인은 Concierge 자체 기록만 읽는다. Geo 호출이 있으면 상대 기록을 포함하지 않았다고 표시한다. `local_only=true`에서는 출처도 Concierge만 표시한다. Geo 서비스 자격은 설정하지 않는다.
+- [#319](https://github.com/digitie/kor-travel-concierge/pull/319)에서 검색·주기 갱신·공개 로그 연결을 `/ops?view=dagster`로 합쳤다. 기존 `/dagster` 즐겨찾기는 새 화면으로 이동한다. 기존 요약 API는 제거했다.
+
+### 자원 조회
+
+Common Python 0.1.0.dev13과 UI 0.2.15, tokens 0.1.16을 사용한다.
+
+관리자 화면 `/ops/resources`에서 `GET /api/v1/admin/ops/resources`를 30초마다 읽는다.
+Prometheus는 Manager가 주입한 `KT_OPS_PROMETHEUS_URL`로만 조회한다.
+호스트별 I/O 압력과 루트 디스크를 확인하고, 앱별 컨테이너 이름이 수집되지 않으면 표본 누락으로 표시한다.
+호스트 네트워크의 송수신량을 컨테이너별 트래픽으로 더하지 않는다.
+Dagster 대기열과 한도는 공유 인스턴스 범위다.
+
+PostgreSQL은 현재 DB의 `ops_monitor.db_activity()`와 통계 뷰를 읽는다.
+SQL 원문은 반환하지 않는다. n150에서 비가용인 `pg_stat_statements`는 필요하지 않다.
+원천별 장애 시 다른 원천의 정상값과 실제 0은 보존한다.
 
 ## 4. n150 배포 순서
 

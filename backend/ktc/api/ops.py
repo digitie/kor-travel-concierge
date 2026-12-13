@@ -49,6 +49,7 @@ from sqlalchemy.pool import NullPool
 
 from ktc.api.ops_dagster import build_dagster_router
 from ktc.api.ops_reads import build_reads_router
+from ktc.api.ops_resources import build_resources_router
 from ktc.core import ops_console
 from ktc.core.config import Settings, get_settings
 from ktc.core.security import require_admin_proxy
@@ -185,7 +186,7 @@ class OpsRuntime:
         self.dagster_http = httpx.AsyncClient(timeout=10, trust_env=False)
 
     def capabilities(self) -> list[str]:
-        return ["logs", "calls", "dagster", "failures", *(["live"] if self.live else [])]
+        return ["logs", "calls", "dagster", "failures", "resources", *(["live"] if self.live else [])]
 
     def topics(self) -> list[str]:
         return [spec.name for spec in TOPICS] if self.live else []
@@ -310,6 +311,7 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
 
     router.include_router(build_dagster_router(runtime.settings, runtime.dagster_http))
     router.include_router(build_reads_router(runtime.engine, runtime.settings.KTC_ADMIN_PROXY_SECRET))
+    router.include_router(build_resources_router(runtime.engine, runtime.dagster_http, runtime.settings))
     if runtime.hub is not None:
         router.include_router(
             build_live_router(runtime.hub, authenticate=ops_principal, issue_tickets=False)

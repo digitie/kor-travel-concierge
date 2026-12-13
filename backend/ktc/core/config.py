@@ -151,6 +151,7 @@ class Settings(BaseSettings):
     # 따로). 쉼표로 여럿을 주면 첫째로 서명하고 모두로 검증한다(교체). 비거나 짧으면 실시간 채널을 열지 않는다.
     KT_OPS_LIVE_TICKET_SECRET: str = ""
     KT_OPS_APP: str = "concierge"
+    KT_OPS_PROMETHEUS_URL: str = ""
     KT_OPS_TELEGRAM_BOT_TOKEN: SecretStr = SecretStr("")
     KT_OPS_TELEGRAM_CHAT_ID: SecretStr = SecretStr("")
     # Dagster 브리지(공용 webserver에서 concierge code location의 run·step 변화를 원장으로). API 프로세스가 leader다.
