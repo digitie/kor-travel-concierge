@@ -20,8 +20,9 @@
 | #306, #307 | n150 라이브 Playwright 추가와 Common dev9·UI 0.2.11 통합 재고정 |
 | #308, #309 | Common dev10·UI 0.2.12·tokens 0.1.13, 0035, 로그·호출·로컬 타임라인·Dagster REST와 공용 화면 |
 | #310, #311 | 0036 runtime·정비 권한 분리, WebSocket 실행 의존성, 옛 티켓 키 퇴역 |
+| #313 | Common Python 0.1.0.dev11·UI 0.2.13·tokens 0.1.14, 0037, 실패 원인별 조회와 Telegram 경보 |
 
-**배포 상태**: n150 Concierge `d07da83`, 0036, Manager `58a6787`에서 로그인 POST 및 공개 HTTPS Playwright 3건을 검증했다.
+n150에서 Concierge `56da010`과 0037을 적용하고 로그인 POST와 공개 HTTPS Playwright 4건을 검증했다. Manager는 n150과 odroid 모두 `04f7741`이다.
 API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Manager root 티켓 키와 API·UI의 이행 별칭을 제거했다.
 
 ## 2. env 이름
