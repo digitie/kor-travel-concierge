@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { AppShell } from "@/components/AppShell";
 import { OpsLiveProvider } from "@/components/OpsLive";
@@ -21,7 +21,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   return (
     <VWorldKeyProvider value={key}>
       <OpsLiveProvider liveUrl={liveUrl}>
-        <AppShell>{children}</AppShell>
+        <Suspense fallback={<p role="status">메뉴를 불러오는 중입니다.</p>}>
+          <AppShell>{children}</AppShell>
+        </Suspense>
       </OpsLiveProvider>
     </VWorldKeyProvider>
   );
