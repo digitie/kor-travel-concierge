@@ -102,11 +102,13 @@
 
 작업 전에 반드시 다음을 읽는다:
 
-1. `CLAUDE.md` — 현재 작업과 잔존 부채
+1. `CLAUDE.md` — 프로젝트 안내와 잔존 부채
 2. `SKILL.md` — 에이전트 매뉴얼 및 Linux/Docker 개발 팁
 3. `docs/architecture.md` — 전체 시스템 아키텍처 및 ETL 데이터 흐름
 4. `docs/decisions.md` — ADR 기록(핵심 ADR 본문 + 말미 이력·대체 요약; 최신 번호는 마지막 `## ADR-NN` 헤더가 정본)
-5. `docs/tasks.md` — T-NNN 백로그
+5. `docs/resume.md` — 마지막 정리 시점의 상태와 다음 한 작업
+6. 최신 일지 3건 — `python3 scripts/assemble_fragments.py --print journal` 출력부터 읽고 부족하면 `docs/journal.md` 상단에서 보충한다.
+7. `docs/tasks.md` — T-NNN 백로그
 
 ## 지시 우선순위
 
@@ -114,7 +116,7 @@
 2. 이 `AGENTS.md`
 3. `SKILL.md`
 4. `docs/architecture.md`, `docs/decisions.md`
-5. `docs/tasks.md`, `docs/journal.md`, `README.md` — 일지는 최근 기록만 읽고 과거 이력은 상단 아카이브 표와 `rg <패턴> docs/archive/`로 찾는다.
+5. `docs/resume.md`, `docs/tasks.md`, `docs/journal.d/`, `docs/journal.md`, `README.md` — 일지는 최근 기록만 읽고 과거 이력은 `rg <패턴> docs/archive/`로 찾는다.
 6. 기존 코드와 테스트
 
 ## 절대 하지 말 것 (DO NOT)
@@ -154,8 +156,9 @@
 - [ ] 백엔드 파이썬 코드 스타일 및 린트 검사 통과
 - [ ] 프론트엔드 TypeScript 빌드 및 타입 검사 통과
 - [ ] Playwright E2E 테스트 (`npx playwright test`, **n150 live/Linux 우선, 불가 시 Windows fallback**) 통과
-- [ ] `docs/journal.md`에 작업 항목 추가 (역시간순)
-- [ ] `docs/tasks.md`의 T-NNN 상태 갱신
+- [ ] [일지 규칙](docs/journal.d/README.md)에 따라 `docs/journal.d/<브랜치의 / 를 - 로>.md` 추가. 후속은 `- 다음:`에 기록한다.
+- [ ] 일반 PR에서 `docs/journal.md`와 `docs/resume.md`를 직접 수정하지 않는다. 재개 문서는 접기 또는 소유자 우선순위 변경 때만 갱신한다.
+- [ ] 백로그 상태가 바뀌면 `docs/tasks.md`의 해당 T-NNN 갱신
 - [ ] 의사결정이 있었다면 `docs/decisions.md`에 ADR 추가
 - [ ] 사용자 가시 변경이면 `CHANGELOG.md` 갱신 (배포 시)
 
