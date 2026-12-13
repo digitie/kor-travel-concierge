@@ -37,7 +37,7 @@ const navGroups: readonly NavGroup[] = [
     items: [{ href: "/", label: "결과", icon: MapIcon }],
   },
   {
-    label: "영상 수집",
+    label: "수집 파이프라인",
     items: [
       { href: "/collect", label: "수집", icon: DownloadCloudIcon },
       { href: "/jobs", label: "작업", icon: ListChecksIcon },
@@ -56,6 +56,22 @@ const navGroups: readonly NavGroup[] = [
     ],
   },
 ] as const;
+
+const pipeline = opsGroups.find(group => group.id === "ops-pipeline");
+const menuGroups = [
+  ...navGroups.map(group => ({
+    id: group.label,
+    label: group.label,
+    items: [
+      ...(group.label === pipeline?.label ? pipeline.items : []),
+      ...group.items.map(item => ({
+        id: item.href, href: item.href, label: item.label, exact: item.href === "/",
+        icon: <item.icon className="size-4" />,
+      })),
+    ],
+  })),
+  ...opsGroups.filter(group => group !== pipeline),
+];
 
 const navItems = navGroups.flatMap((group) => group.items);
 const SIDEBAR_COLLAPSED_KEY = "kor-travel-concierge:sidebar-collapsed";
@@ -128,7 +144,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const search = useSearchParams();
   const ops = currentOpsPage(pathname + "?" + search.toString());
-  const activeHref = pickActiveNavHref(pathname, navItems.map((item) => item.href));
+  const activeHref = pickActiveNavHref(pathname === "/ops/x/jobs" ? "/jobs" : pathname, navItems.map((item) => item.href));
   const activeGroup = navGroups.find((group) => group.items.some((item) => item.href === activeHref));
   const route = adminRouteLayout(pathname);
 
@@ -162,14 +178,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             selection="solid"
             linkComponent={MenuLink}
             testId="concierge-common-menu"
-            groups={[...navGroups.map((group) => ({
-              id: group.label,
-              label: group.label,
-              items: group.items.map((item) => ({
-                id: item.href, href: item.href, label: item.label, exact: item.href === "/",
-                icon: <item.icon className="size-4" />,
-              })),
-            })), ...opsGroups]}
+            groups={menuGroups}
           />
         </div>
       }
