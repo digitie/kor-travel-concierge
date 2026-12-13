@@ -291,18 +291,15 @@ function MarkerBadge({ number, selected }: { number: number; selected: boolean }
         alignItems: "center",
         justifyContent: "center",
         borderRadius: "9999px",
-        border: "2px solid #ffffff",
-        fontFamily:
-          "var(--font-sans, Pretendard), Pretendard, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif",
+        border: "2px solid var(--surface-card)",
+        fontFamily: "var(--ktc-font-sans)",
         fontSize: selected ? "13px" : "11px",
         fontWeight: 700,
         lineHeight: 1,
-        color: "#ffffff",
+        color: selected ? "var(--brand-foreground)" : "var(--surface-card)",
         cursor: "pointer",
         backgroundColor: selected ? "var(--brand)" : "var(--text-secondary)",
-        boxShadow: selected
-          ? "0 0 0 3px rgba(47, 118, 95, 0.24), 0 8px 18px rgba(60, 63, 61, 0.22)"
-          : "0 6px 14px rgba(60, 63, 61, 0.18)",
+        boxShadow: selected ? "var(--ktc-marker-selected-shadow)" : "var(--ktc-shadow-elevated)",
         transform: selected ? "translateY(-2px)" : "translateY(0)",
         transition:
           "background-color 150ms ease, transform 150ms ease, box-shadow 150ms ease, width 150ms ease, height 150ms ease",

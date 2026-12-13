@@ -49,6 +49,7 @@
   --ktc-shadow-button: 0 1px 3px rgb(15 23 42 / 0.06);
   --ktc-shadow-modal: 0 8px 24px rgb(15 23 42 / 0.12);
   --ktc-shadow-elevated: 0 4px 12px rgb(15 23 42 / 0.1);
+  --ktc-marker-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--ktc-brand) 30%, transparent), var(--ktc-shadow-elevated);
   --ktc-duration-fast: 120ms;
   --ktc-duration-normal: 180ms;
   --ktc-ease: cubic-bezier(0.2, 0, 0, 1);

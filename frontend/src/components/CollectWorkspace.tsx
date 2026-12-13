@@ -439,14 +439,15 @@ function JobsPanel({
                   <>
                     <button
                       type="button"
-                      className="flex max-w-[18rem] flex-col gap-1 whitespace-normal text-left"
+                      className="flex w-full min-w-0 max-w-[18rem] flex-col gap-1 text-left"
+                      title={target.target_label ?? target.display_name ?? target.source_value}
                       onClick={() => onDetailTarget(target)}
                     >
-                      <span className="text-[11px] font-bold tracking-[0.05em] text-text-secondary uppercase">
+                      <span className="truncate text-[11px] font-bold tracking-[0.05em] text-text-secondary uppercase">
                         {target.target_type_label ??
                           targetTypeDisplayLabel(target.target_type)}
                       </span>
-                      <span className="font-bold leading-snug">
+                      <span className="truncate font-bold leading-snug">
                         {target.target_label ??
                           target.display_name ??
                           target.source_value}
