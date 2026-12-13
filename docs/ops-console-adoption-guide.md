@@ -31,25 +31,30 @@ API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Mana
 | `KT_OPS_LIVE_TICKET_SECRET` | API·UI | Manager 주입(#694, root `.env`) — 32바이트 이상, `KTC_ADMIN_PROXY_SECRET`과 다른 값 | 실시간 채널 꺼짐 |
 | `KT_OPS_LIVE_ALLOWED_ORIGINS` | API·UI | `${KTDM_PROD_URL_CONCIERGE}` (scheme://host[:port]만, 경로 금지) | 실시간 채널 꺼짐 |
 | `KTC_OPS_LIVE_URL` | UI | root `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL` = `wss://<concierge API 공개 host>/api/v1/admin/ops/live` | 화면이 live를 쓰지 않음 |
-| `KT_OPS_APP`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` | API | Manager 파생 | 아직 concierge가 읽지 않는다(경보·자원 화면 구현 때 읽는다) |
+| `KT_OPS_APP`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` | API | Manager 파생 | Telegram 두 값이 모두 있을 때 전송한다. Prometheus 화면은 후속이다 |
 | `KTC_OPS_TELEMETRY_ENABLED`(true)·`KTC_OPS_LOG_LEVEL`(WARNING)·`KTC_OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·`KTC_OPS_PURGE_INTERVAL_SECONDS`(3600)·`KTC_OPS_DAGSTER_BRIDGE_ENABLED`(true) | API(+ run worker) | 기본값 그대로 | — |
 
-## 3. 남은 일
+## 3. 실패 원인과 알림
 
-1. **실패 서명과 Telegram 경보**: Common DDL(`ops_failure_signature`·`ops_failure_occurrence`·`ops_alert_delivery`·`ops_run_summary`) 발행 뒤 migration과 `on_run_finished`를 연결한다. `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`의 공용 운영 bot·그룹에서 메시지 첫 줄을 `[concierge]`로 보내고, `ops_alert_delivery`에 pending을 먼저 커밋한 뒤 전송한다.
-2. **Geo 등 연합 타임라인**: 해당 앱의 요청 타임라인과 서비스 간 인증 계약이 준비되면 같은 요청 ID를 깊이 1까지 조회한다.
-3. **기존 Dagster 경로 퇴역**: 기존 화면 기능을 공용 화면에서 확인하고 `/dagster`와 기존 요약용 BFF를 퇴역한다.
-4. **자원 화면(P3)**: `KT_OPS_PROMETHEUS_URL`과 Manager `ops_monitor`를 사용한다. n150의 SQL 문장 통계는 현재 `pg_stat_statements` 배치 때문에 비가용이다.
+Common Python 0.1.0.dev11의 저장소를 0037로 설치한다. Dagster 브리지는 새로 관측한 종료 이벤트를 실행별로 기록한다. 실패 원인을 서명별로 묶어 `/ops?view=failures`에서 조회한다. 취소는 기본 목록에서 숨긴다. 과거 실행을 일괄 발송하지 않는다.
+
+`KT_OPS_TELEGRAM_BOT_TOKEN`과 `KT_OPS_TELEGRAM_CHAT_ID`를 모두 설정하면 `ops_alert_delivery`에 대기 행을 먼저 커밋한다. 별도 작업이 예약한 뒤 `[concierge]`로 시작하는 경보를 보내고 결과를 기록한다. 전송 직후 결과 기록이 실패하면 예약 만료 후 중복 전송될 수 있다.
+
+### 후속 작업
+
+1. **Geo 등 연합 타임라인**: 해당 앱의 요청 타임라인과 서비스 간 인증 계약이 준비되면 같은 요청 ID를 깊이 1까지 조회한다.
+2. **기존 Dagster 경로 퇴역**: 기존 화면 기능을 공용 화면에서 확인하고 `/dagster`와 기존 요약용 BFF를 퇴역한다.
+3. **자원 화면(P3)**: `KT_OPS_PROMETHEUS_URL`과 Manager `ops_monitor`를 사용한다. n150의 SQL 문장 통계는 현재 `pg_stat_statements` 배치 때문에 비가용이다.
 
 ## 4. n150 배포 순서
 
 배포 절차·rollback의 정본은 [`dagster-adoption.md`](dagster-adoption.md) "전환 절차"·"장애와 rollback"과 로컬 전용 `docs/deploy-runbook.local.md`.
 
 1. **비밀**: n150 root `.env`(`/opt/kor-travel-docker-manager/.env`)에 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`(`openssl rand -base64 48`, 값 비출력, admin proxy 비밀과 다른 값)과 `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`. 비워 두면 live만 꺼진다.
-2. **Manager 설치**: n150과 odroid에 같은 병합 리비전을 설치하고 확인한다. n150에서 실행 → `ktdctl targets validate` → `sudo ktdctl ops-monitor provision --dry-run` → `provision` → `verify`. runtime 역할 `kor_travel_concierge_app`은 운영 API DSN 사용자로 확인됐다.
+2. **Manager 설치**: n150과 odroid에 같은 병합 리비전을 설치하고 확인한다. n150에서 실행 → `ktdctl targets validate` → `sudo ktdctl ops-monitor provision --dry-run` → `provision` → `verify`. 0036 이후 API는 `kor_travel_concierge_runtime`으로 접속하고 소유자 `kor_travel_concierge_app`은 마이그레이션에 사용한다.
 3. **이미지**: 병합 commit `git archive`로 API(`--target api`)·code server(`--target dagster`)·UI 빌드. code server 사용자로 `import ktc.dagster.definitions, kortravelcommon.ops.events` 확인.
 4. **drain**: concierge API·MCP·code server의 진행 중 작업이 없게 한다.
-5. **migration**: one-shot, 작업 디렉터리 `/app`, `python -m alembic -c /app/alembic.ini upgrade head`(0032 → 0033 → 0034 → 0035, 역할 전환은 아래 0036 절차. 각각 `lock_timeout` 5초 — 실패하면 drain 확인 후 재실행).
+5. **migration**: one-shot, 작업 디렉터리 `/app`, `python -m alembic -c /app/alembic.ini upgrade head`(0032 → 0033 → 0034 → 0035, 0036·0037은 아래 두 역할 인수를 모두 지정한다. 각각 `lock_timeout` 5초 — 실패하면 drain 확인 후 재실행).
 6. **재생성**: Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_{API,MCP,DAGSTER,UI}_IMAGE` 갱신 → `sudo ktdctl compose-boundary activate-concierge --confirm`.
 7. **확인**: 로그인 POST 200 + `Set-Cookie`(AGENTS DO NOT 10), API `/health` 응답 헤더 `X-Request-ID`, `ops_console.ops_request_log`·`ops_call_log`에 행(유지보수 run 뒤 `run_id` 채움), `ops_event`에 `dagster.run`·`x.concierge.crawl_run`, `ops_event_pending` 0, `pg_stat_activity`에 `dagster-run:%`(run 중), API 로그에 `Dagster 조회 실패` 반복 없음, 관리자 화면 배지 `live`, 작업 시작 시 목록 즉시 갱신, 다른 Origin으로 ticket route 403, 같은 ticket 재사용 4401, `ktc_ops_telemetry_records_total{outcome="dropped"}` 증가 없음.
    Playwright의 `E2E_BASE_URL`은 실시간 티켓 허용 목록과 같은 공개 HTTPS UI origin을 사용한다.

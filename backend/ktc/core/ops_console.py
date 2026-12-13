@@ -35,8 +35,13 @@ from urllib.parse import urlsplit
 
 import httpx
 import requests
-from kortravelcommon.ops.calllog import QueueCallSink, bind_call_context, build_call_record
+from kortravelcommon.ops.calllog import (
+    QueueCallSink,
+    bind_call_context,
+    build_call_record,
+)
 from kortravelcommon.ops.events import LedgerConfig, ledger_upgrade_sql, purge_ledger
+from kortravelcommon.ops.failure_store import failure_store_upgrade_sql
 from kortravelcommon.ops.log_handler import OpsLogHandler, ops_log_writer
 from kortravelcommon.ops.purge import purge_older_than
 from kortravelcommon.ops.request_log import request_log_writer
@@ -59,6 +64,10 @@ RETENTION: dict[str, tuple[str, timedelta]] = {
     "ops_request_log": ("at", timedelta(days=7)),
     "ops_call_log": ("started_at", timedelta(days=30)),
     "ops_action": ("created_at", timedelta(days=400)),
+    "ops_failure_occurrence": ("at", timedelta(days=90)),
+    "ops_alert_delivery": ("created_at", timedelta(days=90)),
+    "ops_failure_signature": ("last_seen_at", timedelta(days=180)),
+    "ops_run_summary": ("recorded_at", timedelta(days=90)),
 }
 LEDGER_KEEP = timedelta(hours=24)
 
@@ -361,12 +370,13 @@ def trust_request_id(scope: dict[str, Any]) -> bool:
 
 
 def schema_statements() -> list[str]:
-    """`ops_console` 스키마 DDL(common 생성기). migration 0033과 local `init_db`가 같은 문장을 쓴다."""
+    """`ops_console` 최초 설치 DDL. Alembic과 local `init_db`는 같은 Common 생성기를 쓴다."""
     return [
         f"CREATE SCHEMA {SCHEMA}",
         f"REVOKE ALL ON SCHEMA {SCHEMA} FROM PUBLIC",
         *ledger_upgrade_sql(LEDGER),
         *store_upgrade_sql(LEDGER),
+        *failure_store_upgrade_sql(LEDGER),
     ]
 
 
@@ -408,6 +418,12 @@ async def ensure_schema(conn: AsyncConnection) -> bool:
         await conn.execute(text("SELECT to_regnamespace(:s) IS NOT NULL"), {"s": SCHEMA})
     ).scalar_one()
     if exists:
+        has_failures = (
+            await conn.execute(text("SELECT to_regclass('ops_console.ops_run_summary') IS NOT NULL"))
+        ).scalar_one()
+        if not has_failures:
+            for statement in failure_store_upgrade_sql(LEDGER):
+                await conn.exec_driver_sql(statement)
         return False
     for statement in schema_statements():
         await conn.exec_driver_sql(statement)

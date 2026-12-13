@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Added: 운영 콘솔에서 Dagster 실패를 원인별로 조회하고 설정된 Telegram 그룹으로 경보를 보낸다.
+
 - Added: 관리자 운영 콘솔에 로그·호출·요청 타임라인과 Concierge Dagster 조회를 추가했다. `/ops/x/jobs`에서 작업 큐를 확인할 수 있다.
 - Fixed: 운영 WebSocket 연결과 마지막 커서부터 재연결을 지원한다. WebSocket 연결이 불가능하면 운영 이벤트 조회로 전환한다.
 - Security: 운영 API·MCP·Dagster를 제한된 DB 역할로 실행한다. 운영 콘솔 보존 삭제에는 별도 정비 역할을 쓴다.
