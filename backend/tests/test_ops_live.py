@@ -346,6 +346,24 @@ async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
                           headers=_admin_headers()).status_code == 422
         assert client.get(prefix + "/logs", params={"cursor": "tampered"}, headers=_admin_headers()).status_code == 422
 
+        def logs(**params):
+            return client.get(prefix + "/logs", params={"source": "all", "minutes": 60, **params},
+                              headers=_admin_headers())
+
+        combined = logs(page_size=2).json()
+        assert combined["data"]["items"] == logs(
+            page_size=2, cursor=combined["data"]["first_cursor"],
+        ).json()["data"]["items"]
+        following = combined["meta"]["page"]["next_cursor"]
+        assert logs(minutes=15, cursor=following).status_code == 422
+        records = combined["data"]["items"] + logs(cursor=following).json()["data"]["items"]
+        assert {r["source"] for r in records} == {"system", "request", "run"}
+        assert len(records) == 4
+        assert logs(q="fake-fixture-token").json()["data"]["items"] == []
+        assert logs(q="RUN-ID").json()["data"]["items"][0]["source"] == "run"
+        assert len(logs(q=request_id, min_level="ERROR").json()["data"]["items"]) == 2
+        assert logs(source="audit").json()["data"]["items"] == []
+
         aggregate = client.get(prefix + "/calls/outbound", headers=_admin_headers()).json()["data"]["targets"][0]
         assert (aggregate["calls"], aggregate["errors"], aggregate["p95_ms"]) == (1, 1, 10)
         timeline = client.get(prefix + f"/timeline/{request_id}", headers=_admin_headers()).json()
@@ -488,10 +506,11 @@ async def test_timeline_reports_missing_geo_even_when_call_outside_page(ops_db):
         result = client.get(path, headers=_admin_headers()).json()
         assert len(result["data"]["items"]) == 200
         assert [(s["name"], s["status"]) for s in result["meta"]["sources"]] == [
-            ("concierge", "ok"), ("geo", "unavailable"),
+            ("concierge", "stale"), ("geo", "unavailable"),
         ]
         assert result["meta"]["sources"][1]["reason"] == "NOT_CONFIGURED"
         local = client.get(path, params={"local_only": "true"}, headers=_admin_headers()).json()
+        assert local["meta"]["sources"][0]["reason"] == "TIMELINE_TRUNCATED"
         assert local["data"] == result["data"]
         assert [s["name"] for s in local["meta"]["sources"]] == ["concierge"]
 

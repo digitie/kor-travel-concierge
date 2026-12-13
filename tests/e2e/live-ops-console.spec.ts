@@ -229,3 +229,62 @@ for (const width of [320, 390, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+for (const width of [320, 390, 1440]) {
+  test(`공용 로그 탐색과 요청 상세 ${width}px`, async ({ page, observations }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    const path = '/api/v1/admin/ops/logs';
+    const initial = page.waitForResponse(r => new URL(r.url()).pathname === path);
+    await login(page, '/ops');
+    const response = await initial;
+    expect(response.status()).toBe(200);
+    const envelope = await response.json();
+    const panel = page.locator('[data-slot="ops-log-console"]');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('group', { name: '로그 원천' }).getByRole('button')).toHaveCount(5);
+    const row = panel.locator('[data-slot="ops-log-row"]').first();
+    if (!envelope.data.items.length) await panel.getByLabel('조회 기간').selectOption('1440');
+    await expect(row).toBeVisible();
+    await row.click();
+    const sheet = page.getByRole('dialog', { name: '선택 로그 상세' });
+    if (width < 1100) {
+      await expect(sheet).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(row).toBeFocused();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const id = envelope.data.items.find((r: { request_id?: string }) => r.request_id)?.request_id
+      ?? envelope.meta.request_id;
+    const timeline = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/admin/ops/timeline/' + id);
+    await page.goto('/ops?view=timeline&request=' + encodeURIComponent(id));
+    const result = await timeline;
+    expect(result.status()).toBe(200);
+    expect(new URL(result.url()).searchParams.get('local_only')).toBe('true');
+    const body = await result.json();
+    expect(body.meta.sources.map((s: { name: string }) => s.name)).toEqual(['concierge']);
+    expect(body.data.request_id).toBe(id);
+    if (width < 1100) {
+      await expect(sheet).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+    }
+    if (width !== 1440) return;
+    fault(info);
+    observations.allowed.add('503:' + path);
+    let state = 'empty';
+    await page.route('**' + path + '?*', route => {
+      if (state === 'failure') return route.fulfill({ status: 503, body: '' });
+      const sources = [{ name: 'concierge', status: state === 'partial' ? 'stale' : 'ok' }];
+      return route.fulfill({ json: { data: { items: [] }, meta: { ...envelope.meta, sources } } });
+    });
+    await panel.getByLabel('필터 초기화').click();
+    await expect(panel.getByText('조건에 맞는 기록이 없습니다.', { exact: false })).toBeVisible();
+    state = 'partial';
+    await panel.getByLabel('조회 기간').selectOption('15');
+    await expect(panel.getByText(/현재 받은 기록에서/)).toBeVisible();
+    state = 'failure';
+    await panel.getByLabel('조회 기간').selectOption('60');
+    await expect(panel.getByRole('alert')).toContainText('로그를 불러오지 못했습니다.');
+  });
+}
