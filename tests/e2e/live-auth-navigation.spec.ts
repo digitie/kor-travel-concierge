@@ -150,3 +150,17 @@ test('모바일 좌측 drawer에서 링크를 활성화하면 닫히고 본문�
   await page.getByRole('button',{name:'메뉴 열기',exact:true}).click();
   await expect(drawer.getByRole('link',{name:'API 테스트',exact:true})).toHaveAttribute('aria-current','page');
 });
+
+test('모바일 메뉴를 닫자마자 데스크톱으로 전환해도 운영 본문에 접근할 수 있다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, '/ops?view=failures');
+  await page.getByRole('button', { name: '메뉴 열기', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '주요 메뉴' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.locator('[data-slot="admin-shell-drawer"]')).toHaveCount(0);
+  const main = page.getByRole('main');
+  await expect(main).toBeVisible();
+  await main.getByRole('link', { name: '로그', exact: true }).click();
+  await expect(page).toHaveURL(/\/ops$/);
+});

@@ -66,7 +66,7 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 
 - [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common` 핀은 main의 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)를 쓰고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
 
-- [ ] **T-221 공용 운영 콘솔 P1 채택** — n150에 Common Python 0.1.0.dev11·UI 0.2.13·tokens 0.1.14와 0037을 배포했다. 로그·호출·로컬 타임라인·Dagster REST, 실패 서명·Telegram 경보, 옛 티켓 키 제거, runtime·정비 권한 분리, 공개 HTTPS 시험 4건을 확인했다. 실제 첫 경보 수신은 미확인이다. Geo 연합 조회와 기존 Dagster 경로 퇴역, 자원 화면(P3)은 [운영 콘솔 채택 가이드](ops-console-adoption-guide.md)에 남겼다.
+- [ ] **T-221 공용 운영 콘솔 P1 채택** — n150에 Common Python 0.1.0.dev11·UI 0.2.13·tokens 0.1.14와 0037을 배포했다. 로그·호출·로컬 타임라인·Dagster REST, 실패 서명·Telegram 경보, 옛 티켓 키 제거, runtime·정비 권한 분리, 공개 HTTPS 시험 4건을 확인했다. 후속으로 dev12의 실패 집계 순서 수정과 UI 0.2.14의 관리 메뉴 접근성 수정을 채택했다. 실제 첫 경보 수신은 미확인이다. Geo 연합 조회와 기존 Dagster 경로 퇴역, 자원 화면(P3)은 [운영 콘솔 채택 가이드](ops-console-adoption-guide.md)에 남겼다.
   - n150 러너에 운영 WebSocket 연결·커서 재개·원장 변경 복구, 다른 Origin과 ticket 재사용 거부, 이벤트 조회 대체를 검사하는 Playwright 3건을 추가했다.
   - Common dev10·UI 0.2.12 재고정, 저장소 0035, 로그·호출·로컬 타임라인·Dagster 조회 화면을 추가했다. 앱 간 타임라인, 실패·경보, 기존 화면 퇴역과 운영 전환은 후속이다.
 - [ ] **T-218 HTTP healthcheck curl exec 전환(H1 A)**: compose `api` healthcheck을 Python urllib 대신 셸 없는 curl exec(2xx만·redirect 실패·1 MiB·2초)로 바꾸고 interval을 30초(+`start_interval` 5초)로 늘렸다. runtime 이미지에 curl 추가, `api`·`frontend`에 `init: true`. 계약·동작 시험 `test_healthcheck_contract.py`. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
