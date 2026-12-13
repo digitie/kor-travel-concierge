@@ -15,7 +15,14 @@
 
 Gemini API 기반의 YouTube 여행 컨텐츠 검색, 정리, VWorld 지도 시각화, MCP 읽기/쓰기 도구 UX를 함께 제공하는 `kor-travel-concierge` 개발 초기 단계이다. 최신 기준 문서는 Google Docs `AI유튜브여행_소형프로젝트_SpatiaLite_명세서`와 후속 RustFS 미디어 저장 요구사항이며, 1~2인 운영 기준 소형 프로젝트로 설계를 경량화한다.
 
-### 현재 작업
+### 작업 재개
+
+[재개 문서](docs/resume.md)와 [백로그](docs/tasks.md)를 확인한다. 최근 일지 3건은
+`python3 scripts/assemble_fragments.py --print journal` 출력부터 읽고 [기존 일지](docs/journal.md)에서 보충한다.
+
+<details>
+<summary>이전 작업 기록 (갱신 종료)</summary>
+
 
 - **T-208 공통 UI 통합 후보**: C11 최초릴리스 정본·Scope fix.2를 채택했다. actual263파일·guard/canonical·새strict설치·unit396·lint/type·Doctor0·production build·전체browser10 PASS. source50 checkbox 회귀와 initial panel Shift+Tab도 PASS이며 슬롯1 반환 완료다. 원 A closure/소비자2리뷰·정확 HEAD CI·merge·부모 go·이미지 전환은 [최우선 handoff](docs/reports/common-unification-20261111-handoff.md)에서 추적한다.
 
@@ -145,6 +152,8 @@ Gemini API 기반의 YouTube 여행 컨텐츠 검색, 정리, VWorld 지도 시�
 - **장소 소스·카테고리 결정**: 확정 장소의 언급 수는 `video_place_mappings` 행 수로 계산하고, source video/channel은 `youtube_videos`와 조인해 노출한다. 카테고리는 Kakao Local 공식 카테고리를 우선하되 Gemini 후보, VWorld/Naver 주소 맥락을 보조 근거로 쓰고 불확실하면 검수 큐에 남긴다.
 - **계층화 원칙**: 외부 API SDK를 숨기는 내부 adapter/wrapper는 새로 만들지 않거나 최소화한다. 필요한 경우에도 응답 dict를 내부 모델로 바꾸는 좁은 변환 함수 수준에 머문다.
 
+</details>
+
 ### 잔존 기술 부채
 
 - Next 내부 `postcss` override는 Next가 의존성을 직접 올리면 제거 가능 여부를 재검토한다.
@@ -196,7 +205,9 @@ F:\dev\kor-travel-concierge\
     ├── architecture.md   # 전체 시스템 흐름도
     ├── decisions.md      # ADR 기록 — 최신 번호는 이 파일의 마지막 `## ADR-NN` 헤더가 정본
     ├── tasks.md          # 백로그 추적
-    ├── journal.md        # 최근 일지; 과거 이력은 상단 아카이브 표/rg docs/archive/
+    ├── resume.md         # 마지막 정리 시점의 상태와 다음 한 작업
+    ├── journal.d/        # PR별 일지 조각
+    ├── journal.md        # 합친 일지
     └── dev-environment.md# Linux/Docker(및 WSL2) 개발 환경 구축 가이드
 ```
 
@@ -288,7 +299,7 @@ npx playwright test
 
 ## 작업 후 의무사항
 
-1. `docs/journal.md`에 작업 내용 추가 (역시간순)
-2. `docs/tasks.md`의 현재 작업 진행 사항 업데이트
+1. [일지 규칙](docs/journal.d/README.md)에 따라 PR별 조각을 추가하고 후속은 `- 다음:`에 적는다. 일반 PR에서 일지 정본과 재개 문서는 수정하지 않는다.
+2. 백로그 상태가 바뀌면 `docs/tasks.md`의 해당 항목 갱신
 3. 추가 의사결정이 필요하거나 발생한 경우 `docs/decisions.md`에 ADR 문서 업데이트
 4. PR 생성 및 머지 흐름 준수

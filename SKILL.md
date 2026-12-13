@@ -150,5 +150,5 @@ n150에서 실행할 수 없을 때만 Windows 호스트에서 같은 명령을 
 - [ ] Python 가상 환경에서 `pytest` 테스트 통과
 - [ ] 프론트엔드 TypeScript 오류(`npm run type-check`) 및 린터 체크 통과
 - [ ] n150 live/Linux Playwright E2E 테스트 통과(불가 시 Windows fallback 결과 기록)
-- [ ] `docs/tasks.md` 및 `docs/journal.md` 문서 최신화
+- [ ] [일지 규칙](docs/journal.d/README.md)에 따라 `docs/journal.d/`에 PR별 조각 추가. 일반 PR에서는 일지 정본·재개 문서를 유지하고 백로그 상태가 바뀌면 `docs/tasks.md`의 해당 항목만 갱신
 - [ ] PR 제출 및 코드 정합성 검증 확인
