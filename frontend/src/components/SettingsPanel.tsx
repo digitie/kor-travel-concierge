@@ -262,7 +262,7 @@ function AiEngineSettings({
           className={
             prepromptTooLong
               ? "text-right text-[12px] text-destructive"
-              : "text-right text-[12px] text-text-tertiary"
+              : "text-right text-[12px] text-text-secondary"
           }
         >
           {preprompt.length.toLocaleString()} /{" "}

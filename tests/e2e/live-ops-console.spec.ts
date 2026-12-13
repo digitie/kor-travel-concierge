@@ -166,6 +166,11 @@ test('운영 실패 알림 목록과 취소 필터가 실제 서버에 연결된
 
 test('운영 자원 화면이 호스트 압력과 디스크, DB 및 실행 대기열을 표시한다', async ({ page }) => {
   await login(page, '/ops');
+  const current = page.locator('a[aria-current="page"]:visible').filter({ hasText: "운영 콘솔" }).first();
+  await current.hover();
+  await page.waitForTimeout(350);
+  const colors = await current.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+  expect(colors[0]).not.toBe(colors[1]);
   const pending = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/admin/ops/resources');
   await page.getByRole('navigation', { name: '운영 콘솔' }).getByRole('link', { name: '자원' }).click();
   const result = await pending;
@@ -178,7 +183,7 @@ test('운영 자원 화면이 호스트 압력과 디스크, DB 및 실행 대�
   for (const host of data.hosts) {
     const section = board.locator('[data-slot="resource-host"]').filter({ hasText: host.host });
     if (host.psi?.io_full_pct_2m == null) {
-      expect(prom).toMatchObject({ status: 'stale', reason: 'INCOMPLETE_SAMPLES' });
+      if (host.host !== "odroid") expect(prom).toMatchObject({ status: 'stale', reason: 'INCOMPLETE_SAMPLES' });
       await expect(section.getByText('자원 대기율(PSI) 확인 불가')).toBeVisible();
     } else {
       expect(host.psi.io_full_pct_2m).toBeGreaterThanOrEqual(0);

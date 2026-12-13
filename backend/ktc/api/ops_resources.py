@@ -32,6 +32,7 @@ def build_resources_router(engine, client, settings):
             dagster_url=settings.KTC_DAGSTER_URL,
             container_targets=_CONTAINERS,
             shared_network_targets=_CONTAINERS,
+            psi_unsupported_hosts=("odroid",),
         )
         return envelope(data, started, sources=sources)
 

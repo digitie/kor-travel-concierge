@@ -64,7 +64,7 @@ const MAIN_CONTENT_ID = "main-content";
 const railRowClass =
   "relative flex h-control-sm shrink-0 items-center gap-2.5 rounded-control px-3 text-xs font-medium whitespace-nowrap text-[var(--shell-rail-muted)] no-underline transition-[color,background-color] duration-fast ease-out hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:bg-white/15";
 const railRowActiveClass =
-  "bg-white text-[var(--shell-rail)] hover:bg-white before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-brand";
+  "bg-white text-[var(--shell-rail)] hover:bg-white hover:text-[var(--shell-rail)] before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-brand";
 
 function MenuLink(props: AppMenuLinkProps) {
   return (

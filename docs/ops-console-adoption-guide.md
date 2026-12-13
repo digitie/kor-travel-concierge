@@ -25,7 +25,7 @@
 n150에서 Concierge `023c8e5`와 0037을 확인하고 로그인 POST와 공개 HTTPS Playwright 5건을 검증했다. 배포 시점에 Manager는 n150과 odroid 모두 `689c162`였다.
 API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Manager root 티켓 키와 API·UI의 이행 별칭을 제거했다.
 
-배포 버전은 Common Python 0.1.0.dev12와 UI 0.2.14·tokens 0.1.15다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
+채택 버전은 Common Python 0.1.0.dev14와 UI 0.2.15·tokens 0.1.16이다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
 
 ## 2. env 이름
 
@@ -34,7 +34,7 @@ API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Mana
 | `KT_OPS_LIVE_TICKET_SECRET` | API·UI | Manager 주입(#694, root `.env`) — 32바이트 이상, `KTC_ADMIN_PROXY_SECRET`과 다른 값 | 실시간 채널 꺼짐 |
 | `KT_OPS_LIVE_ALLOWED_ORIGINS` | API·UI | `${KTDM_PROD_URL_CONCIERGE}` (scheme://host[:port]만, 경로 금지) | 실시간 채널 꺼짐 |
 | `KTC_OPS_LIVE_URL` | UI | root `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL` = `wss://<concierge API 공개 host>/api/v1/admin/ops/live` | 화면이 live를 쓰지 않음 |
-| `KT_OPS_APP`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` | API | Manager 파생 | Telegram 두 값이 모두 있을 때 전송한다. Prometheus 화면은 후속이다 |
+| `KT_OPS_APP`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` | API | Manager 파생 | Telegram 두 값이 모두 있을 때 전송한다. 자원 화면은 Prometheus를 읽는다 |
 | `KTC_OPS_TELEMETRY_ENABLED`(true)·`KTC_OPS_LOG_LEVEL`(WARNING)·`KTC_OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·`KTC_OPS_PURGE_INTERVAL_SECONDS`(3600)·`KTC_OPS_DAGSTER_BRIDGE_ENABLED`(true) | API(+ run worker) | 기본값 그대로 | — |
 
 ## 3. 실패 원인과 알림
@@ -50,11 +50,12 @@ Common Python 0.1.0.dev11의 저장소를 0037로 설치한다. Dagster 브리�
 
 ### 자원 조회
 
-Common Python 0.1.0.dev13과 UI 0.2.15, tokens 0.1.16을 사용한다.
+Common Python 0.1.0.dev14와 UI 0.2.15, tokens 0.1.16을 사용한다.
 
 관리자 화면 `/ops/resources`에서 `GET /api/v1/admin/ops/resources`를 30초마다 읽는다.
 Prometheus는 Manager가 주입한 `KT_OPS_PROMETHEUS_URL`로만 조회한다.
 호스트별 I/O 압력과 루트 디스크를 확인하고, 앱별 컨테이너 이름이 수집되지 않으면 표본 누락으로 표시한다.
+Odroid는 커널이 PSI를 제공하지 않아 대기율만 확인 불가로 표시한다. 다른 지표의 누락은 계속 감지한다.
 호스트 네트워크의 송수신량을 컨테이너별 트래픽으로 더하지 않는다.
 Dagster 대기열과 한도는 공유 인스턴스 범위다.
 
