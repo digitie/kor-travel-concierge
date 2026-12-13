@@ -211,6 +211,9 @@ for (const width of [320, 390, 1440]) {
     await login(page, '/ops/overview');
     for (const response of await Promise.all(responses)) expect(response.status()).toBe(200);
     await expect(page.getByTestId('concierge-overview')).toBeVisible();
+    // 새 문서에서 실시간 배지가 셸보다 먼저 렌더링되면 공통 오류 감시가 실패한다.
+    await page.reload();
+    await expect(page.locator('[data-slot="ops-dashboard"]')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.goto('/ops?view=timeline');
     if (width < 1024) await page.locator('[data-slot="admin-shell-menu-button"]').click();
