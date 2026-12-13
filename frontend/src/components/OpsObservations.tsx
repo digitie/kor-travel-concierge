@@ -1,13 +1,13 @@
 "use client";
 
 import {
-  CallExplorer, LogExplorer, OpsJsonButton, RequestExplorer, RequestTimeline,
-  type OpsCallRecord, type OpsInboundRequestRecord, type OpsLogRecord,
-  type OpsOutboundCallsData, type OpsPageRequest, type OpsTimelineData,
+  CallExplorer, OpsLogConsole, OpsJsonButton,
+  type OpsCallRecord, type OpsInboundRequestRecord, type OpsConsoleLogs, type OpsLogQuery,
+  type OpsOutboundCallsData, type OpsPageRequest, type OpsConsoleTimeline,
 } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useCallback, useState } from "react";
 
 import { OpsDagster } from "@/components/OpsDagster";
 import { OpsFailures } from "@/components/OpsFailures";
@@ -33,15 +33,6 @@ async function readPage<T>(
 export function OpsObservations({ view, requestId, callId, runId, signature }: {
   view: View; requestId: string; callId: string; runId: string; signature: string;
 }) {
-  const router = useRouter();
-  const timeline = useQuery({
-    queryKey: ["ops", "timeline", requestId],
-    queryFn: ({ signal }) => readOps<OpsTimelineData>("/timeline/" + encodeURIComponent(requestId), signal),
-    enabled: view === "timeline" && Boolean(requestId),
-    retry: false,
-  });
-
-
   return (
     <div className="space-y-4">
       {view === "logs" && <Link className="underline" href="/ops?view=timeline">요청 타임라인</Link>}
@@ -49,8 +40,9 @@ export function OpsObservations({ view, requestId, callId, runId, signature }: {
       {view === "schedules" && <OpsDagster runId="" schedulesOnly />}
       {view === "dagster" && <OpsDagster runId={runId} />}
       {view === "failures" && <OpsFailures signature={signature} />}
-      {view === "logs" && <LogExplorer requestHref={requestHref}
-        fetchPage={(request, signal) => readPage<OpsLogRecord>("/logs", request, signal, request.filters)} />}
+      {(view === "logs" || view === "timeline") && (
+        <LogConsole key={view + requestId} requestId={requestId} />
+      )}
       {view === "calls" && <CallExplorer requestHref={requestHref} callHref={callHref}
         fetchOutbound={async (signal) => {
           const { data, meta } = await readOps<OpsOutboundCallsData>("/calls/outbound", signal);
@@ -58,16 +50,48 @@ export function OpsObservations({ view, requestId, callId, runId, signature }: {
         }}
         fetchCalls={(request, signal) => readPage<OpsCallRecord>("/calls/outbound/records", request, signal, request.filters)}
         fetchInbound={(request, signal) => readPage<OpsInboundRequestRecord>("/calls/inbound", request, signal)} />}
-      {view === "timeline" && (
-        <>
-          <RequestExplorer key={requestId} defaultValue={requestId} onOpen={(id) => router.push(requestHref(id))} />
-          {requestId && <RequestTimeline data={timeline.data?.data} sources={timeline.data?.meta.sources}
-            isLoading={timeline.isLoading} isError={timeline.isError} onRetry={() => void timeline.refetch()}
-            refHref={(item) => item.kind === "call" && item.app === "concierge" ? callHref(item.ref) : null} />}
-        </>
-      )}
       {view === "call" && <CallDetail callId={callId} />}
     </div>
+  );
+}
+
+function loadLogs(query: OpsLogQuery, signal: AbortSignal) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value != null) params.set(name, String(value));
+  }
+  return readOps<OpsConsoleLogs>("/logs?" + params, signal);
+}
+
+function LogConsole({ requestId }: { requestId: string }) {
+  const [detail, setDetail] = useState<OpsConsoleTimeline>();
+  const loadTimeline = useCallback(async (id: string, signal: AbortSignal) => {
+    const result = await readOps<OpsConsoleTimeline>(
+      "/timeline/" + encodeURIComponent(id) + "?local_only=true", signal,
+    );
+    if (!signal.aborted && result.data.request_id === id) {
+      const current = result.data;
+      setDetail(current);
+      signal.addEventListener("abort", () => {
+        setDetail(previous => previous === current ? undefined : previous);
+      }, { once: true });
+    }
+    return result;
+  }, []);
+
+  return (
+    <>
+      <OpsLogConsole initialRequestId={requestId || undefined} loadLogs={loadLogs}
+        loadTimeline={loadTimeline} requestNote="Concierge에 저장된 요청 표본만 표시합니다. 검색은 페이지당 최대 1만 건을 확인하며 요청 흐름은 처음 200건까지 표시합니다." />
+      {detail && (
+        <nav aria-label="선택한 요청 상세 링크" className="flex flex-wrap gap-3 break-all">
+          <Link className="underline" href={requestHref(detail.request_id)}>요청 타임라인 바로가기</Link>
+          {detail.items.filter(item => item.kind === "call" && item.app === "concierge").map(item => (
+            <Link className="underline" key={item.ref} href={callHref(item.ref)}>호출 상세 {item.ref}</Link>
+          ))}
+        </nav>
+      )}
+    </>
   );
 }
 

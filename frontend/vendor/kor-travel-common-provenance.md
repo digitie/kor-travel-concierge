@@ -1,4 +1,9 @@
-# 현재 Common 운영 콘솔 산출물 정본(UI 0.2.20)
+# 현재 Common 운영 콘솔 산출물 정본(UI 0.2.21)
+
+[Common #162](https://github.com/digitie/kor-travel-common/pull/162)의 카탈로그 `31b25e96593f1e0ba1191dd384e32361fafc29f0`에서 UI 0.2.21·tokens 0.1.22·toast 0.1.21을 함께 고정했다.
+[제작 실행](https://github.com/digitie/kor-travel-common/actions/runs/49177574940)의 산출물 `16702778924`에 대해 소스 `c71064ee134916223e3c8af4af7900c935ec8548`, ZIP과 패키지별 SHA-256, SRI 및 내부 이름과 버전을 대조했다.
+
+## 이전 정본(UI 0.2.20)
 
 [Common #160](https://github.com/digitie/kor-travel-common/pull/160)의 카탈로그 `5a8ebcc43f6668d7e97840bd495cab78b24ddb09`에서 UI 0.2.20·tokens 0.1.21·toast 0.1.20을 함께 고정했다.
 [제작 실행](https://github.com/digitie/kor-travel-common/actions/runs/49122452280)의 산출물 `16680121210`에 대해 소스 `8837ce33cd305f53b59ea19e5e3c1caca1d1726c`, ZIP과 패키지별 SHA-256, SRI 및 내부 이름과 버전을 대조했다.

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from hmac import digest
 from secrets import token_bytes
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
@@ -48,15 +48,29 @@ LOGS = {
     "run": f"SELECT {LOG_COLUMNS} FROM ops_console.ops_log WHERE run_id IS NOT NULL",
     "audit": """SELECT id::text AS log_id, created_at AS at, 'INFO' AS level, NULL AS logger,
                        action AS event, concat_ws(' ', action, result) AS message, request_id,
-                       NULL AS run_id, actor, NULL AS detail
+                       NULL AS run_id, actor, NULL::jsonb AS detail
                  FROM ops_console.ops_action""",
     "request": """SELECT request_log_id AS log_id, at,
                          CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING'
                               ELSE 'INFO' END AS level,
                          NULL AS logger, NULL AS event, concat_ws(' ', method, route, status) AS message,
-                         request_id, NULL AS run_id, actor, NULL AS detail
+                         request_id, NULL AS run_id, actor, NULL::jsonb AS detail
                   FROM ops_console.ops_request_log""",
 }
+
+
+class ConsoleLogs(OpsLogListData):
+    first_cursor: str
+
+
+def _log_query(source: str) -> str:
+    # 원천마다 열 순서가 달라 합치기 전에 정렬한다.
+    return " UNION ALL ".join(
+        f"SELECT {LOG_COLUMNS}, '{name}' AS source FROM ({sql}) AS entries"
+        for name, sql in LOGS.items() if source in ("all", name)
+    )
+
+
 TIMELINE = """
     SELECT entries.*, (NOT :local_only AND EXISTS (
         SELECT 1 FROM ops_console.ops_call_log
@@ -66,17 +80,17 @@ TIMELINE = """
     (SELECT at, 'request' AS kind, request_log_id AS tie, request_id AS ref,
             concat_ws(' ', method, route, status) AS summary,
             CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING' ELSE 'INFO' END AS level
-       FROM ops_console.ops_request_log WHERE request_id = :rid ORDER BY at, request_log_id LIMIT 200)
+       FROM ops_console.ops_request_log WHERE request_id = :rid ORDER BY at, request_log_id LIMIT 201)
     UNION ALL
     (SELECT started_at, 'call', call_id, call_id, concat_ws(' ', method, target, operation, status), NULL
-       FROM ops_console.ops_call_log WHERE request_id = :rid ORDER BY started_at, call_id LIMIT 200)
+       FROM ops_console.ops_call_log WHERE request_id = :rid ORDER BY started_at, call_id LIMIT 201)
     UNION ALL
     (SELECT at, 'log', log_id, log_id, message, level
-       FROM ops_console.ops_log WHERE request_id = :rid ORDER BY at, log_id LIMIT 200)
+       FROM ops_console.ops_log WHERE request_id = :rid ORDER BY at, log_id LIMIT 201)
     UNION ALL
     (SELECT created_at, 'action', id::text, action_id::text, concat_ws(' ', action, result), NULL
-       FROM ops_console.ops_action WHERE request_id = :rid ORDER BY created_at, id::text LIMIT 200)
-    ORDER BY at, kind, tie LIMIT 200
+       FROM ops_console.ops_action WHERE request_id = :rid ORDER BY created_at, id::text LIMIT 201)
+    ORDER BY at, kind, tie LIMIT 201
     ) entries ORDER BY at, kind, tie
 """
 
@@ -201,30 +215,75 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
             raise HTTPException(status_code=404, detail={"code": "FAILURE_NOT_FOUND"})
         return envelope(_failure_item(result[0]), started)
 
-    @router.get("/logs", response_model=OpsEnvelope[OpsLogListData])
+    @router.get("/logs", response_model=OpsEnvelope[ConsoleLogs])
     async def logs(
-        source: LogSource = "system",
+        source: LogSource | Literal["all"] = "system",
         min_level: LogLevel = "DEBUG",
+        minutes: Annotated[int | None, Query(ge=1, le=1440)] = None,
         q: Annotated[str, Query(max_length=200)] = "",
         page_size: PAGE = 50,
         cursor: CURSOR = None,
     ):
         started = monotonic()
-        filters = {"source": source, "min_level": min_level, "q": q.strip()}
-        result, meta = await page(
-            f"""SELECT * FROM ({LOGS[source]}) AS logs
-                WHERE level = ANY(:levels) AND strpos(lower(message), lower(:q)) > 0""",
-            kind="logs", filters=filters, size=page_size, cursor=cursor, time_col="at", id_col="log_id",
-            params={"levels": list(LEVELS[LEVELS.index(min_level):]), "q": filters["q"]},
+        search = q.strip().casefold()
+        fingerprint = query_fingerprint("newest", {
+            "source": source, "min_level": min_level, "q": search, "minutes": minutes,
+        })
+        end = datetime.now(UTC)
+        params = {"levels": list(LEVELS[LEVELS.index(min_level):])}
+        where = "level = ANY(:levels) AND at <= :end_at"
+        if cursor:
+            try:
+                stamp, boundary = codec.decode(cursor, kind="logs", fingerprint=fingerprint)
+                end = datetime.fromisoformat(stamp)
+                if boundary:
+                    at, origin, row_id = boundary
+                    where += " AND (at, source, log_id) < (:at, :origin, :row_id)"
+                    params.update(at=datetime.fromisoformat(at), origin=origin, row_id=row_id)
+            except (CursorTampered, TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
+        if minutes:
+            where += " AND at >= :start_at"
+            params["start_at"] = end - timedelta(minutes=minutes)
+        params.update(end_at=end, limit=10001 if search else page_size + 1)
+        sql = f"""SELECT * FROM ({_log_query(source)}) AS logs WHERE {where}
+                  ORDER BY at DESC, source DESC, log_id DESC LIMIT :limit"""
+        items = []
+        next_cursor = None
+        sources = [OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC))]
+        # 숨긴 값의 존재를 검색으로 추측하지 못하도록 화면에 나가는 값만 비교한다.
+        async with engine.connect() as conn, conn.stream(text(sql), params) as stream:
+            scanned = 0
+            async for row in stream.mappings():
+                scanned += 1
+                if scanned > 10000:
+                    sources = [OpsSourceStatus(
+                        name=APP, status="stale", reason="SEARCH_LIMIT", checked_at=datetime.now(UTC),
+                    )]
+                    break
+                record = dict(row)
+                for field in ("message", "logger", "event", "actor"):
+                    if record[field]:
+                        record[field] = redact_text(record[field])
+                if search and not any(
+                    search in (record[field] or "").casefold()
+                    for field in ("message", "logger", "event", "request_id", "run_id")
+                ):
+                    continue
+                if len(items) == page_size:
+                    last = items[-1]
+                    next_cursor = codec.encode(
+                        kind="logs", fingerprint=fingerprint,
+                        key=[end.isoformat(), [last.at.isoformat(), last.source, last.log_id]],
+                    )
+                    break
+                record["detail"] = redact_value(record["detail"])
+                items.append(OpsLogRecord.model_validate({**record, "app": APP}))
+        first = codec.encode(kind="logs", fingerprint=fingerprint, key=[end.isoformat(), None])
+        return envelope(
+            ConsoleLogs(items=items, first_cursor=first), started, sources=sources,
+            page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor),
         )
-        items = [
-            OpsLogRecord.model_validate({
-                **row, "source": source, "app": APP,
-                "message": redact_text(row["message"]), "detail": redact_value(row["detail"]),
-            })
-            for row in result
-        ]
-        return envelope(OpsLogListData(items=items), started, page=meta)
 
     @router.get("/calls/outbound", response_model=OpsEnvelope[OpsOutboundCallsData])
     async def outbound(window_hours: Annotated[int, Query(ge=1, le=168)] = 24):
@@ -289,10 +348,14 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
             OpsTimelineItem.model_validate({
                 **{key: value for key, value in row.items() if key not in {"tie", "called_geo"}}, "app": APP, "summary": redact_text(row["summary"])[:500],
             })
-            for row in result
+            for row in result[:200]
         ]
         checked_at = datetime.now(UTC)
         sources = [OpsSourceStatus(name=APP, status="ok", checked_at=checked_at)]
+        if len(result) > 200:
+            sources = [OpsSourceStatus(
+                name=APP, status="stale", reason="TIMELINE_TRUNCATED", checked_at=checked_at,
+            )]
         if result and result[0]["called_geo"]:
             # Geo 서비스 간 조회 계약 활성화 전에도 누락을 완전한 결과로 표시하지 않는다.
             sources.append(OpsSourceStatus(
