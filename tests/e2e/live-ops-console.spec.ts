@@ -163,3 +163,23 @@ test('운영 실패 알림 목록과 취소 필터가 실제 서버에 연결된
   expect(result.status()).toBe(200);
   expect(Array.isArray((await result.json()).data.items)).toBe(true);
 });
+
+test('운영 자원 화면이 호스트 압력과 디스크, DB 및 실행 대기열을 표시한다', async ({ page }) => {
+  await login(page, '/ops');
+  const pending = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/admin/ops/resources');
+  await page.getByRole('navigation', { name: '운영 콘솔' }).getByRole('link', { name: '자원' }).click();
+  const result = await pending;
+  expect(result.status()).toBe(200);
+  const { data } = await result.json();
+  expect(data.hosts.map((row: { host: string }) => row.host).sort()).toEqual(['n150', 'odroid']);
+  for (const host of data.hosts) {
+    expect(host.psi.io_full_pct_2m).toBeGreaterThanOrEqual(0);
+    expect(host.disks[0].total_bytes).toBeGreaterThan(0);
+  }
+  expect(data.db.size_bytes).toBeGreaterThan(0);
+  expect(data.run_queue).not.toBeNull();
+  const board = page.locator('[data-slot="resource-board"]');
+  await expect(board.locator('[data-slot="resource-host"]')).toHaveCount(2);
+  await expect(board.getByRole('heading', { name: 'PostgreSQL' })).toBeVisible();
+  await expect(board.getByRole('heading', { name: 'Dagster 실행 대기열' })).toBeVisible();
+});

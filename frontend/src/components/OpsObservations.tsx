@@ -30,6 +30,27 @@ async function readPage<T>(
   return { items: data.items, nextCursor: meta.page?.next_cursor, sources: meta.sources };
 }
 
+export function OpsNav({ active }: { active: View | "resources" }) {
+  return (
+    <nav className="flex flex-wrap gap-4" aria-label="운영 콘솔">
+      {[
+        { view: "logs", href: "/ops", label: "로그" },
+        { view: "calls", href: "/ops?view=calls", label: "API 호출" },
+        { view: "timeline", href: "/ops?view=timeline", label: "요청 타임라인" },
+        { view: "dagster", href: "/ops?view=dagster", label: "Dagster" },
+        { view: "resources", href: "/ops/resources", label: "자원" },
+        { view: "failures", href: "/ops?view=failures", label: "실패 알림" },
+      ].map((item) => (
+        <Link key={item.view} href={item.href} aria-current={active === item.view ? "page" : undefined}
+          className="underline-offset-4 hover:underline aria-[current=page]:font-semibold">
+          {item.label}
+        </Link>
+      ))}
+      <Link href="/ops/x/jobs">수집 작업 큐</Link>
+    </nav>
+  );
+}
+
 export function OpsObservations({ view, requestId, callId, runId, signature }: {
   view: View; requestId: string; callId: string; runId: string; signature: string;
 }) {
@@ -44,21 +65,7 @@ export function OpsObservations({ view, requestId, callId, runId, signature }: {
 
   return (
     <div className="space-y-4">
-      <nav className="flex flex-wrap gap-4" aria-label="운영 콘솔">
-        {[
-          { view: "logs", href: "/ops", label: "로그" },
-          { view: "calls", href: "/ops?view=calls", label: "API 호출" },
-          { view: "timeline", href: "/ops?view=timeline", label: "요청 타임라인" },
-          { view: "dagster", href: "/ops?view=dagster", label: "Dagster" },
-          { view: "failures", href: "/ops?view=failures", label: "실패 알림" },
-        ].map((item) => (
-          <Link key={item.view} href={item.href} aria-current={active === item.view ? "page" : undefined}
-            className="underline-offset-4 hover:underline aria-[current=page]:font-semibold">
-            {item.label}
-          </Link>
-        ))}
-        <Link href="/ops/x/jobs">수집 작업 큐</Link>
-      </nav>
+      <OpsNav active={active} />
       {view === "dagster" && <OpsDagster runId={runId} />}
       {view === "failures" && <OpsFailures signature={signature} />}
       {view === "logs" && <LogExplorer requestHref={requestHref}
