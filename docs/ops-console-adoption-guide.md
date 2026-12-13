@@ -22,10 +22,10 @@
 | #310, #311 | 0036 runtime·정비 권한 분리, WebSocket 실행 의존성, 옛 티켓 키 퇴역 |
 | #313 | Common Python 0.1.0.dev11·UI 0.2.13·tokens 0.1.14, 0037, 실패 원인별 조회와 Telegram 경보 |
 
-n150에서 Concierge `56da010`과 0037을 적용하고 로그인 POST와 공개 HTTPS Playwright 4건을 검증했다. Manager는 n150과 odroid 모두 `04f7741`이다.
+n150에서 Concierge `023c8e5`와 0037을 확인하고 로그인 POST와 공개 HTTPS Playwright 5건을 검증했다. 배포 시점에 Manager는 n150과 odroid 모두 `689c162`였다.
 API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Manager root 티켓 키와 API·UI의 이행 별칭을 제거했다.
 
-후속 채택 버전은 Common Python 0.1.0.dev12와 UI 0.2.14·tokens 0.1.15다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
+배포 버전은 Common Python 0.1.0.dev12와 UI 0.2.14·tokens 0.1.15다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
 
 ## 2. env 이름
 
