@@ -1,12 +1,12 @@
 import { test, expect, login, fault, allowed, noOverflow } from './live-ui-fixtures';
 
-for (const path of ['/dagster', '/review', '/settings', '/jobs/987654321']) {
+for (const path of ['/ops?view=dagster', '/review', '/settings', '/jobs/987654321']) {
   test(`인증 없는 딥링크를 로그인으로 보내고 목적지를 보존한다 ${path}`, async ({ page }) => {
     await page.goto(path);
     await expect(page).toHaveURL(/\/login\?next=/);
     expect(new URL(page.url()).searchParams.get('next')).toBe(path);
     await expect(page.getByTestId('concierge-common-login')).toBeVisible();
-    expect((await page.request.get('/api/v1/admin/dagster/summary')).status()).toBe(401);
+    expect((await page.request.get('/api/v1/admin/ops/dagster/catalog')).status()).toBe(401);
   });
 }
 test('빈 자격은 HTML 검증으로 요청을 보내지 않고 키보드로 입력할 수 있다', async ({ page }) => {
@@ -80,7 +80,7 @@ test('로그아웃 UI와 새 탭에서 폐기된 세션을 확인한다', async 
   await expect(other.locator('#main-content')).toBeVisible();
   await page.getByRole('button', { name: '로그아웃', exact: true }).filter({ visible: true }).click();
   await expect(page).toHaveURL(/\/login/);
-  expect((await other.request.get('/api/v1/admin/dagster/summary')).status()).toBe(401);
+  expect((await other.request.get('/api/v1/admin/ops/dagster/catalog')).status()).toBe(401);
   await other.reload(); await expect(other).toHaveURL(/\/login\?next=/);
   await other.close();
 });
@@ -111,14 +111,14 @@ test('본문 건너뛰기와 사이드바 접기 상태가 새로고침 뒤 유�
 });
 const pages = [
   ['/', '결과'], ['/collect', '수집'], ['/jobs', '작업'], ['/review', '검수'],
-  ['/settings', '설정'], ['/status', '상태'], ['/dagster', 'Dagster'], ['/api-test', 'API 테스트'],
+  ['/settings', '설정'], ['/status', '상태'], ['/ops', '운영 콘솔'], ['/api-test', 'API 테스트'],
 ] as const;
 for (const width of [320, 390, 768, 1440]) {
   test(`전체 메뉴의 반응형 UI와 현재 경로를 확인한다 ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 1000 });
     await login(page, '/jobs');
     for (const [path, name] of pages) await test.step(name, async () => {
-      const primary: Record<string, string> = { '/': '/api/v1/destinations', '/collect': '/api/v1/source-targets', '/jobs': '/api/v1/runs', '/review': '/api/v1/destinations/unmatched', '/settings': '/api/v1/settings', '/status': '/api/v1/metrics', '/dagster': '/api/v1/admin/dagster/summary', '/api-test': '/api/v1/themes' };
+      const primary: Record<string, string> = { '/': '/api/v1/destinations', '/collect': '/api/v1/source-targets', '/jobs': '/api/v1/runs', '/review': '/api/v1/destinations/unmatched', '/settings': '/api/v1/settings', '/status': '/api/v1/metrics', '/ops': '/api/v1/admin/ops/logs', '/api-test': '/api/v1/themes' };
       const response = page.waitForResponse(r => new URL(r.url()).pathname === primary[path]);
       await page.goto(path, { waitUntil: 'domcontentloaded' });
       expect((await response).status()).toBe(200);

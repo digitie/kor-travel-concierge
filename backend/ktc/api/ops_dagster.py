@@ -4,11 +4,12 @@ from datetime import UTC, datetime, timedelta
 from hmac import digest
 from secrets import token_bytes
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
 from kortravelcommon.ops.models import (
@@ -33,12 +34,23 @@ from kortravelcommon.ops.models import (
 )
 from kortravelcommon.ops.redaction import redact_text
 
-from ktc.api.dagster import REPOSITORY
 from ktc.api.ops_reads import CURSOR, LEVELS, PAGE, envelope, no_cache
 from ktc.core import ops_console
 from ktc.core.config import Settings
 from ktc.core.security import require_admin_proxy
 
+REPOSITORY = "__repository__"
+_JOB_LABELS = {
+    "concierge_interactive": "즉시 수집",
+    "concierge_batch": "대량 수집",
+    "concierge_source_scan": "수집원 탐색",
+    "concierge_feature_exports": "결과 내보내기",
+    "concierge_admin_region_refresh": "행정구역 갱신",
+}
+_GROUPS = {
+    "active": ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"],
+    "finished": ["SUCCESS", "FAILURE", "CANCELED"],
+}
 _RUN = """runId jobName status creationTime startTime endTime updateTime
           repositoryOrigin { repositoryLocationName repositoryName } tags { key value }"""
 _TICK = "status ticks(limit: 1) { status timestamp runIds }"
@@ -116,6 +128,18 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
     selector = {"repositoryName": REPOSITORY, "repositoryLocationName": location}
     repository_tag = {"key": ".dagster/repository", "value": f"{REPOSITORY}@{location}"}
 
+    def native_link(response: Response, path: str):
+        # 공용 JSON 계약 밖의 외부 링크다. 내부 GraphQL 주소로 대체하지 않는다.
+        base = settings.KTC_DAGSTER_PUBLIC_URL.rstrip("/")
+        try:
+            url = urlsplit(base)
+            if (url.scheme in {"http", "https"} and url.hostname and not url.username
+                    and not url.password and not url.query and not url.fragment
+                    and base.isascii() and base.isprintable() and not set('<>" @\\').intersection(base)):
+                response.headers["Link"] = f'<{base}/{path}>; rel="alternate"'
+        except ValueError:
+            return
+
     def job_key(name):
         return f"{location}:{name}"
 
@@ -164,7 +188,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         node = await gql("KtOpsConciergeRun", {"runId": run_id}, "runOrError")
         if node.get("__typename") == "PythonError":
             raise HTTPException(status_code=503, detail=_FAILURE)
-        if node.get("__typename") != "Run" or not owned(node):
+        if node.get("__typename") != "Run" or node.get("runId") != run_id or not owned(node):
             raise HTTPException(status_code=404, detail="실행을 찾을 수 없습니다.")
         return node
 
@@ -209,7 +233,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
             raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
 
     @router.get("/catalog")
-    async def catalog():
+    async def catalog(response: Response):
         started = monotonic()
         repo = await repository()
         since = (datetime.now(UTC) - timedelta(days=7)).timestamp()
@@ -226,7 +250,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
             finished = [run for run in history if run.status in {"SUCCESS", "FAILURE", "CANCELED"}]
             next_times = [item.next_tick_at for item in schedules if item.job_key == key and item.next_tick_at]
             jobs.append(OpsCatalogJob(
-                job_key=key, name=row["name"], last_runs=[
+                job_key=key, name=row["name"], label=_JOB_LABELS.get(row["name"]), last_runs=[
                     OpsRunStripItem(run_id=run.run_id, status=run.status, started_at=run.started_at,
                                     duration_ms=run.duration_ms) for run in reversed(history[:20])
                 ],
@@ -240,6 +264,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                 schedule_names=[item.name for item in schedules if item.job_key == key and item.kind == "schedule"],
                 open_signatures=0,
             ))
+        native_link(response, "locations/" + quote(repository_tag["value"], safe=""))
         return envelope(OpsDagsterCatalog(locations=[OpsCodeLocation(
             name=location, load_status="LOADED", error_code=None, updated_at=None, jobs=jobs,
             asset_count=len(repo["assetNodes"]), schedule_count=len(repo["schedules"]),
@@ -251,6 +276,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
     @router.get("/runs")
     async def runs(
         page_size: PAGE = 50, cursor: CURSOR = None, status: RunStatus | None = None,
+        group: Literal["active", "finished"] | None = None,
         job: Annotated[str | None, Query(alias="job_key", max_length=256)] = None,
     ):
         started = monotonic()
@@ -260,6 +286,10 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
             if not separator or prefix != location or not name:
                 raise HTTPException(status_code=422, detail="작업 키가 올바르지 않습니다.")
             filters["pipelineName"] = name
+        if group and status:
+            raise HTTPException(status_code=422, detail="실행 그룹과 상태 중 하나만 지정하세요.")
+        if group:
+            filters["statuses"] = _GROUPS[group]
         if status:
             filters["statuses"] = [status]
         fp = query_fingerprint("dagster-native", filters)
@@ -271,7 +301,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                         started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
 
     @router.get("/runs/{run_id}")
-    async def detail(run_id: str):
+    async def detail(run_id: str, response: Response):
         started = monotonic()
         node = await run_node(run_id)
         item = list_item(node)
@@ -288,15 +318,17 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                     for i, attempt in enumerate(step.get("attempts") or [], 1)
                 ],
             ))
+        native_link(response, "runs/" + quote(run_id, safe=""))
         return envelope(OpsRunDetail(
             run=OpsRun(
                 run_id=item.run_id, job_key=item.job_key, status=item.status,
                 created_at=instant(node.get("creationTime")), started_at=item.started_at, ended_at=item.ended_at,
                 elapsed_ms=duration(item.started_at, item.ended_at or datetime.now(UTC)),
-                max_runtime_ms=int(limit) * 1000 if limit.isascii() and limit.isdigit() and len(limit) <= 9 else None,
+                max_runtime_ms=int(limit) * 1000 if limit.isascii() and limit.isdigit() and len(limit) <= 9 and 0 < int(limit) <= 86400 else None,
                 trigger=item.trigger, parent_run_id=node.get("parentRunId"), root_run_id=run_tags.get("dagster/root_run_id"),
                 tags={key: value for key, value in run_tags.items()
-                      if key == "concierge/crawl_run_id" and value.isascii() and value.isdigit() and len(value) <= 10},
+                      if key == "concierge/crawl_run_id" and value.isascii() and value.isdigit() and len(value) <= 10
+                      and 0 < int(value) <= 2147483647},
                 process=None, attempt=None, src_ver=str(node.get("updateTime") or ""),
             ), steps=steps, stall=None, failure=None, signature=None, same_signature_count_30d=None,
             event_cursor=None, allowed_actions=[],

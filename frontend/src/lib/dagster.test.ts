@@ -1,17 +1,31 @@
-import { describe, expect, it } from "vitest";
-import { parseHealthyDagsterSummary } from "./dagster";
-const healthy = () => ({ status: "ok", publicUrl: "https://dagster.example.invalid", error: null,
-  snapshot: { checkedAt: "2026-10-08T00:00:00Z", runs: [], repositories: [] } });
-describe("Dagster 응답을 교체하기 전 검증", () => {
-  it("정상 빈 snapshot을 허용한다", () => expect(parseHealthyDagsterSummary(healthy()).snapshot.runs).toEqual([]));
-  it.each([null, undefined, 42, "javascript:alert(1)"])("유효하지 않은 publicUrl을 거절한다 %s", value => {
-    expect(() => parseHealthyDagsterSummary({ ...healthy(), publicUrl: value })).toThrow();
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DagsterAccessError, dagsterData, nativeLink, readDagster } from "./dagster";
+
+const read = () => readDagster("runs", dagsterData.runs, new AbortController().signal);
+const meta = { request_id: "local", duration_ms: 0 };
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Dagster 공용 조회", () => {
+  it("공용 경로의 빈 목록도 정상 결과다", async () => {
+    const response = { data: { items: [] }, meta };
+    const fetch = vi.fn().mockResolvedValue(Response.json(response));
+    vi.stubGlobal("fetch", fetch);
+    expect(await read()).toMatchObject(response);
+    expect(fetch).toHaveBeenCalledWith("/api/v1/admin/ops/dagster/runs", expect.objectContaining({ cache: "no-store" }));
   });
-  it.each([undefined, null, {}, [null]])("잘못된 runs를 거절한다 %s", runs => {
-    expect(() => parseHealthyDagsterSummary({ ...healthy(), snapshot: { ...healthy().snapshot, runs } })).toThrow();
+  it.each([401, 403, 404])("접근할 수 없는 결과를 구별한다 %s", async status => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
+    await expect(read()).rejects.toBeInstanceOf(DagsterAccessError);
   });
-  it("nested repository 배열과 상태를 검증한다", () => {
-    expect(() => parseHealthyDagsterSummary({ ...healthy(), snapshot: { ...healthy().snapshot, repositories: [{ name: "ktc", locationName: "ktc", jobs: null, assets: [], schedules: [] }] } })).toThrow();
-    expect(() => parseHealthyDagsterSummary({ ...healthy(), status: "degraded" })).toThrow();
+  it.each([undefined, null, {}, [null], [{ run_id: "1" }]])("손상된 응답을 거절한다 %s", async items => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ data: { items }, meta })));
+    await expect(read()).rejects.toThrow();
+  });
+  it("코드 위치와 실행 로그의 공개 주소만 사용한다", () => {
+    const link = (value: string) => nativeLink('<' + value + '>; rel="alternate"');
+    expect(link("https://example.invalid/runs/1")).toBe("https://example.invalid/runs/1");
+    for (const value of ["javascript:alert(1)", "https://user@example.invalid", "/relative", "https://example.invalid/?x=1"]) {
+      expect(link(value)).toBeUndefined();
+    }
   });
 });

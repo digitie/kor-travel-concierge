@@ -245,7 +245,7 @@ async function smallTargets(page: Page) {
   });
 }
 
-const MOBILE_PAGES = ["/", "/collect", "/jobs", "/jobs/common-ui-run", "/review", "/review/1", "/status", "/settings", "/dagster", "/api-test"] as const;
+const MOBILE_PAGES = ["/", "/collect", "/jobs", "/jobs/common-ui-run", "/review", "/review/1", "/status", "/settings", "/ops?view=dagster", "/api-test"] as const;
 
 for (const width of [390, 320] as const) {
   test(`모바일 조작 요소는 44px 이상이다 ${width}`, async ({ browser }, info) => {

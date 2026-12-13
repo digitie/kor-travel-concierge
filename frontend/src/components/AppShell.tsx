@@ -52,7 +52,6 @@ const navGroups: readonly NavGroup[] = [
       { href: "/settings", label: "설정", icon: SettingsIcon },
       { href: "/status", label: "상태", icon: ActivityIcon },
       { href: "/ops", label: "운영 콘솔", icon: ActivityIcon },
-      { href: "/dagster", label: "Dagster", icon: ActivityIcon },
       { href: "/api-test", label: "API 테스트", icon: PlugIcon },
     ],
   },

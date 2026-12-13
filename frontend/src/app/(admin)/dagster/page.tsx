@@ -1,12 +1,6 @@
-import { AdminPageTitle } from "@kor-travel/ui/admin-shell";
+import { redirect } from "next/navigation";
 
-import { DagsterDashboard } from "@/components/DagsterDashboard";
-
+// 기존 즐겨찾기는 공용 콘솔로 보낸다. 별도의 화면이나 조회는 두지 않는다.
 export default function DagsterPage() {
-  return (
-    <>
-      <AdminPageTitle description="공용 실행 상태와 Concierge 수집 작업을 확인합니다." />
-      <DagsterDashboard />
-    </>
-  );
+  redirect("/ops?view=dagster");
 }

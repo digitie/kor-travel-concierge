@@ -1,98 +1,85 @@
 import { test, expect, login, fault, allowed, choose } from './live-ui-fixtures';
 import type { Page } from '@playwright/test';
-const summary = '/api/v1/admin/dagster/summary';
+const catalog = '/api/v1/admin/ops/dagster/catalog';
+const runs = '/api/v1/admin/ops/dagster/runs';
 const panel = (page: Page) => page.getByTestId('concierge-common-dagster');
 async function native(page: Page) {
-  const response = page.waitForResponse(r => new URL(r.url()).pathname === summary);
-  await login(page, '/dagster'); const body = await (await response).json();
-  expect(body.status).toBe('ok'); expect(body.snapshot.repositories).toHaveLength(1);
-  expect(body.snapshot.repositories[0].locationName).toBe('ktc.dagster.definitions');
-  await expect(page.getByLabel('실행 검색', { exact: true })).toBeVisible();
-  expect(body.snapshot.runs.length).toBeGreaterThan(0);
-  return body;
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === catalog);
+  const finished = page.waitForResponse(r => new URL(r.url()).pathname === runs && new URL(r.url()).searchParams.get('group') === 'finished');
+  await login(page, '/ops?view=dagster');
+  const body = await (await response).json();
+  expect(body.data.locations).toHaveLength(1);
+  expect(body.data.locations[0].name).toBe('ktc.dagster.definitions');
+  const items = (await (await finished).json()).data.items;
+  expect(items.length).toBeGreaterThan(0);
+  await expect(panel(page).getByRole('link', { name: 'Dagster 코드 위치' })).toBeVisible();
+  return items[0].run_id as string;
 }
 async function selected(page: Page, id: string) {
   await page.getByLabel('실행 검색', { exact: true }).fill(id);
-  await panel(page).getByRole('button', { name: new RegExp(`실행 상세: .*${id}`) }).click();
+  await panel(page).getByRole('link', { name: new RegExp(id) }).first().click();
   await expect(page.getByTestId('concierge-selected-run')).toContainText(id);
 }
-test('실제 native 실행 검색·선택·선택 해제와 코드 위치를 확인한다', async ({ page }) => {
-  const body = await native(page); const run = body.snapshot.runs[0];
-  await selected(page, run.runId);
-  await expect(page.getByTestId('concierge-selected-run')).toContainText(run.status);
-  await expect(page.getByTestId('concierge-selected-run').getByRole('link', { name: 'Dagster 실행 로그' })).toHaveAttribute('href', new RegExp(`/runs/${run.runId}$`));
-  await panel(page).getByRole('button', { name: new RegExp(`실행 상세: .*${run.runId}`) }).click();
+test('실제 실행 검색·선택·목록 복귀와 코드 위치를 확인한다', async ({ page }) => {
+  const id = await native(page);
+  await selected(page, id);
+  await expect(page.getByTestId('concierge-selected-run').getByRole('link', { name: 'Dagster 실행 로그' })).toHaveAttribute('href', new RegExp(`/runs/${id}$`));
+  await page.getByRole('link', { name: '실행 목록으로' }).click();
   await expect(page.getByTestId('concierge-selected-run')).toHaveCount(0);
   await page.getByLabel('실행 검색', { exact: true }).fill('e2e-no-such-native-run');
-  await expect(panel(page).getByText('검색 조건에 맞는 실행이 없습니다.')).toBeVisible();
+  await expect(panel(page).getByText('검색 조건에 맞는 실행이 없습니다.').first()).toBeVisible();
   await page.getByLabel('실행 검색', { exact: true }).fill('');
-  await expect(panel(page).getByRole('button', { name: /실행 상세:/ }).first()).toBeVisible();
+  await expect(panel(page).getByRole('link', { name: new RegExp(id) }).first()).toBeVisible();
+  await page.goto('/dagster');
+  await expect(page).toHaveURL(/\/ops\?view=dagster$/);
 });
 for (const mode of ['degraded', 'http500', 'invalid-json', 'timeout'] as const) {
   test(`Dagster 첫 조회 오류와 수동 복구 ${mode}`, async ({ page, observations }, info) => {
-    fault(info); allowed(observations, summary, 500); const pending: import('@playwright/test').Route[] = [];
-    await page.route(`**${summary}`, async route => {
+    fault(info); allowed(observations, catalog, 500); const pending: import('@playwright/test').Route[] = [];
+    await page.route(`**${catalog}`, async route => {
       if (mode === 'timeout') { pending.push(route); return; }
-      await route.fulfill(mode === 'degraded' ? { json: { status: 'degraded', snapshot: null } }
+      await route.fulfill(mode === 'degraded' ? { json: { data: null } }
         : mode === 'http500' ? { status: 500, json: { detail: 'E2E 장애' } }
         : { status: 200, contentType: 'application/json', body: '{invalid' });
     });
-    await login(page, '/dagster');
-    await expect(panel(page).getByRole('alert')).toContainText('Dagster 상태를 확인하지 못했습니다.', { timeout: 22_000 });
-    await expect(page.getByLabel('실행 검색', { exact: true })).toHaveCount(0);
-    await expect(page.getByTestId('concierge-selected-run')).toHaveCount(0);
-    await page.unroute(`**${summary}`); await Promise.allSettled(pending.map(r => r.abort()));
-    const response = page.waitForResponse(r => new URL(r.url()).pathname === summary && r.status() === 200);
-    await panel(page).getByRole('button', { name: '다시 시도', exact: true }).click();
-    expect((await (await response).json()).status).toBe('ok');
-    await expect(panel(page).getByRole('alert')).toHaveCount(0);
-    await expect(page.getByLabel('실행 검색', { exact: true })).toBeVisible();
+    await login(page, '/ops?view=dagster');
+    await expect(panel(page).getByRole('alert').filter({ hasText: 'Dagster 상태를 확인하지 못했습니다.' })).toBeVisible({ timeout: 22_000 });
+    await expect(panel(page).getByRole('link', { name: 'Dagster 코드 위치' })).toHaveCount(0);
+    await page.unroute(`**${catalog}`); await Promise.allSettled(pending.map(r => r.abort()));
+    await panel(page).getByRole('button', { name: '다시 시도', exact: true }).first().click();
+    await expect(panel(page).getByRole('link', { name: 'Dagster 코드 위치' })).toBeVisible();
   });
 }
-for (const status of [401, 403, 503]) {
+for (const status of [401, 403, 404, 503, 200]) {
   test(`정상 조회 뒤 ${status}의 민감 데이터 수명을 확인한다`, async ({ page, observations }, info) => {
-    fault(info); allowed(observations, summary, status);
-    const body = await native(page); const id = body.snapshot.runs[0].runId; await selected(page, id);
-    await page.route(`**${summary}`, r => r.fulfill({ status, json: {} }));
-    await panel(page).getByRole('button', { name: '새로고침', exact: true }).click();
-    await expect(panel(page).getByRole('alert')).toBeVisible();
-    if (status === 503) await expect(page.getByTestId('concierge-selected-run')).toContainText(id);
-    else {
+    fault(info);
+    const id = await native(page); await selected(page, id);
+    const detail = runs + '/' + id;
+    allowed(observations, detail, status);
+    await page.route(`**${detail}`, r => r.fulfill({ status, json: { data: { run: null } } }));
+    await page.getByRole('button', { name: '새로고침', exact: true }).first().click();
+    if (status === 503 || status === 200) {
+      await expect(page.getByRole('alert').filter({ hasText: '마지막 정상 조회' })).toBeVisible();
+      await expect(page.getByTestId('concierge-selected-run')).toContainText(id);
+    } else {
+      await expect(page.getByRole('alert').filter({ hasText: '관리자 권한' })).toBeVisible();
       await expect(page.getByTestId('concierge-selected-run')).toHaveCount(0);
-      await expect(page.getByLabel('실행 검색', { exact: true })).toHaveCount(0);
     }
-    await page.unroute(`**${summary}`);
-    await panel(page).getByRole('button', { name: '다시 시도', exact: true }).click();
-    await expect(panel(page).getByRole('alert')).toHaveCount(0);
-    if (status !== 503) await expect(page.getByTestId('concierge-selected-run')).toHaveCount(0);
-  });
-}
-for (const mode of ['publicUrl', 'runs']) {
-  test(`손상된 200 응답은 마지막 정상 Dagster 상태를 덮지 않는다 ${mode}`, async ({ page }, info) => {
-    fault(info); const actual = await native(page); const id = actual.snapshot.runs[0].runId; await selected(page, id);
-    const malformed = structuredClone(actual);
-    if (mode === 'publicUrl') { malformed.publicUrl = null; malformed.snapshot.runs = []; } else delete malformed.snapshot.runs;
-    await page.route(`**${summary}`, r => r.fulfill({ json: malformed }));
-    await panel(page).getByRole('button', { name: '새로고침', exact: true }).click();
-    await expect(panel(page).getByRole('alert')).toBeVisible();
+    await page.unroute(`**${detail}`);
+    await page.getByRole('button', { name: '다시 시도', exact: true }).first().click();
     await expect(page.getByTestId('concierge-selected-run')).toContainText(id);
-    await page.unroute(`**${summary}`);
-    await panel(page).getByRole('button', { name: '다시 시도', exact: true }).click();
-    await expect(panel(page).getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('alert').filter({ hasText: '마지막 정상 조회' })).toHaveCount(0);
   });
 }
-test('다음 snapshot에 없는 실행의 선택과 도메인 링크를 제거한다', async ({ page }, info) => {
-  fault(info); const body = await native(page); const run = body.snapshot.runs[0]; await selected(page, run.runId);
-  const next = structuredClone(body); next.snapshot.runs = next.snapshot.runs.filter((r: {runId: string}) => r.runId !== run.runId);
-  await page.route(`**${summary}`, r => r.fulfill({ json: next }));
-  await panel(page).getByRole('button', { name: '새로고침', exact: true }).click();
-  await expect(page.getByTestId('concierge-selected-run')).toHaveCount(0);
-});
-test('maintenance 실행의 domain 링크와 runtime 미확인 표시를 구분한다', async ({ page }, info) => {
-  fault(info); const body = await native(page); const next = structuredClone(body); const run = next.snapshot.runs[0];
-  run.domainRunId = null; run.maxRuntimeSeconds = null;
-  await page.route(`**${summary}`, r => r.fulfill({ json: next }));
-  await panel(page).getByRole('button', { name: '새로고침', exact: true }).click(); await selected(page, run.runId);
+test('유지보수 실행의 도메인 링크와 시간 상한 미확인 표시를 구분한다', async ({ page }, info) => {
+  fault(info); const id = await native(page);
+  await page.route(`**${runs}/${id}`, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.run.tags = {}; body.data.run.max_runtime_ms = null;
+    await route.fulfill({ response, json: body });
+  });
+  await selected(page, id);
   await expect(page.getByTestId('concierge-selected-run')).toContainText('시간 상한: 미확인');
   await expect(page.getByTestId('concierge-selected-run').getByRole('link', { name: /수집 작업/ })).toHaveCount(0);
 });
@@ -102,7 +89,7 @@ test('화면 이탈 때 Dagster 요청 signal을 취소하고 선택 영역을 �
     const original = window.fetch;
     (window as typeof window & { dagsterSignals: { id: number; reason: string | null }[] }).dagsterSignals = [];
     window.fetch = function(input, init) {
-      if (String(input).includes('/api/v1/admin/dagster/summary') && init?.signal) {
+      if (String(input).includes('/api/v1/admin/ops/dagster/catalog') && init?.signal) {
         const signals = (window as typeof window & { dagsterSignals: { id: number; reason: string | null }[] }).dagsterSignals;
         const record = { id: signals.length, reason: null as string | null }; signals.push(record);
         const signal = init.signal;
@@ -112,7 +99,7 @@ test('화면 이탈 때 Dagster 요청 signal을 취소하고 선택 영역을 �
     };
   });
   await native(page); let pending: import('@playwright/test').Route | undefined;
-  await page.route(`**${summary}`, r => { pending = r; });
+  await page.route(`**${catalog}`, r => { pending = r; });
   await panel(page).getByRole('button', { name: '새로고침', exact: true }).click();
   await expect.poll(() => !!pending).toBe(true);
   const held = await page.evaluate(() => (window as typeof window & { dagsterSignals: { id: number; reason: string | null }[] }).dagsterSignals.at(-1)!);

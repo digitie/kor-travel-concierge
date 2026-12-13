@@ -48,12 +48,12 @@ describe("adminRouteLayout", () => {
     expect(adminRouteLayout("/review").title).toBe("검수 큐");
     expect(adminRouteLayout("/review/3").title).toBe("검수 후보 상세");
     expect(adminRouteLayout("/place/7").title).toBe("장소 상세");
-    expect(adminRouteLayout("/dagster").title).toBe("Dagster 운영");
+    expect(adminRouteLayout("/ops").title).toBe("운영 콘솔");
     expect(adminRouteLayout("/unknown").title).toBe("");
   });
 
   it("지도·수집·검수 큐만 viewport 고정 작업 화면이다", () => {
-    const locked = ["/", "/collect", "/review", "/review/3", "/jobs", "/jobs/1", "/place/7", "/settings", "/status", "/dagster", "/api-test"]
+    const locked = ["/", "/collect", "/review", "/review/3", "/jobs", "/jobs/1", "/place/7", "/settings", "/status", "/ops", "/api-test"]
       .filter((path) => adminRouteLayout(path).viewportLocked);
     expect(locked).toEqual(["/", "/collect", "/review"]);
   });

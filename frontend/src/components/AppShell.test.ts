@@ -85,7 +85,7 @@ describe("Common AdminShell 이관", () => {
     expect(document.getElementById("main-content")?.tabIndex).toBe(-1);
     expect([...document.querySelectorAll('button')].some((node) => node.textContent === "새로고침")).toBe(true);
     const links = [...document.querySelectorAll('[data-slot="app-menu-link"]')];
-    expect(links.map((node) => node.getAttribute("href"))).toEqual(["/", "/collect", "/jobs", "/review", "/settings", "/status", "/ops", "/dagster", "/api-test"]);
+    expect(links.map((node) => node.getAttribute("href"))).toEqual(["/", "/collect", "/jobs", "/review", "/settings", "/status", "/ops", "/api-test"]);
     expect(links.filter((node) => node.getAttribute("aria-current") === "page").map((node) => node.getAttribute("href"))).toEqual(["/jobs"]);
   });
 

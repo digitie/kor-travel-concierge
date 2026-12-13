@@ -6,103 +6,134 @@ import {
 } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { Component, useState, type ReactNode } from "react";
 
-import { readOps } from "@/lib/ops-read";
+import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
 
 const runHref = (id: string) => "/ops?view=dagster&run=" + encodeURIComponent(id);
+const loadError = "Dagster 상태를 확인하지 못했습니다.";
+
+function useDagster<T>(path: string, kind: keyof typeof dagsterData, enabled = true) {
+  return useQuery({
+    queryKey: ["ops", "dagster", path],
+    queryFn: ({ signal }) => readDagster<T>(path, dagsterData[kind], signal),
+    enabled, retry: false, gcTime: 0, refetchInterval: 30_000,
+    throwOnError: (error) => error instanceof DagsterAccessError,
+  });
+}
+
+function Refresh({ failed, stale, refresh }: { failed: boolean; stale: boolean; refresh: () => void }) {
+  return <div className="space-y-2">
+    {failed && <p role="alert">{loadError} {stale && "마지막 정상 조회를 표시합니다."}</p>}
+    <button type="button" className="min-h-11 underline" onClick={refresh}>{failed ? "다시 시도" : "새로고침"}</button>
+  </div>;
+}
 
 function DagsterRun({ id }: { id: string }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [stepKey, setStepKey] = useState<string | null>(null);
-  const path = "/dagster/runs/" + encodeURIComponent(id);
+  const path = "runs/" + encodeURIComponent(id);
   const params = new URLSearchParams({ errors_only: String(errorsOnly) });
   if (cursor) params.set("cursor", cursor);
   if (stepKey) params.set("step_key", stepKey);
-  const run = useQuery({
-    queryKey: ["ops", path], queryFn: ({ signal }) => readOps<OpsRunDetail>(path, signal), retry: false,
-  });
-  const events = useQuery({
-    queryKey: ["ops", path, "events", errorsOnly, stepKey, cursor],
-    queryFn: ({ signal }) => readOps<{ items: OpsRunEvent[] }>(path + "/events?" + params, signal),
-    enabled: run.isSuccess,
-    retry: false,
-  });
-  const domainRun = run.data?.data.run.tags["concierge/crawl_run_id"];
+  const run = useDagster<OpsRunDetail>(path, "detail");
+  const events = useDagster<{ items: OpsRunEvent[] }>(path + "/events?" + params, "events", run.isSuccess);
+  const item = run.data?.data.run;
+  const domain = item?.tags["concierge/crawl_run_id"];
   return (
-    <>
-      {domainRun && <Link href={"/jobs/" + domainRun}>수집 작업 상세</Link>}
-      <RunDetail
-      data={run.data?.data ?? null} meta={run.data?.meta} loading={run.isLoading}
-      error={run.error?.message} onRetry={() => void run.refetch()} links={{ run: runHref }}
-      events={{
-        items: events.data?.data.items ?? [],
-        nextCursor: events.data?.meta.page?.next_cursor,
-        hasPrev: cursor !== null,
-        onFirst: () => setCursor(null),
-        onNext: setCursor,
-        errorsOnly,
-        onErrorsOnlyChange: (next) => { setErrorsOnly(next); setCursor(null); },
-        stepKey,
-        onStepKeyChange: (next) => { setStepKey(next); setCursor(null); },
-        loading: events.isLoading,
-        error: events.error?.message,
-        onRetry: () => void events.refetch(),
-      }}
-      />
-    </>
+    <div className="space-y-3">
+      <Link className="underline" href="/ops?view=dagster">실행 목록으로</Link>
+      <Refresh failed={run.isError} stale={!!item} refresh={() => void run.refetch()} />
+      {item && <section data-testid="concierge-selected-run" className="space-y-2 break-all">
+        <p>{item.run_id} · {item.status} · 시간 상한: {item.max_runtime_ms ? item.max_runtime_ms / 1000 + "초" : "미확인"}</p>
+        {run.data?.native && <a className="underline" href={run.data.native} target="_blank" rel="noreferrer">Dagster 실행 로그</a>}
+        {domain && /^[1-9]\d{0,9}$/.test(domain) && <p><Link className="underline" href={"/jobs/" + domain}>수집 작업 #{domain} 상세·중지·재시작</Link></p>}
+      </section>}
+      {(item || run.isLoading) && <RunDetail
+        data={run.data?.data ?? null} meta={run.data?.meta} loading={run.isLoading} links={{ run: runHref }}
+        events={{
+          items: events.data?.data.items ?? [], nextCursor: events.data?.meta.page?.next_cursor,
+          hasPrev: cursor !== null, onFirst: () => setCursor(null), onNext: setCursor, errorsOnly,
+          onErrorsOnlyChange: (next) => { setErrorsOnly(next); setCursor(null); },
+          stepKey, onStepKeyChange: (next) => { setStepKey(next); setCursor(null); },
+          loading: events.isLoading, error: events.isError ? loadError : undefined,
+          onRetry: () => void events.refetch(),
+        }}
+      />}
+    </div>
+  );
+}
+
+// 인증 만료 또는 접근 불가 응답이면 전체 패널을 내려 마지막 정상 결과와 조회 캐시를 함께 폐기한다.
+class AccessBoundary extends Component<{ children: ReactNode }> {
+  state = { denied: false };
+
+  static getDerivedStateFromError(error: unknown) {
+    if (!(error instanceof DagsterAccessError)) throw error;
+    return { denied: true };
+  }
+
+  render() {
+    return this.state.denied ? <div role="alert">관리자 권한과 실행의 존재 여부를 확인하세요.
+      <button type="button" className="ml-2 min-h-11 underline" onClick={() => this.setState({ denied: false })}>다시 시도</button>
+      <Link className="ml-2 underline" href="/ops?view=dagster">실행 목록으로</Link>
+    </div> : this.props.children;
+  }
+}
+
+function DagsterList() {
+  const [search, setSearch] = useState("");
+  const [group, setGroup] = useState("active");
+  const [cursor, setCursor] = useState<string | null>(null);
+  const catalog = useDagster<OpsDagsterCatalog>("catalog", "catalog");
+  const schedules = useDagster<OpsScheduleList>("schedules", "schedules");
+  const page = (key: string) => "runs?page_size=30&group=" + key +
+    (group === key && cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+  const active = useDagster<{ items: OpsRunListItem[] }>(page("active"), "runs");
+  const finished = useDagster<{ items: OpsRunListItem[] }>(page("finished"), "runs");
+  const queries = [catalog, schedules, active, finished];
+
+  const labels = new Map(catalog.data?.data.locations.flatMap(location =>
+    location.jobs.map(job => [job.job_key, job.label || job.name] as const)));
+  const term = search.trim().toLowerCase();
+  return (
+    <section data-testid="concierge-common-dagster" className="min-w-0 space-y-5">
+      <p>수집 결과·중지·재시작은 <Link className="underline" href="/jobs">작업 화면</Link>에서 확인합니다.</p>
+      <Refresh failed={queries.some(q => q.isError)} stale={queries.some(q => q.isError && !!q.data)}
+        refresh={() => queries.forEach(q => void q.refetch())} />
+      {catalog.data?.native && <a className="underline" href={catalog.data.native} target="_blank" rel="noreferrer">Dagster 코드 위치</a>}
+      <DagsterCatalog data={catalog.data?.data ?? null} meta={catalog.data?.meta}
+        loading={catalog.isLoading} links={{ run: runHref }} />
+      <label className="block">실행 검색
+        <input type="search" className="block min-h-11 w-full max-w-md rounded border p-2" placeholder="작업명, 상태, 실행 ID"
+          value={search} onChange={event => setSearch(event.target.value)} />
+      </label>
+      {([["active", "진행 중·대기", active], ["finished", "최근 종료", finished]] as const).map(([key, title, query]) => {
+        const matches = query.data?.data.items.filter(run =>
+          [run.run_id, run.job_key, labels.get(run.job_key), run.status].join(" ").toLowerCase().includes(term));
+        const next = query.data?.meta.page?.next_cursor;
+        return <section key={key} aria-label={title} className="space-y-2">
+          <h2 className="font-semibold">{title}</h2>
+          {query.isLoading && <p role="status">실행 목록을 불러오는 중입니다.</p>}
+          {matches?.length === 0 && <p>{term ? "검색 조건에 맞는 실행이 없습니다." : "실행이 없습니다."}</p>}
+          <ul className="space-y-1 break-all">
+            {matches?.map(run => <li key={run.run_id}>
+              <Link className="underline" href={runHref(run.run_id)}>
+                {labels.get(run.job_key) ?? run.job_key.split(":").at(-1)} · {run.status} · {run.run_id}
+              </Link>
+            </li>)}
+          </ul>
+          {group === key && cursor && <button type="button" className="min-h-11" onClick={() => setCursor(null)}>첫 페이지</button>}
+          {next && <button type="button" className="min-h-11" onClick={() => { setGroup(key); setCursor(next); }}>다음 페이지</button>}
+        </section>;
+      })}
+      <ScheduleBoard items={schedules.data?.data.items ?? null} meta={schedules.data?.meta}
+        loading={schedules.isLoading} links={{ run: runHref }} />
+    </section>
   );
 }
 
 export function OpsDagster({ runId }: { runId: string }) {
-  const [cursor, setCursor] = useState<string | null>(null);
-  const catalog = useQuery({
-    queryKey: ["ops", "dagster", "catalog"],
-    queryFn: ({ signal }) => readOps<OpsDagsterCatalog>("/dagster/catalog", signal),
-    enabled: !runId,
-    retry: false,
-  });
-  const schedules = useQuery({
-    queryKey: ["ops", "dagster", "schedules"],
-    queryFn: ({ signal }) => readOps<OpsScheduleList>("/dagster/schedules", signal),
-    enabled: !runId,
-    retry: false,
-  });
-  const runs = useQuery({
-    queryKey: ["ops", "dagster", "runs", cursor],
-    queryFn: ({ signal }) => readOps<{ items: OpsRunListItem[] }>(
-      "/dagster/runs?page_size=25" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""), signal,
-    ),
-    enabled: !runId,
-    retry: false,
-  });
-
-  if (runId) return <DagsterRun key={runId} id={runId} />;
-
-  const next = runs.data?.meta.page?.next_cursor;
-  return (
-    <div className="space-y-6">
-      <DagsterCatalog data={catalog.data?.data ?? null} meta={catalog.data?.meta}
-        loading={catalog.isLoading} error={catalog.error?.message} onRetry={() => void catalog.refetch()}
-        links={{ run: runHref }} />
-      <section className="space-y-2" aria-label="Dagster 실행 목록">
-        <h2 className="font-semibold">실행 목록</h2>
-        {runs.isLoading && <p role="status">실행 목록을 불러오는 중입니다.</p>}
-        {runs.isError && <p role="alert">{runs.error.message}</p>}
-        <ul className="space-y-1">
-          {runs.data?.data.items.map((run) => (
-            <li key={run.run_id}><Link className="underline" href={runHref(run.run_id)}>
-              {run.job_key.split(":").at(-1)} · {run.status} · {run.run_id}
-            </Link></li>
-          ))}
-        </ul>
-        {cursor && <button type="button" onClick={() => setCursor(null)}>첫 페이지</button>}
-        {next && <button type="button" onClick={() => setCursor(next)}>다음 페이지</button>}
-      </section>
-      <ScheduleBoard items={schedules.data?.data.items ?? null} meta={schedules.data?.meta}
-        loading={schedules.isLoading} error={schedules.error?.message} onRetry={() => void schedules.refetch()}
-        links={{ run: runHref }} />
-    </div>
-  );
+  return <AccessBoundary key={runId}>{runId ? <DagsterRun id={runId} /> : <DagsterList />}</AccessBoundary>;
 }

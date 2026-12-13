@@ -12,7 +12,7 @@ const auth = vi.hoisted(() => ({
   recordLoginFailure: vi.fn(),
   createSessionCookieValue: vi.fn(async () => "unit-session"),
   revokeSessionCookieValue: vi.fn(async () => undefined),
-  sanitizeLocalPath: vi.fn(() => "/dagster"),
+  sanitizeLocalPath: vi.fn(() => "/ops?view=dagster"),
   sessionCookieOptions: vi.fn(() => ({ httpOnly: true, path: "/", maxAge: 28800 })),
 }));
 vi.mock("@/lib/auth", () => ({ ...auth, SESSION_COOKIE_NAME: "ktc_ui_session" }));
@@ -23,7 +23,7 @@ import { POST as logout } from "@/app/api/auth/logout/route";
 function request() {
   return new NextRequest("http://localhost/api/auth/login", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: "unit-user", password: "unit-password", next: "/dagster" }),
+    body: JSON.stringify({ username: "unit-user", password: "unit-password", next: "/ops?view=dagster" }),
   });
 }
 describe("감사 HTTP 가용성과 인증 응답의 분리", () => {
