@@ -9,10 +9,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
 from kortravelcommon.ops.models import (
+    AlertState,
     LogLevel,
     LogSource,
+    OpsAlertDelivery,
     OpsCallRecord,
     OpsEnvelope,
+    OpsFailureAck,
+    OpsFailureList,
+    OpsFailureSignature,
     OpsInboundRequestRecord,
     OpsLogListData,
     OpsLogRecord,
@@ -70,6 +75,49 @@ TIMELINE = """
 """
 
 
+FAILURES = """
+    SELECT s.signature, s.state, s.kind, s.job_key, s.first_seen_at, s.last_seen_at,
+           s.count_total, s.last_run_id, s.sample_message, s.ack_by, s.ack_at, s.ack_memo, s.mute_until,
+           s.components ->> 'failure_reason' AS reason,
+           NULLIF(s.components ->> 'step_key_normalized', '') AS step_key,
+           NULLIF(s.components ->> 'root_error_class', '') AS error_class,
+           NULLIF(s.components ->> 'sqlstate', '') AS sqlstate,
+           NULLIF(s.components ->> 'upstream', '') AS upstream,
+           occurrences.count_24h, occurrences.job_keys,
+           delivery.channel, delivery.status AS delivery_status, delivery.error_code, delivery.delivery_at
+      FROM ops_console.ops_failure_signature AS s
+      CROSS JOIN LATERAL (
+          SELECT count(*) FILTER (WHERE o.at >= now() - interval '24 hours') AS count_24h,
+                 array_agg(DISTINCT o.job_key ORDER BY o.job_key) AS job_keys
+            FROM ops_console.ops_failure_occurrence AS o WHERE o.signature = s.signature
+      ) AS occurrences
+      LEFT JOIN LATERAL (
+          SELECT d.channel, d.status, d.error_code, COALESCE(d.sent_at, d.created_at) AS delivery_at
+            FROM ops_console.ops_alert_delivery AS d WHERE d.signature = s.signature
+            ORDER BY d.created_at DESC, d.run_id DESC LIMIT 1
+      ) AS delivery ON true
+"""
+
+
+def _failure_item(row) -> OpsFailureSignature:
+    return OpsFailureSignature(
+        signature=row["signature"], state=row["state"], job_keys=row["job_keys"] or [row["job_key"]],
+        reason=row["reason"], step_key=row["step_key"], error_class=row["error_class"],
+        sqlstate=row["sqlstate"], upstream=row["upstream"], first_seen_at=row["first_seen_at"],
+        last_seen_at=row["last_seen_at"], count_24h=row["count_24h"], count_total=row["count_total"],
+        last_run_id=row["last_run_id"], mute_until=row["mute_until"], allowed_actions=[],
+        sample_message=redact_text(row["sample_message"]) if row["sample_message"] else None,
+        ack=OpsFailureAck(
+            by=row["ack_by"], at=row["ack_at"],
+            memo=redact_text(row["ack_memo"]) if row["ack_memo"] else None,
+        ) if row["ack_by"] and row["ack_at"] else None,
+        delivery=OpsAlertDelivery(
+            channel=row["channel"], status=row["delivery_status"],
+            at=row["delivery_at"], error_code=row["error_code"],
+        ) if row["channel"] else None,
+    )
+
+
 def no_cache(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
@@ -119,6 +167,33 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
                 kind=kind, fingerprint=fingerprint, key=[last[time_col].isoformat(), last[id_col]]
             )
         return result[:size], OpsPageMeta(page_size=size, next_cursor=next_cursor)
+
+    @router.get("/failures", response_model=OpsEnvelope[OpsFailureList])
+    async def failures(
+        state: AlertState | None = None,
+        include_canceled: bool = False,
+        page_size: PAGE = 50,
+        cursor: CURSOR = None,
+    ):
+        started = monotonic()
+        filters = {"state": state, "include_canceled": include_canceled}
+        result, meta = await page(
+            FAILURES + """
+                WHERE (:include_canceled OR s.kind <> 'canceled_manual')
+                  AND (CAST(:state AS text) IS NULL OR s.state = :state)
+            """,
+            kind="failures", filters=filters, size=page_size, cursor=cursor,
+            time_col="last_seen_at", id_col="signature", params=filters,
+        )
+        return envelope(OpsFailureList(items=[_failure_item(row) for row in result]), started, page=meta)
+
+    @router.get("/failures/{signature}", response_model=OpsEnvelope[OpsFailureSignature])
+    async def failure_detail(signature: Annotated[str, Path(min_length=1, max_length=256)]):
+        started = monotonic()
+        result = await rows(engine, FAILURES + " WHERE s.signature = :signature", {"signature": signature})
+        if not result:
+            raise HTTPException(status_code=404, detail={"code": "FAILURE_NOT_FOUND"})
+        return envelope(_failure_item(result[0]), started)
 
     @router.get("/logs", response_model=OpsEnvelope[OpsLogListData])
     async def logs(

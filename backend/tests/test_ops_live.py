@@ -123,8 +123,10 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["ops_contract"] == 1
-    assert data["capabilities"] == ["logs", "calls", "dagster", "live"]
-    assert set(data["topics"]) == {"dagster.run", "dagster.step", "log.tail", "x.concierge.crawl_run"}
+    assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "live"]
+    assert set(data["topics"]) == {
+        "dagster.run", "dagster.step", "failure.signature", "log.tail", "x.concierge.crawl_run",
+    }
     assert data["actions"] == []
 
 
@@ -132,7 +134,7 @@ def test_live_routes_absent_when_disabled():
     app, _ = _app(_settings(KT_OPS_LIVE_ALLOWED_ORIGINS=""))
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         data = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["data"]
-        assert data["capabilities"] == ["logs", "calls", "dagster"] and data["topics"] == []
+        assert data["capabilities"] == ["logs", "calls", "dagster", "failures"] and data["topics"] == []
         assert client.get("/api/v1/admin/ops/live/events", headers=_admin_headers()).status_code == 404
 
 
@@ -349,6 +351,61 @@ async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
         timeline = client.get(prefix + f"/timeline/{request_id}", headers=_admin_headers()).json()
         assert [item["kind"] for item in timeline["data"]["items"]] == ["request", "call", "log", "log", "log"]
         assert timeline["meta"]["sources"][0]["name"] == "concierge"
+
+
+
+async def test_ops_failure_list_and_details_are_admin_scoped(ops_db):
+    from time import time
+
+    from kortravelcommon.ops.alert_delivery import claim_alerts, finish_alert
+    from kortravelcommon.ops.dagster_bridge import BridgeRun
+    from kortravelcommon.ops.failure_store import (
+        FailureObservation,
+        record_run_finished,
+    )
+    from kortravelcommon.ops.signature import FailureComponents
+
+    now = time()
+    location, job = "kor_travel_concierge", "queue_sync"
+    reason = FailureObservation(
+        FailureComponents(location, job, "STEP_FAILURE", "check", "RuntimeError"),
+        "token=fake-failure-value",
+    )
+    cfg = ops_console.LEDGER
+    async with ops_db.begin() as conn:
+        await record_run_finished(
+            conn, cfg, BridgeRun("failed", location, job, "FAILURE", now - 1, now - 2, now - 1),
+            failure=reason, alerts_enabled=True,
+        )
+        await record_run_finished(
+            conn, cfg, BridgeRun("canceled", location, job, "CANCELED", now, now - 1, now),
+        )
+    async with ops_db.begin() as conn:
+        [alert] = await claim_alerts(conn, cfg)
+    async with ops_db.begin() as conn:
+        assert await finish_alert(conn, cfg, alert, error_code=None)
+
+    app, _ = _app(_settings())
+    path = "/api/v1/admin/ops/failures"
+    headers = _admin_headers()
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.get(path).status_code == 403
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert "fake-failure-value" not in response.text
+        [item] = response.json()["data"]["items"]
+        assert item["job_keys"] == [f"{location}:{job}"]
+        assert item["step_key"] == "check" and item["delivery"]["status"] == "sent"
+        assert item["count_24h"] == item["count_total"] == 1
+        assert item["allowed_actions"] == []
+        assert client.get(path + "/" + item["signature"], headers=headers).json()["data"] == item
+        assert client.get(path + "/v1:missing", headers=headers).status_code == 404
+        first = client.get(path, params={"include_canceled": True, "page_size": 1}, headers=headers).json()
+        assert first["data"]["items"][0]["signature"].startswith("CANCELED:manual:")
+        cursor = first["meta"]["page"]["next_cursor"]
+        second = client.get(path, params={"include_canceled": True, "cursor": cursor}, headers=headers)
+        assert second.json()["data"]["items"] == [item]
+        assert client.get(path, params={"cursor": cursor}, headers=headers).status_code == 422
 
 
 def test_ops_dagster_filters_location_and_validates_cursor(monkeypatch):

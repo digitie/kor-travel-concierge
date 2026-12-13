@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 const CRAWL_RUN_TOPIC = "x.concierge.crawl_run";
+const FAILURE_TOPIC = "failure.signature";
 // 작업 상태가 바뀌면 다시 읽는 질의(작업 큐 상태·목록·상세·영상 통계·수집 대상).
 const RUN_QUERY_ROOTS = new Set(["run-queue", "runs", "run", "run-video-stats", "job-videos", "job-places", "source-targets"]);
 // 이벤트가 몰리면 재조회를 한 번으로 묶는다.
@@ -17,19 +18,19 @@ const SNAPSHOT_RETRY_MS = [1_000, 5_000, 15_000, 60_000];
 type LiveStatus = { state: OpsLiveState; lastEventAt: number | null } | null;
 const OpsLiveStatusContext = createContext<LiveStatus>(null);
 
-type Snapshot = { since: string; ledgerId: string | null };
+type Snapshot = { since: string; ledgerId: string | null; topics: string[] };
 
 /** 실시간 구독 시작점. live가 꺼져 있으면 `"disabled"`, 일시 실패는 예외(다시 시도한다). */
 async function fetchSnapshot(): Promise<Snapshot | "disabled"> {
   const response = await fetch("/api/v1/admin/ops/capabilities", { cache: "no-store" });
   if (!response.ok) throw new Error(`capabilities ${response.status}`);
   const body = (await response.json()) as {
-    data?: { capabilities?: string[] };
+    data?: { capabilities?: string[]; topics?: string[] };
     meta?: { live_cursor?: string; ledger_id?: string };
   };
   if (!body.data?.capabilities?.includes("live")) return "disabled";
   if (!body.meta?.live_cursor) throw new Error("live_cursor 없음");
-  return { since: body.meta.live_cursor, ledgerId: body.meta.ledger_id ?? null };
+  return { since: body.meta.live_cursor, ledgerId: body.meta.ledger_id ?? null, topics: body.data.topics ?? [] };
 }
 
 async function fetchTicket(): Promise<string> {
@@ -92,11 +93,18 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
     }, INVALIDATE_DEBOUNCE_MS);
   }, [queryClient]);
 
-  // 시작점을 처음 받으면 그 이전의 변화를 놓치지 않게 작업 질의를 한 번 다시 읽는다.
+  const invalidateFailures = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["ops", "failures"] });
+  }, [queryClient]);
+
+  // 처음 연결하거나 원장이 바뀌면 새 시작점과 REST 목록 사이의 변화도 읽는다.
   const startedAt = snapshotQuery.dataUpdatedAt;
   useEffect(() => {
-    if (initial) invalidateRuns();
-  }, [initial, startedAt, invalidateRuns]);
+    if (initial) {
+      invalidateRuns();
+      invalidateFailures();
+    }
+  }, [initial, startedAt, invalidateRuns, invalidateFailures]);
 
   useEffect(() => {
     alive.current = true;
@@ -108,7 +116,14 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
   }, []);
 
   const subs = useMemo<OpsLiveSubscription[]>(
-    () => (initial ? [{ name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since: initial.since, ledgerId: initial.ledgerId }] : []),
+    () => {
+      if (!initial) return [];
+      const { since, ledgerId } = initial;
+      return [
+        { name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since, ledgerId },
+        ...(initial.topics.includes(FAILURE_TOPIC) ? [{ name: "failures", topic: FAILURE_TOPIC, since, ledgerId }] : []),
+      ];
+    },
     [initial],
   );
 
@@ -120,6 +135,7 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
     poll,
     onEvent: (_name, event) => {
       if (event.topic === CRAWL_RUN_TOPIC) invalidateRuns();
+      if (event.topic === FAILURE_TOPIC) invalidateFailures();
     },
     onReset: (_name, reason, resume) => {
       // 구독 자체가 거절됐다(`error:*`) — 다시 붙어도 같으니 멈추고 기존 polling에 맡긴다.
@@ -136,6 +152,7 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
         }
         resume(next.since, next.ledgerId);
         invalidateRuns();
+        invalidateFailures();
       });
     },
   });

@@ -1,4 +1,8 @@
-# 현재 Common 운영 콘솔 산출물 정본(ui 0.2.12)
+# 현재 Common 운영 콘솔 산출물 정본(ui 0.2.13)
+
+UI 0.2.13과 tokens 0.1.14는 [Common #132](https://github.com/digitie/kor-travel-common/pull/132) 병합 커밋 `2f97e5c83303a81417ac92a24909dafb78a5e1d3`의 main CI 산출물 16646692243 원본이다. ZIP과 패키지의 SHA-256, SRI를 [동결 기록](https://github.com/digitie/kor-travel-common/blob/cd7568d3daeece54ea9964e6bbd5914428e6735a/docs/evidence/releases/ops-console-ui-0.2.13-catalog.md)과 카탈로그에 대조했다. Python은 [0.1.0.dev11](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev11)을 사용한다.
+
+## 이전 Common 운영 콘솔 산출물 정본(ui 0.2.12)
 
 UI 0.2.12와 tokens 0.1.13은 [Common f874eaf](https://github.com/digitie/kor-travel-common/commit/f874eaff1dcfaf83de19c7a1f7668450ad0258bf)의 main CI artifact 16625253641 원본이다. Python [0.1.0.dev10](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev10)도 같은 소스다.
 

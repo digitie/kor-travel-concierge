@@ -28,11 +28,23 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from kortravelcommon.ops.dagster_bridge import DagsterBridge, DagsterGraphQL
+from kortravelcommon.ops.alert_delivery import (
+    TelegramAlerter,
+    claim_alerts,
+    finish_alert,
+)
+from kortravelcommon.ops.dagster_bridge import BridgeRun, DagsterBridge, DagsterGraphQL
 from kortravelcommon.ops.events import read_live_cursor, read_watermark
-from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, Principal, app_topic, build_live_router
+from kortravelcommon.ops.failure_store import record_run_finished
+from kortravelcommon.ops.live import (
+    DEFAULT_TOPICS,
+    LiveHub,
+    Principal,
+    app_topic,
+    build_live_router,
+)
 from kortravelcommon.ops.request_id import current_request_id
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from ktc.api.ops_dagster import build_dagster_router
@@ -49,7 +61,7 @@ ADMIN_SCOPES = frozenset({"ops:read", "ops:logs", "ops:metrics"})
 CRAWL_RUN_TOPIC = app_topic(
     ops_console.APP_NAME, "crawl_run", durable=True, filter_keys=("job_type", "state", "lane")
 )
-_PRODUCED = ("dagster.run", "dagster.step", "log.tail")
+_PRODUCED = ("dagster.run", "dagster.step", "failure.signature", "log.tail")
 TOPICS = (*(spec for spec in DEFAULT_TOPICS if spec.name in _PRODUCED), CRAWL_RUN_TOPIC)
 
 _log = logging.getLogger("ktc.ops")
@@ -166,12 +178,14 @@ class OpsRuntime:
         self._bridge: DagsterBridge | None = None
         self._stop = asyncio.Event()
         self._bridge_task: asyncio.Task[None] | None = None
+        self._alert_task: asyncio.Task[None] | None = None
+        self._alerter: TelegramAlerter | None = None
         self._leader_engine: AsyncEngine | None = None
         self._http: httpx.AsyncClient | None = None
         self.dagster_http = httpx.AsyncClient(timeout=10, trust_env=False)
 
     def capabilities(self) -> list[str]:
-        return ["logs", "calls", "dagster", *(["live"] if self.live else [])]
+        return ["logs", "calls", "dagster", "failures", *(["live"] if self.live else [])]
 
     def topics(self) -> list[str]:
         return [spec.name for spec in TOPICS] if self.live else []
@@ -185,19 +199,61 @@ class OpsRuntime:
         self._http = httpx.AsyncClient(timeout=10, trust_env=False)
         # leader 잠금은 세션 advisory lock이라 pool로 돌아가지 않는 전용 연결(NullPool)이어야 한다(§6.1).
         self._leader_engine = _engine(self.settings, poolclass=NullPool)
+        try:
+            self._alerter = TelegramAlerter(
+                self._http,
+                app=self.settings.KT_OPS_APP,
+                bot_key=self.settings.KT_OPS_TELEGRAM_BOT_TOKEN.get_secret_value(),
+                chat_id=self.settings.KT_OPS_TELEGRAM_CHAT_ID.get_secret_value(),
+            )
+        except ValueError:
+            _log.error("운영 경보 설정 형식이 올바르지 않습니다.")
         self._bridge = bridge = DagsterBridge(
             engine=self.engine,
             leader_engine=self._leader_engine,
             cfg=ops_console.LEDGER,
             graphql=DagsterGraphQL(self._http, base + "/graphql"),
             code_locations=[self.settings.KTC_DAGSTER_LOCATION],
+            on_run_finished=self._record_run_finished,
+            failure_app_prefixes=("ktc",),
             hub=self.hub,
             leader_id=f"concierge-api-{time.monotonic_ns() % 10**9}",
         )
         self._bridge_task = asyncio.create_task(bridge.run(self._stop), name="ktc-ops-bridge")
+        if self._alerter is not None and self._alerter.enabled:
+            self._alert_task = asyncio.create_task(self._deliver_alerts(self._alerter), name="ktc-ops-alerts")
+
+    async def _record_run_finished(self, conn: AsyncConnection, run: BridgeRun) -> None:
+        details = run.terminal_details
+        await record_run_finished(
+            conn, ops_console.LEDGER, run,
+            failure=details.failure if details else None,
+            trigger_kind=details.trigger_kind if details else "manual",
+            trigger_name=details.trigger_name if details else None,
+            alerts_enabled=self._alerter is not None and self._alerter.enabled,
+        )
+
+    async def _deliver_alerts(self, alerter: TelegramAlerter) -> None:
+        while not self._stop.is_set():
+            try:
+                async with self.engine.begin() as conn:
+                    batch = await claim_alerts(conn, ops_console.LEDGER)
+                for alert in batch:
+                    if self._stop.is_set():
+                        break
+                    result = await alerter.send(alert)
+                    async with self.engine.begin() as conn:
+                        await finish_alert(conn, ops_console.LEDGER, alert, error_code=result)
+            except Exception as exc:  # noqa: BLE001 - 실패한 예약은 lease 뒤 다시 처리한다
+                _log.warning("운영 경보 전달 주기 실패(%s)", type(exc).__name__)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stop.wait(), timeout=5)
 
     async def stop(self) -> None:
         self._stop.set()
+        if self._alert_task is not None:
+            self._alert_task.cancel()
+            await asyncio.gather(self._alert_task, return_exceptions=True)
         if self._bridge_task is not None:
             try:
                 await asyncio.wait_for(self._bridge_task, timeout=5)

@@ -144,6 +144,22 @@ test('WebSocket을 사용할 수 없으면 운영 이벤트 조회로 전환한�
   const subs = new URL(response.url()).searchParams.get('subs');
   expect(subs).toBeTruthy();
   const subscriptions = JSON.parse(Buffer.from(subs!, 'base64url').toString()) as Subscribe[];
-  expect(subscriptions).toEqual([expect.objectContaining({ topic, since: expect.stringMatching(/^\d+$/) })]);
+  expect(subscriptions.map(sub => sub.topic).sort()).toEqual(['failure.signature', topic]);
+  for (const sub of subscriptions) expect(sub.since).toMatch(/^\d+$/);
   await expect(page.locator('[data-slot="ops-live-badge"][data-state="polling"]').first()).toBeVisible();
+});
+
+test('운영 실패 알림 목록과 취소 필터가 실제 서버에 연결된다', async ({ page }) => {
+  const path = '/api/v1/admin/ops/failures';
+  await login(page, '/ops?view=failures');
+  const inbox = page.locator('[data-slot="failure-inbox"]');
+  await expect(inbox).toBeVisible();
+  const response = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === path && url.searchParams.get('include_canceled') === 'true';
+  });
+  await inbox.getByRole('switch', { name: /취소/ }).click();
+  const result = await response;
+  expect(result.status()).toBe(200);
+  expect(Array.isArray((await result.json()).data.items)).toBe(true);
 });
