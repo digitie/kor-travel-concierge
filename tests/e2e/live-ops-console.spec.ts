@@ -163,3 +163,36 @@ test('운영 실패 알림 목록과 취소 필터가 실제 서버에 연결된
   expect(result.status()).toBe(200);
   expect(Array.isArray((await result.json()).data.items)).toBe(true);
 });
+
+test('운영 자원 화면이 호스트 압력과 디스크, DB 및 실행 대기열을 표시한다', async ({ page }) => {
+  await login(page, '/ops');
+  const pending = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/admin/ops/resources');
+  await page.getByRole('navigation', { name: '운영 콘솔' }).getByRole('link', { name: '자원' }).click();
+  const result = await pending;
+  expect(result.status()).toBe(200);
+  const { data, meta } = await result.json();
+  const board = page.locator('[data-slot="resource-board"]');
+  const prom = meta.sources.find((source: { name: string }) => source.name === 'prometheus');
+  expect(data.hosts.map((row: { host: string }) => row.host).sort()).toEqual(['n150', 'odroid']);
+  await expect(board.locator('[data-slot="resource-host"]')).toHaveCount(2);
+  for (const host of data.hosts) {
+    const section = board.locator('[data-slot="resource-host"]').filter({ hasText: host.host });
+    if (host.psi?.io_full_pct_2m == null) {
+      expect(prom).toMatchObject({ status: 'stale', reason: 'INCOMPLETE_SAMPLES' });
+      await expect(section.getByText('자원 대기율(PSI) 확인 불가')).toBeVisible();
+    } else {
+      expect(host.psi.io_full_pct_2m).toBeGreaterThanOrEqual(0);
+      expect(host.psi.io_full_pct_2m).toBeLessThanOrEqual(100);
+    }
+    expect(host.disks[0].total_bytes).toBeGreaterThan(0);
+  }
+  expect(data.containers).toHaveLength(6);
+  if (data.containers.every((item: { sampled: boolean }) => !item.sampled)) {
+    expect(prom).toMatchObject({ status: 'stale', reason: 'INCOMPLETE_SAMPLES' });
+    await expect(board.getByText('앱별 표본 확인 불가')).toBeVisible();
+  }
+  expect(data.db.size_bytes).toBeGreaterThan(0);
+  expect(data.run_queue).toMatchObject({ counts_scope: 'instance', limit_scope: 'instance' });
+  await expect(board.getByRole('heading', { name: 'PostgreSQL' })).toBeVisible();
+  await expect(board.getByRole('heading', { name: 'Dagster 실행 대기열' })).toBeVisible();
+});

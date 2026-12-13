@@ -38,6 +38,7 @@ const ADMIN_ROUTES: readonly { path: string; nested?: boolean; title: string; vi
   { path: "/settings", title: "설정" },
   { path: "/status", title: "상태" },
   { path: "/ops", title: "운영 콘솔" },
+  { path: "/ops/resources", title: "운영 자원" },
   { path: "/ops/x/jobs", title: "수집 작업 큐" },
   { path: "/api-test", title: "API 테스트" },
 ];

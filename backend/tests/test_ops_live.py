@@ -123,7 +123,7 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["ops_contract"] == 1
-    assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "live"]
+    assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources", "live"]
     assert set(data["topics"]) == {
         "dagster.run", "dagster.step", "failure.signature", "log.tail", "x.concierge.crawl_run",
     }
@@ -134,7 +134,7 @@ def test_live_routes_absent_when_disabled():
     app, _ = _app(_settings(KT_OPS_LIVE_ALLOWED_ORIGINS=""))
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         data = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["data"]
-        assert data["capabilities"] == ["logs", "calls", "dagster", "failures"] and data["topics"] == []
+        assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources"] and data["topics"] == []
         assert client.get("/api/v1/admin/ops/live/events", headers=_admin_headers()).status_code == 404
 
 
@@ -494,3 +494,83 @@ async def test_timeline_reports_missing_geo_even_when_call_outside_page(ops_db):
         local = client.get(path, params={"local_only": "true"}, headers=_admin_headers()).json()
         assert local["data"] == result["data"]
         assert [s["name"] for s in local["meta"]["sources"]] == ["concierge"]
+
+
+def test_resource_sources_are_independent_and_admin_only(monkeypatch):
+    import httpx
+    from kortravelcommon.ops import resource_snapshot
+
+    requests = []
+
+    def reply(request):
+        requests.append(request.url.host)
+        if request.url.host == "metrics.invalid":
+            return httpx.Response(503, text="private-upstream-response")
+        assert request.url.host == "dagster.invalid"
+        assert b"KtOpsResources" in request.content
+        return httpx.Response(200, json={"data": {
+            "instance": {
+                "concurrencyLimits": [{"concurrencyKey": "worker", "limit": 3,
+                                       "activeSlotCount": 1, "pendingStepCount": 2}],
+                "runQueueConfig": {"maxConcurrentRuns": -1},
+            },
+            "queued": {"count": 0}, "active": {"count": 2},
+        }})
+
+    async def unavailable(_engine):
+        raise RuntimeError("private-database-details")
+
+    monkeypatch.setattr(resource_snapshot, "read_database", unavailable)
+    settings = _settings(KT_OPS_PROMETHEUS_URL="http://metrics.invalid",
+                         KTC_DAGSTER_URL="http://dagster.invalid")
+    runtime = ops_api.OpsRuntime(settings)
+    runtime.dagster_http = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    app = FastAPI()
+    app.include_router(ops_api.build_router(runtime))
+    app.dependency_overrides[get_settings] = lambda: settings
+    path = "/api/v1/admin/ops/resources"
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.get(path).status_code == 403
+        assert not requests
+        response = client.get(path, headers=_admin_headers(), params={"url": "http://ignored.invalid"})
+    assert sorted(requests) == ["dagster.invalid", "metrics.invalid"]
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "private-" not in response.text and ".invalid" not in response.text
+    body = response.json()
+    assert {s["name"]: s["status"] for s in body["meta"]["sources"]} == {
+        "dagster": "ok", "prometheus": "unavailable", "postgres": "unavailable",
+    }
+    assert body["data"]["db"] is None and body["data"]["hosts"] is None
+    queue = body["data"]["run_queue"]
+    assert queue["queued"] == 0 and queue["in_progress"] == 2 and queue["max_concurrent"] is None
+    assert queue["counts_scope"] == queue["limit_scope"] == "instance"
+    pool, = body["data"]["concurrency"]
+    assert (pool["scope"], pool["kind"], pool["key"]) == ("instance", "pool", "worker")
+    assert (pool["slots"], pool["active"], pool["pending_steps"]) == (3, 1, 2)
+
+
+async def test_resource_database_excludes_sql_and_untrusted_application_names(engine):
+    from kortravelcommon.ops.resource_snapshot import read_database
+
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("CREATE SCHEMA ops_monitor")
+        await conn.exec_driver_sql("""
+            CREATE FUNCTION ops_monitor.db_activity() RETURNS TABLE (
+                pid integer, xact_start timestamptz, state text, application_name text,
+                query_id bigint, query_excerpt text, wait_event_type text
+            ) LANGUAGE sql AS $$
+                VALUES (1, now() - interval '70 seconds', 'active', 'untrusted-input', 11::bigint, 'sensitive', 'Lock'),
+                       (2, now(), 'active', 'short', 12::bigint, 'sensitive', 'Lock'),
+                       (3, now() - interval '80 seconds', 'active', 'dagster-run:deadbeef', 13::bigint, 'sensitive', 'IO')
+            $$
+        """)
+    try:
+        result = await read_database(engine)
+        assert result.lock_waits == 2 and result.size_bytes > 0
+        assert [t.pid for t in result.long_transactions] == [3, 1]
+        assert [t.application_name for t in result.long_transactions] == ["dagster-run:deadbeef", None]
+        assert "sensitive" not in result.model_dump_json()
+    finally:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("DROP SCHEMA ops_monitor CASCADE")
