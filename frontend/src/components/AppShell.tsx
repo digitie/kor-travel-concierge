@@ -8,13 +8,14 @@ import {
   LogOutIcon, MapIcon, PlugIcon, SettingsIcon, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { JobStatusLink } from "@/components/JobStatusLink";
 import { OpsLiveIndicator } from "@/components/OpsLive";
 import { Button } from "@/components/ui/button";
 import { adminRouteLayout, pickActiveNavHref } from "@/lib/nav";
+import { currentOpsPage, opsGroups } from "@/lib/ops-menu";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -36,7 +37,7 @@ const navGroups: readonly NavGroup[] = [
     items: [{ href: "/", label: "결과", icon: MapIcon }],
   },
   {
-    label: "수집 파이프라인",
+    label: "영상 수집",
     items: [
       { href: "/collect", label: "수집", icon: DownloadCloudIcon },
       { href: "/jobs", label: "작업", icon: ListChecksIcon },
@@ -51,7 +52,6 @@ const navGroups: readonly NavGroup[] = [
     items: [
       { href: "/settings", label: "설정", icon: SettingsIcon },
       { href: "/status", label: "상태", icon: ActivityIcon },
-      { href: "/ops", label: "운영 콘솔", icon: ActivityIcon },
       { href: "/api-test", label: "API 테스트", icon: PlugIcon },
     ],
   },
@@ -126,6 +126,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const search = useSearchParams();
+  const ops = currentOpsPage(pathname + "?" + search.toString());
   const activeHref = pickActiveNavHref(pathname, navItems.map((item) => item.href));
   const activeGroup = navGroups.find((group) => group.items.some((item) => item.href === activeHref));
   const route = adminRouteLayout(pathname);
@@ -139,11 +141,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <AdminShell
-      area={activeGroup?.label ?? "운영"}
-      title={route.title}
+      area={ops.group?.label ?? activeGroup?.label ?? "운영"}
+      title={ops.title ?? route.title}
       brand={(slot) => <ShellBrand {...slot} />}
       railFooter={(slot) => <ShellFooter {...slot} logout={logout} />}
-      navigationKey={pathname}
+      navigationKey={ops.id ?? pathname}
       collapsedStorageKey={SIDEBAR_COLLAPSED_KEY}
       mainId={MAIN_CONTENT_ID}
       labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기", menu: "주요 메뉴" }}
@@ -156,17 +158,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           <AppMenu
             label="주요 메뉴"
             pathname={pathname}
-            activeItemId={activeHref}
+            activeItemId={ops.id ?? activeHref}
+            selection="solid"
             linkComponent={MenuLink}
             testId="concierge-common-menu"
-            groups={navGroups.map((group) => ({
+            groups={[...navGroups.map((group) => ({
               id: group.label,
               label: group.label,
               items: group.items.map((item) => ({
                 id: item.href, href: item.href, label: item.label, exact: item.href === "/",
                 icon: <item.icon className="size-4" />,
               })),
-            }))}
+            })), ...opsGroups]}
           />
         </div>
       }

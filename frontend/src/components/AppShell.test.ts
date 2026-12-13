@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   pathname: "/jobs/one", replace: vi.fn(), refresh: vi.fn(), clear: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => state.pathname,
   useRouter: () => ({ replace: state.replace, refresh: state.refresh }),
 }));
@@ -76,16 +77,18 @@ afterEach(async () => {
 });
 
 describe("Common AdminShell 이관", () => {
-  it("단일 제목/본문/동작과 기존8개 경로·중첩 작업 활성 판정을 유지한다", async () => {
+  it("단일 제목/본문/동작과 공용 경로·중첩 작업 활성 판정을 유지한다", async () => {
     await render();
-    expect([...document.querySelectorAll("h1")].map((node) => node.textContent)).toEqual(["수집 파이프라인 - 작업 상세"]);
+    expect([...document.querySelectorAll("h1")].map((node) => node.textContent)).toEqual(["영상 수집 - 작업 상세"]);
     expect(document.querySelector('[data-slot="admin-shell-description"]')?.textContent).toBe("진행 중인 수집");
     expect(document.querySelectorAll('[data-slot="admin-shell-header"]')).toHaveLength(1);
     expect(document.getElementById("main-content")?.textContent).toBe("기존 본문");
     expect(document.getElementById("main-content")?.tabIndex).toBe(-1);
     expect([...document.querySelectorAll('button')].some((node) => node.textContent === "새로고침")).toBe(true);
     const links = [...document.querySelectorAll('[data-slot="app-menu-link"]')];
-    expect(links.map((node) => node.getAttribute("href"))).toEqual(["/", "/collect", "/jobs", "/review", "/settings", "/status", "/ops", "/api-test"]);
+    expect(links.map((node) => node.getAttribute("href"))).toEqual(["/", "/collect", "/jobs", "/review", "/settings", "/status", "/api-test",
+      "/ops/overview", "/ops?view=dagster", "/ops?view=failures", "/ops?view=schedules",
+      "/ops/resources", "/ops?view=calls", "/ops", "/ops/x/jobs"]);
     expect(links.filter((node) => node.getAttribute("aria-current") === "page").map((node) => node.getAttribute("href"))).toEqual(["/jobs"]);
   });
 

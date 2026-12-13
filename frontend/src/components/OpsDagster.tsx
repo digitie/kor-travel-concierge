@@ -87,12 +87,11 @@ function DagsterList() {
   const [group, setGroup] = useState("active");
   const [cursor, setCursor] = useState<string | null>(null);
   const catalog = useDagster<OpsDagsterCatalog>("catalog", "catalog");
-  const schedules = useDagster<OpsScheduleList>("schedules", "schedules");
   const page = (key: string) => "runs?page_size=30&group=" + key +
     (group === key && cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
   const active = useDagster<{ items: OpsRunListItem[] }>(page("active"), "runs");
   const finished = useDagster<{ items: OpsRunListItem[] }>(page("finished"), "runs");
-  const queries = [catalog, schedules, active, finished];
+  const queries = [catalog, active, finished];
 
   const labels = new Map(catalog.data?.data.locations.flatMap(location =>
     location.jobs.map(job => [job.job_key, job.label || job.name] as const)));
@@ -128,12 +127,22 @@ function DagsterList() {
           {next && <button type="button" className="min-h-11" onClick={() => { setGroup(key); setCursor(next); }}>다음 페이지</button>}
         </section>;
       })}
-      <ScheduleBoard items={schedules.data?.data.items ?? null} meta={schedules.data?.meta}
-        loading={schedules.isLoading} links={{ run: runHref }} />
+      <Link href="/ops?view=schedules" className="underline">스케줄·센서</Link>
     </section>
   );
 }
 
-export function OpsDagster({ runId }: { runId: string }) {
-  return <AccessBoundary key={runId}>{runId ? <DagsterRun id={runId} /> : <DagsterList />}</AccessBoundary>;
+function Schedules() {
+  const schedules = useDagster<OpsScheduleList>("schedules", "schedules");
+  return <>
+    <Refresh failed={schedules.isError} stale={!!schedules.data} refresh={() => void schedules.refetch()} />
+    <ScheduleBoard items={schedules.data?.data.items ?? null} meta={schedules.data?.meta}
+      loading={schedules.isLoading} links={{ run: runHref }} />
+  </>;
+}
+
+export function OpsDagster({ runId, schedulesOnly }: { runId: string; schedulesOnly?: boolean }) {
+  return <AccessBoundary key={schedulesOnly ? "schedules" : runId}>
+    {schedulesOnly ? <Schedules /> : runId ? <DagsterRun id={runId} /> : <DagsterList />}
+  </AccessBoundary>;
 }
