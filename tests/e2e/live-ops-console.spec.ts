@@ -223,5 +223,9 @@ for (const width of [320, 390, 1440]) {
     await page.locator('[data-slot="app-menu-link"][href="/ops?view=schedules"]:visible').click();
     await expect(page.getByRole('dialog', { name: '주요 메뉴' })).toHaveCount(0);
     await expect(page).toHaveURL(/view=schedules$/);
+    await page.goto("/ops?view=dagster");
+    await expect(page.getByTestId("concierge-common-dagster")).toBeVisible();
+    await expect(page.locator('[data-slot="dagster-catalog-location"]').first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
