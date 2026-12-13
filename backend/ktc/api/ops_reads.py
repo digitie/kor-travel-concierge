@@ -58,6 +58,11 @@ LOGS = {
                   FROM ops_console.ops_request_log""",
 }
 TIMELINE = """
+    SELECT entries.*, (NOT :local_only AND EXISTS (
+        SELECT 1 FROM ops_console.ops_call_log
+        WHERE request_id = :rid AND direction = 'outbound' AND target = 'kor-travel-geo'
+    )) AS called_geo
+    FROM (
     (SELECT at, 'request' AS kind, request_log_id AS tie, request_id AS ref,
             concat_ws(' ', method, route, status) AS summary,
             CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING' ELSE 'INFO' END AS level
@@ -72,6 +77,7 @@ TIMELINE = """
     (SELECT created_at, 'action', id::text, action_id::text, concat_ws(' ', action, result), NULL
        FROM ops_console.ops_action WHERE request_id = :rid ORDER BY created_at, id::text LIMIT 200)
     ORDER BY at, kind, tie LIMIT 200
+    ) entries ORDER BY at, kind, tie
 """
 
 
@@ -274,18 +280,24 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         return envelope(OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}), started)
 
     @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsTimelineData])
-    async def timeline(request_id: IDENTIFIER):
+    async def timeline(request_id: IDENTIFIER, local_only: bool = False):
         started = monotonic()
         if not is_valid_request_id(request_id):
             raise HTTPException(status_code=422, detail="요청 ID 형식이 올바르지 않습니다.")
-        result = await rows(engine, TIMELINE, {"rid": request_id})
+        result = await rows(engine, TIMELINE, {"rid": request_id, "local_only": local_only})
         items = [
             OpsTimelineItem.model_validate({
-                **{key: value for key, value in row.items() if key != "tie"}, "app": APP, "summary": redact_text(row["summary"])[:500],
+                **{key: value for key, value in row.items() if key not in {"tie", "called_geo"}}, "app": APP, "summary": redact_text(row["summary"])[:500],
             })
             for row in result
         ]
-        return envelope(OpsTimelineData(request_id=request_id, items=items), started,
-                        sources=[OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC))])
+        checked_at = datetime.now(UTC)
+        sources = [OpsSourceStatus(name=APP, status="ok", checked_at=checked_at)]
+        if result and result[0]["called_geo"]:
+            # Geo 서비스 간 조회 계약 활성화 전에도 누락을 완전한 결과로 표시하지 않는다.
+            sources.append(OpsSourceStatus(
+                name="geo", status="unavailable", reason="NOT_CONFIGURED", checked_at=checked_at,
+            ))
+        return envelope(OpsTimelineData(request_id=request_id, items=items), started, sources=sources)
 
     return router

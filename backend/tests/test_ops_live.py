@@ -350,7 +350,7 @@ async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
         assert (aggregate["calls"], aggregate["errors"], aggregate["p95_ms"]) == (1, 1, 10)
         timeline = client.get(prefix + f"/timeline/{request_id}", headers=_admin_headers()).json()
         assert [item["kind"] for item in timeline["data"]["items"]] == ["request", "call", "log", "log", "log"]
-        assert timeline["meta"]["sources"][0]["name"] == "concierge"
+        assert [s["name"] for s in timeline["meta"]["sources"]] == ["concierge"]
 
 
 
@@ -464,3 +464,33 @@ def test_ops_dagster_filters_location_and_validates_cursor(monkeypatch):
         assert events.status_code == 200
         assert events.json()["data"]["items"][0]["level"] == "ERROR"
         assert "fake-fixture-token" not in events.text
+
+
+async def test_timeline_reports_missing_geo_even_when_call_outside_page(ops_db):
+    request_id = "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77"
+    async with ops_db.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (log_id, at, level, logger, message, request_id)
+            SELECT i::text, now() - interval '1 second', 'INFO', 'test', '로컬', :rid
+              FROM generate_series(1, 200) i
+        """), {"rid": request_id})
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_call_log
+              (call_id, direction, request_id, target, method, url, status, duration_ms, started_at, ended_at)
+            VALUES ('geo-one', 'outbound', :rid, 'kor-travel-geo', 'GET',
+                    'https://example.invalid/v2/reverse', 200, 10, now(), now())
+        """), {"rid": request_id})
+
+    app, _ = _app(_settings())
+    path = f"/api/v1/admin/ops/timeline/{request_id}"
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.get(path).status_code == 403
+        result = client.get(path, headers=_admin_headers()).json()
+        assert len(result["data"]["items"]) == 200
+        assert [(s["name"], s["status"]) for s in result["meta"]["sources"]] == [
+            ("concierge", "ok"), ("geo", "unavailable"),
+        ]
+        assert result["meta"]["sources"][1]["reason"] == "NOT_CONFIGURED"
+        local = client.get(path, params={"local_only": "true"}, headers=_admin_headers()).json()
+        assert local["data"] == result["data"]
+        assert [s["name"] for s in local["meta"]["sources"]] == ["concierge"]
