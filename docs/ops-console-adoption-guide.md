@@ -25,7 +25,7 @@
 n150에서 Concierge `023c8e5`와 0037을 확인하고 로그인 POST와 공개 HTTPS Playwright 5건을 검증했다. 배포 시점에 Manager는 n150과 odroid 모두 `689c162`였다.
 API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Manager root 티켓 키와 API·UI의 이행 별칭을 제거했다.
 
-채택 버전은 Common Python 0.1.0.dev14와 UI 0.2.15·tokens 0.1.16이다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
+채택 버전은 Common Python 0.1.0.dev14와 UI 0.2.19·tokens 0.1.20·toast 0.1.19이다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
 
 ## 2. env 이름
 
@@ -48,9 +48,17 @@ Common Python 0.1.0.dev11의 저장소를 0037로 설치한다. Dagster 브리�
 - 요청 타임라인은 Concierge 자체 기록만 읽는다. Geo 호출이 있으면 상대 기록을 포함하지 않았다고 표시한다. `local_only=true`에서는 출처도 Concierge만 표시한다. Geo 서비스 자격은 설정하지 않는다.
 - [#319](https://github.com/digitie/kor-travel-concierge/pull/319)에서 검색·주기 갱신·공개 로그 연결을 `/ops?view=dagster`로 합쳤다. 기존 `/dagster` 즐겨찾기는 새 화면으로 이동한다. 기존 요약 API는 제거했다.
 
+### 운영 개요와 메뉴
+
+[Common #158](https://github.com/digitie/kor-travel-common/pull/158)의 공용 메뉴를 레일과 모바일 서랍에서 함께 사용한다.
+`/ops/overview`는 관리자가 조회한 Concierge의 실행·대기 목록과 최근 실패 알림만 표시한다.
+다음 페이지가 있으면 전체 실행 수를 추정하지 않는다. 인스턴스 전체 대기열은 자원 화면에서만 제공한다.
+`/ops` 로그와 기존 상세 주소를 유지하며 스케줄과 센서는 `/ops?view=schedules`로 분리했다.
+데이터셋 신선도는 조회 API가 없어 메뉴에서 제외한다.
+
 ### 자원 조회
 
-Common Python 0.1.0.dev14와 UI 0.2.15, tokens 0.1.16을 사용한다.
+Common Python 0.1.0.dev14와 UI 0.2.19, tokens 0.1.20, toast 0.1.19을 사용한다.
 
 관리자 화면 `/ops/resources`에서 `GET /api/v1/admin/ops/resources`를 30초마다 읽는다.
 Prometheus는 Manager가 주입한 `KT_OPS_PROMETHEUS_URL`로만 조회한다.

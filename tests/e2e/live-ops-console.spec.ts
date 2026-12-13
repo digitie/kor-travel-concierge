@@ -166,13 +166,13 @@ test('운영 실패 알림 목록과 취소 필터가 실제 서버에 연결된
 
 test('운영 자원 화면이 호스트 압력과 디스크, DB 및 실행 대기열을 표시한다', async ({ page }) => {
   await login(page, '/ops');
-  const current = page.locator('a[aria-current="page"]:visible').filter({ hasText: "운영 콘솔" }).first();
+  const current = page.locator('a[aria-current="page"]:visible').filter({ hasText: "로그·요청 타임라인" }).first();
   await current.hover();
   await page.waitForTimeout(350);
   const colors = await current.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
   expect(colors[0]).not.toBe(colors[1]);
   const pending = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/admin/ops/resources');
-  await page.getByRole('navigation', { name: '운영 콘솔' }).getByRole('link', { name: '자원' }).click();
+  await page.locator('a[href="/ops/resources"][data-slot="app-menu-link"]:visible').click();
   const result = await pending;
   expect(result.status()).toBe(200);
   const { data, meta } = await result.json();
@@ -201,3 +201,24 @@ test('운영 자원 화면이 호스트 압력과 디스크, DB 및 실행 대�
   await expect(board.getByRole('heading', { name: 'PostgreSQL' })).toBeVisible();
   await expect(board.getByRole('heading', { name: 'Dagster 실행 대기열' })).toBeVisible();
 });
+
+for (const width of [320, 390, 1440]) {
+  test("Concierge 운영 개요 실데이터와 상세 메뉴 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const responses = ['/dagster/runs', '/failures'].map(path => page.waitForResponse(
+      res => new URL(res.url()).pathname === '/api/v1/admin/ops' + path,
+    ));
+    await login(page, '/ops/overview');
+    for (const response of await Promise.all(responses)) expect(response.status()).toBe(200);
+    await expect(page.getByTestId('concierge-overview')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.goto('/ops?view=timeline');
+    if (width < 1024) await page.locator('[data-slot="admin-shell-menu-button"]').click();
+    const current = page.locator('[data-slot="app-menu-link"][aria-current="page"]:visible');
+    await expect(current).toHaveCount(1);
+    await expect(current).toHaveAttribute('href', '/ops');
+    await page.locator('[data-slot="app-menu-link"][href="/ops?view=schedules"]:visible').click();
+    await expect(page.getByRole('dialog', { name: '주요 메뉴' })).toHaveCount(0);
+    await expect(page).toHaveURL(/view=schedules$/);
+  });
+}

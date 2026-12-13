@@ -1,6 +1,6 @@
 import { test, expect, login, fault, allowed, noOverflow } from './live-ui-fixtures';
 
-for (const path of ['/ops?view=dagster', '/review', '/settings', '/jobs/987654321']) {
+for (const path of ['/ops/overview', '/ops?view=dagster', '/review', '/settings', '/jobs/987654321']) {
   test(`인증 없는 딥링크를 로그인으로 보내고 목적지를 보존한다 ${path}`, async ({ page }) => {
     await page.goto(path);
     await expect(page).toHaveURL(/\/login\?next=/);
@@ -111,7 +111,7 @@ test('본문 건너뛰기와 사이드바 접기 상태가 새로고침 뒤 유�
 });
 const pages = [
   ['/', '결과'], ['/collect', '수집'], ['/jobs', '작업'], ['/review', '검수'],
-  ['/settings', '설정'], ['/status', '상태'], ['/ops', '운영 콘솔'], ['/api-test', 'API 테스트'],
+  ['/settings', '설정'], ['/status', '상태'], ['/ops', '로그·요청 타임라인'], ['/api-test', 'API 테스트'],
 ] as const;
 for (const width of [320, 390, 768, 1440]) {
   test(`전체 메뉴의 반응형 UI와 현재 경로를 확인한다 ${width}`, async ({ page }, info) => {
@@ -161,6 +161,6 @@ test('모바일 메뉴를 닫자마자 데스크톱으로 전환해도 운영 �
   await expect(page.locator('[data-slot="admin-shell-drawer"]')).toHaveCount(0);
   const main = page.getByRole('main');
   await expect(main).toBeVisible();
-  await main.getByRole('link', { name: '로그', exact: true }).click();
+  await page.locator('a[href="/ops"][data-slot="app-menu-link"]:visible').click();
   await expect(page).toHaveURL(/\/ops$/);
 });
