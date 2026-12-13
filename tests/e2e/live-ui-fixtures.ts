@@ -47,7 +47,7 @@ test.setTimeout(75_000);
 export { expect };
 export function fault(info: TestInfo) { info.annotations.push({ type: 'layer', description: 'browser-fault' }); }
 export function allowed(state: Observations, path: string, ...statuses: number[]) { statuses.forEach(status => state.allowed.add(`${status}:${path}`)); }
-export async function login(page: Page, path = '/dagster') {
+export async function login(page: Page, path = '/ops?view=dagster') {
   await page.goto(`/login?next=${encodeURIComponent(path)}`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('아이디', { exact: true }).fill(process.env.E2E_ADMIN_USERNAME!);
   await page.getByLabel('비밀번호', { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);

@@ -39,7 +39,6 @@ const ADMIN_ROUTES: readonly { path: string; nested?: boolean; title: string; vi
   { path: "/status", title: "상태" },
   { path: "/ops", title: "운영 콘솔" },
   { path: "/ops/x/jobs", title: "수집 작업 큐" },
-  { path: "/dagster", title: "Dagster 운영" },
   { path: "/api-test", title: "API 테스트" },
 ];
 
