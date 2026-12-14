@@ -1,0 +1,12 @@
+Kor Travel Concierge
+Copyright (c) 2026 kor-travel-concierge contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+
+자체 작성 코드는 GNU GPL 버전 3 또는 수령자가 선택한 이후 버전으로 제공합니다.
+GPLv3 제7조에 따른 추가 허가는 없습니다. 기존 MIT 허가와 외부 구성 요소의
+저작권 및 라이선스는 그대로 유지됩니다.
+
+소스 코드와 고지
+https://github.com/digitie/kor-travel-concierge
+https://github.com/digitie/kor-travel-concierge/blob/main/LICENSE
+https://github.com/digitie/kor-travel-concierge/blob/main/THIRD_PARTY_NOTICES.md
