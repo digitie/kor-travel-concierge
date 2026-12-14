@@ -4,7 +4,7 @@
 // 질의를 다시 읽게 한다 — 이벤트 payload를 데이터로 쓰지 않는다(스냅샷 정본은 각 목록 API). 실시간 채널이 꺼져
 // 있으면(설정 없음) 아무것도 하지 않고 기존 polling이 그대로 동작한다.
 import { liveReaders, readAccess, readOps, session, type Access } from "@/lib/ops-read";
-import { isOpsAccessDenied, OpsLiveBadge, type OpsCapabilities, type OpsMeta, type OpsLiveState, type OpsLiveSubscription, type OpsLogRecord, useOpsLive, useOpsQuery } from "@kor-travel/ui/ops";
+import { createOpsRefreshQueue, isOpsAccessDenied, OpsLiveBadge, type OpsCapabilities, type OpsMeta, type OpsLiveState, type OpsLiveSubscription, type OpsLogRecord, useOpsLive, useOpsQuery } from "@kor-travel/ui/ops";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -86,13 +86,13 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
   const queryClient = useQueryClient();
   // undefined는 셸 최초 진입, null은 세션 무효화 후 명시적인 재검증을 기다리는 상태다.
   const [verifiedStart, setVerifiedStart] = useState<(Snapshot & { key: string }) | null>();
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refresh = useRef(new Map<string, ReturnType<typeof createOpsRefreshQueue>>());
   const active = useRef<{ verified?: Verified; controller: AbortController } | null>(null);
   const stop = useCallback(() => {
     active.current?.controller.abort();
     active.current = null;
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
+    for (const queue of refresh.current.values()) queue.dispose();
+    refresh.current.clear();
   }, []);
 
   // 운영 화면에서는 방금 검증한 권한 응답의 위치를 사용한다. 같은 세션의 포커스 확인은 연결을 끊지 않는다.
@@ -129,17 +129,23 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
     return () => { unsubscribe(); stop(); };
   }, [stop]);
 
-  const invalidateRuns = useCallback(() => {
-    if (timer.current !== null) return;
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      void queryClient.invalidateQueries({ predicate: (q) => RUN_QUERY_ROOTS.has(String(q.queryKey[0])) });
-    }, INVALIDATE_DEBOUNCE_MS);
+  const invalidate = useCallback((topic: string) => {
+    let queue = refresh.current.get(topic);
+    if (!queue) {
+      const query = topic === FAILURE_TOPIC ? { queryKey: ["ops", "failures"] } : {
+        predicate: (q: { queryKey: readonly unknown[] }) => RUN_QUERY_ROOTS.has(String(q.queryKey[0])),
+      };
+      queue = createOpsRefreshQueue(
+        () => queryClient.invalidateQueries(query),
+        INVALIDATE_DEBOUNCE_MS,
+        () => { /* 조회 오류는 각 화면의 Query 상태로 표시한다. */ },
+      );
+      refresh.current.set(topic, queue);
+    }
+    queue.schedule();
   }, [queryClient]);
-
-  const invalidateFailures = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["ops", "failures"] });
-  }, [queryClient]);
+  const invalidateRuns = useCallback(() => invalidate(CRAWL_RUN_TOPIC), [invalidate]);
+  const invalidateFailures = useCallback(() => invalidate(FAILURE_TOPIC), [invalidate]);
 
   // 처음 연결하거나 원장이 바뀌면 새 시작점과 REST 목록 사이의 변화도 읽는다.
   useEffect(() => {

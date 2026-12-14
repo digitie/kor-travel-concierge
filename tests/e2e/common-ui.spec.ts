@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expectCallTimeline, expectInboundCall } from "../vendor/common-ui/ops-browser-test";
 import { login, mockApi } from "./common-ui-fixtures";
 
 test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적용한다", async ({ page }) => {
@@ -576,3 +577,49 @@ test("지도 키는 실행 env에서 로그인한 화면으로만 오고 로그�
   expect(errors).toEqual([]);
   await context.close();
 });
+
+for (const width of [390, 1440]) {
+  test("인바운드 요청 JSON과 같은 요청의 타임라인 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    const requestId = "77777777-2222-4333-8444-555555555555";
+    const at = "2026-12-14T09:00:00+09:00";
+    const meta = { request_id: requestId, duration_ms: 1, generated_at: at };
+    const ops = "**/api/v1/admin/ops";
+    await page.route(ops + "/capabilities", route => route.fulfill({
+      json: { data: { capabilities: ["calls", "logs"], actions: [], topics: [] }, meta },
+    }));
+    await page.route(ops + "/calls/outbound", route => route.fulfill({
+      json: { data: { targets: [], window_from: "2026-12-13T09:00:00+09:00", window_to: at }, meta },
+    }));
+    await page.route(ops + "/calls/inbound?*", route => route.fulfill({
+      json: {
+        data: { items: [{
+          request_log_id: "request-row-1", request_id: requestId, at, method: "GET",
+          route: "/api/v1/runs?key=private-query#private-fragment", status: 200, duration_ms: 12,
+          actor: "private-actor", client: "private-client", body: "private-body",
+        }] },
+        meta: { ...meta, page: { next_cursor: null, page_size: 50 } },
+      },
+    }));
+    await page.route(ops + "/timeline/" + requestId + "?*", route => {
+      expect(new URL(route.request().url()).searchParams.get("local_only")).toBe("true");
+      return route.fulfill({
+        json: {
+          data: { request_id: requestId, items: [
+            { app: "concierge", kind: "request", ref: requestId, at, summary: "Concierge inbound trace" },
+          ] },
+          meta,
+        },
+      });
+    });
+    await login(page, "/");
+    await page.goto("/ops?view=calls");
+    await page.getByRole("tab", { name: "인바운드 요청", exact: true }).click();
+    const href = "/ops?view=timeline&request=" + requestId;
+    const link = await expectInboundCall(page, {
+      requestId, href, expected: "/api/v1/runs", forbidden: /private-(query|fragment|actor|client|body)/,
+    });
+    await expectCallTimeline(page, link, href, "Concierge inbound trace");
+  });
+}
