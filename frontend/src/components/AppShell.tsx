@@ -150,6 +150,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    window.dispatchEvent(new Event("concierge:ops-denied"));
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel("concierge:logout");
+      channel.postMessage("logout");
+      channel.close();
+    }
     queryClient.clear();
     router.replace("/login");
     router.refresh();
