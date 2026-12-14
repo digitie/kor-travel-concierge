@@ -138,6 +138,10 @@ class Settings(BaseSettings):
 
     # 공용 운영 콘솔(common ops console, T-221) 관측 기록: 요청 ID·요청 로그(`ops_request_log`)·system 로그
     # (`ops_log`, 이 수준 이상)·아웃바운드 호출 로그(`ops_call_log`)를 `ops_console` 스키마에 손실 허용으로 쓴다.
+    # BFF가 확인한 사용자명별 서버 권한. 관리자 로그인만으로는 운영 콘솔에 접근할 수 없다.
+    KTC_OPS_USER_ROLES: dict[str, list[Literal[
+        "viewer", "log_reader", "metrics_reader", "failure_operator", "destructive_admin",
+    ]]] = Field(default_factory=dict)
     KTC_OPS_TELEMETRY_ENABLED: bool = True
     KTC_OPS_LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "WARNING"
     # 요청 로그 표본: 오류·느린 요청(1초 이상)·쓰기는 전부, 나머지 GET은 이 비율(common 설계 Q8).

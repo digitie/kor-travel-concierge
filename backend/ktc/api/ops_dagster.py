@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from hmac import digest
 from secrets import token_bytes
 from time import monotonic
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
+from kortravelcommon.ops.dagster_actions import switch_allowed_actions
 from kortravelcommon.ops.models import (
     LogLevel,
     OpsCatalogJob,
@@ -34,12 +35,13 @@ from kortravelcommon.ops.models import (
 )
 from kortravelcommon.ops.redaction import redact_text
 
-from ktc.api.ops_reads import CURSOR, LEVELS, PAGE, envelope, no_cache
+from ktc.api.ops_access import Viewer, require_logs, require_viewer
+from ktc.api.ops_actions import REPOSITORY, controls
+from ktc.api.ops_reads import CURSOR, PAGE, envelope, no_cache
 from ktc.core import ops_console
 from ktc.core.config import Settings
-from ktc.core.security import require_admin_proxy
 
-REPOSITORY = "__repository__"
+LEVELS = get_args(LogLevel)
 _JOB_LABELS = {
     "concierge_interactive": "즉시 수집",
     "concierge_batch": "대량 수집",
@@ -79,7 +81,8 @@ _OPERATIONS = {
     "KtOpsConciergeRun": """
         query KtOpsConciergeRun($runId: ID!) {
           runOrError(runId: $runId) {
-            __typename ... on Run { RUN parentRunId
+            __typename ... on Run { RUN parentRunId canTerminate mode solidSelection stepKeysToExecute
+              assetSelectionCount assetCheckSelectionCount
               stepStats { stepKey status startTime endTime attempts { startTime endTime } } }
           }
         }
@@ -120,7 +123,8 @@ def trigger(values):
 
 
 def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRouter:
-    router = APIRouter(prefix="/dagster", dependencies=[Depends(require_admin_proxy), Depends(no_cache)])
+    router = APIRouter(prefix="/dagster", dependencies=[Depends(require_viewer), Depends(no_cache)])
+    dagster = controls(settings)
     location = settings.KTC_DAGSTER_LOCATION
     secret = settings.KTC_ADMIN_PROXY_SECRET
     key = digest(secret.encode(), b"concierge-ops-dagster-cursors", "sha256") if secret else token_bytes(32)
@@ -192,7 +196,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
             raise HTTPException(status_code=404, detail="실행을 찾을 수 없습니다.")
         return node
 
-    def schedule_items(repo):
+    def schedule_items(repo, access):
         for group, kind, state_key in (("schedules", "schedule", "scheduleState"), ("sensors", "sensor", "sensorState")):
             for row in repo[group]:
                 state = row[state_key]
@@ -216,7 +220,8 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                         status=last["status"], at=instant(last.get("timestamp")),
                         run_id=next(iter(last.get("runIds") or []), None), error_code=None,
                     ) if last else None,
-                    next_tick_at=at, src_ver=str(last["timestamp"]) if last else status, allowed_actions=[],
+                    next_tick_at=at, src_ver=str(last["timestamp"]) if last else status,
+                    allowed_actions=switch_allowed_actions(access, kind, state["status"]),
                 )
 
     def list_item(node):
@@ -233,13 +238,13 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
             raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
 
     @router.get("/catalog")
-    async def catalog(response: Response):
+    async def catalog(response: Response, access: Viewer):
         started = monotonic()
         repo = await repository()
         since = (datetime.now(UTC) - timedelta(days=7)).timestamp()
         raw = await run_nodes({"createdAfter": since}, None, 501)
         latest = [list_item(node) for node in raw[:500] if owned(node)]
-        schedules = list(schedule_items(repo))
+        schedules = list(schedule_items(repo, access))
         jobs = []
         for row in repo["pipelines"]:
             if not row["isJob"]:
@@ -301,7 +306,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                         started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
 
     @router.get("/runs/{run_id}")
-    async def detail(run_id: str, response: Response):
+    async def detail(run_id: str, response: Response, access: Viewer):
         started = monotonic()
         node = await run_node(run_id)
         item = list_item(node)
@@ -331,10 +336,10 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                       and 0 < int(value) <= 2147483647},
                 process=None, attempt=None, src_ver=str(node.get("updateTime") or ""),
             ), steps=steps, stall=None, failure=None, signature=None, same_signature_count_30d=None,
-            event_cursor=None, allowed_actions=[],
+            event_cursor=None, allowed_actions=dagster.run_allowed(access, node),
         ), started)
 
-    @router.get("/runs/{run_id}/events")
+    @router.get("/runs/{run_id}/events", dependencies=[Depends(require_logs)])
     async def events(
         run_id: str, page_size: PAGE = 100, cursor: CURSOR = None, min_level: LogLevel = "DEBUG",
         errors_only: bool = False, step_key: Annotated[str | None, Query(max_length=200)] = None,
@@ -365,8 +370,8 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         return envelope({"items": items}, started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
 
     @router.get("/schedules")
-    async def schedules():
+    async def schedules(access: Viewer):
         started = monotonic()
-        return envelope(OpsScheduleList(items=list(schedule_items(await repository()))), started)
+        return envelope(OpsScheduleList(items=list(schedule_items(await repository(), access))), started)
 
     return router

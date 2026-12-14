@@ -29,6 +29,7 @@ TICKET_SECRET = "ops-live-ticket-secret-for-tests-0123456789"
 def _settings(**overrides) -> Settings:
     base = {
         "KTC_ADMIN_PROXY_SECRET": SECRET,
+        "KTC_OPS_USER_ROLES": {"admin": ["viewer", "log_reader", "metrics_reader"]},
         "KT_OPS_LIVE_TICKET_SECRET": TICKET_SECRET,
         "KT_OPS_LIVE_ALLOWED_ORIGINS": ORIGIN,
         "KTC_OPS_DAGSTER_BRIDGE_ENABLED": False,
@@ -125,7 +126,7 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert data["ops_contract"] == 1
     assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources", "live"]
     assert set(data["topics"]) == {
-        "dagster.run", "dagster.step", "failure.signature", "log.tail", "x.concierge.crawl_run",
+        "dagster.run", "dagster.step", "failure.signature", "action", "log.tail", "x.concierge.crawl_run",
     }
     assert data["actions"] == []
 
@@ -228,8 +229,8 @@ async def test_ws_ticket_subscribe_and_receive_crawl_run_event(ops_db):
     settings = _settings()
     app, runtime = _app(settings)
     ticket = issue_ticket(
-        ops_api.ticket_keys(settings)[0], aud=ops_api.AUDIENCE, sub="admin",
-        scopes=sorted(ops_api.ADMIN_SCOPES), origin=ORIGIN,
+        ops_api.ticket_keys(settings)[0], aud=ops_api.AUDIENCE, sub="bf4bf8488ffb2a65fb0cb586",
+        scopes=["ops:read", "ops:logs", "ops:metrics"], origin=ORIGIN,
     )
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         with client.websocket_connect(
@@ -554,7 +555,10 @@ def test_resource_sources_are_independent_and_admin_only(monkeypatch):
     settings = _settings(KT_OPS_PROMETHEUS_URL="http://metrics.invalid",
                          KTC_DAGSTER_URL="http://dagster.invalid")
     runtime = ops_api.OpsRuntime(settings)
-    runtime.dagster_http = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    async def handle(_transport, request):
+        return reply(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     app = FastAPI()
     app.include_router(ops_api.build_router(runtime))
     app.dependency_overrides[get_settings] = lambda: settings

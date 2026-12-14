@@ -31,6 +31,7 @@ from enum import Enum
 from typing import Any, TypeVar
 
 import httpx
+from kortravelcommon.backoff import exponential_delay
 from placesapi import (
     TRANSIENT_ERRORS,
     KakaoLocalClient,
@@ -180,7 +181,7 @@ async def request_with_backoff(
             if attempt >= max_retries or not _retryable_rate_limit(exc):
                 raise
             retry_after = exc.retry_after
-        delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
+        delay = exponential_delay(base_delay, attempt) + random.uniform(0, base_delay)
         if retry_after is not None:
             delay = max(delay, min(retry_after, _MAX_RETRY_AFTER_SECONDS))
         await asyncio.sleep(delay)

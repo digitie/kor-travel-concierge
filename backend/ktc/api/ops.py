@@ -3,7 +3,7 @@
 정본: kor-travel-common `docs/architecture/ops-console.md` §4.1(경로)·§5(WS)·§6.1(브리지)·§13.2(concierge),
 ADR-022. 프리미티브는 common `kortravelcommon.ops.live`·`dagster_bridge`가 갖고, 여기는 concierge 몫만 둔다.
 
-- **인증**: REST(`capabilities`·`live/events` polling 대체)는 기존 관리자 API와 같은 `require_admin_proxy`(BFF 전용).
+- **인증**: REST(`capabilities`·`live/events` polling 대체)는 BFF 인증과 사용자별 서버 정책을 모두 확인한다.
   WS `live`는 쿠키·proxy 비밀이 아니라 BFF가 발급한 30초 1회용 ticket(`Sec-WebSocket-Protocol`)과 서버 `Origin`
   허용 목록으로만 연다. 브라우저가 API origin에 직접 붙는다(설계 Q1). ticket은 API가 발급하지 않는다(세션이 BFF에 있다).
 - **ticket 키**: BFF와 API가 전용 비밀 `KT_OPS_LIVE_TICKET_SECRET`을 공유한다(32바이트 이상, 설계 §5.2·§13.2).
@@ -26,43 +26,44 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from kortravelcommon.ops.alert_delivery import (
+    ClaimedAlert,
     TelegramAlerter,
     claim_alerts,
     finish_alert,
 )
 from kortravelcommon.ops.dagster_bridge import BridgeRun, DagsterBridge, DagsterGraphQL
-from kortravelcommon.ops.events import read_live_cursor, read_watermark
+from kortravelcommon.ops.events import read_live_position
+from kortravelcommon.ops.failure_processor import DeliveryResult, process_alerts
 from kortravelcommon.ops.failure_store import record_run_finished
 from kortravelcommon.ops.live import (
     DEFAULT_TOPICS,
     LiveHub,
-    Principal,
     app_topic,
     build_live_router,
 )
 from kortravelcommon.ops.request_id import current_request_id
+from kortravelcommon.ops.resource_router import can_read_resources
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from ktc.api.ops_access import Viewer, ops_principal, ticket_scopes
+from ktc.api.ops_actions import build_actions_router
 from ktc.api.ops_dagster import build_dagster_router
 from ktc.api.ops_reads import build_reads_router
 from ktc.api.ops_resources import build_resources_router
 from ktc.core import ops_console
-from ktc.core.config import Settings, get_settings
-from ktc.core.security import require_admin_proxy
+from ktc.core.config import Settings
 
 OPS_PREFIX = "/api/v1/admin/ops"
 AUDIENCE = "concierge-ops-live"
-# 관리자 세션 하나가 갖는 scope. concierge 관리자는 한 역할뿐이다(BFF 비밀번호 로그인).
-ADMIN_SCOPES = frozenset({"ops:read", "ops:logs", "ops:metrics"})
 
 CRAWL_RUN_TOPIC = app_topic(
     ops_console.APP_NAME, "crawl_run", durable=True, filter_keys=("job_type", "state", "lane")
 )
-_PRODUCED = ("dagster.run", "dagster.step", "failure.signature", "log.tail")
+_PRODUCED = ("dagster.run", "dagster.step", "failure.signature", "action", "log.tail")
 TOPICS = (*(spec for spec in DEFAULT_TOPICS if spec.name in _PRODUCED), CRAWL_RUN_TOPIC)
 
 _log = logging.getLogger("ktc.ops")
@@ -166,6 +167,7 @@ class OpsRuntime:
                 ticket_keys=list(ticket_keys(settings)),
                 allowed_origins=allowed_origins(settings),
                 topics=TOPICS,
+                subject_scopes=lambda sub: ticket_scopes(settings, sub),
             )
             if self.live
             else None
@@ -185,11 +187,15 @@ class OpsRuntime:
         self._http: httpx.AsyncClient | None = None
         self.dagster_http = httpx.AsyncClient(timeout=10, trust_env=False)
 
-    def capabilities(self) -> list[str]:
-        return ["logs", "calls", "dagster", "failures", "resources", *(["live"] if self.live else [])]
+    def capabilities(self, scopes: frozenset[str]) -> list[str]:
+        return [
+            *(["logs"] if "ops:logs" in scopes else []), "calls", "dagster", "failures",
+            *(["resources"] if can_read_resources(scopes) else []),
+            *(["live"] if self.live else []),
+        ]
 
-    def topics(self) -> list[str]:
-        return [spec.name for spec in TOPICS] if self.live else []
+    def topics(self, scopes: frozenset[str]) -> list[str]:
+        return [spec.name for spec in TOPICS if spec.permits(scopes)] if self.live else []
 
     async def start(self) -> None:
         if not self.bridge_enabled:
@@ -235,16 +241,17 @@ class OpsRuntime:
         )
 
     async def _deliver_alerts(self, alerter: TelegramAlerter) -> None:
+        async def claim(conn: AsyncConnection) -> list[ClaimedAlert]:
+            return await claim_alerts(conn, ops_console.LEDGER)
+
+        async def finish(conn: AsyncConnection, alert: ClaimedAlert, result: DeliveryResult) -> bool:
+            return await finish_alert(conn, ops_console.LEDGER, alert, error_code=result.error)
+
         while not self._stop.is_set():
             try:
-                async with self.engine.begin() as conn:
-                    batch = await claim_alerts(conn, ops_console.LEDGER)
-                for alert in batch:
-                    if self._stop.is_set():
-                        break
-                    result = await alerter.send(alert)
-                    async with self.engine.begin() as conn:
-                        await finish_alert(conn, ops_console.LEDGER, alert, error_code=result)
+                await process_alerts(
+                    self.engine, claim, alerter.send, finish, stopping=self._stop.is_set,
+                )
             except Exception as exc:  # noqa: BLE001 - 실패한 예약은 lease 뒤 다시 처리한다
                 _log.warning("운영 경보 전달 주기 실패(%s)", type(exc).__name__)
             with contextlib.suppress(TimeoutError):
@@ -274,35 +281,28 @@ class OpsRuntime:
         await self.engine.dispose()
 
 
-async def ops_principal(request: Request, settings: Settings = Depends(get_settings)) -> Principal:  # noqa: B008
-    actor = await require_admin_proxy(request, settings)
-    return Principal(sub=actor, scopes=ADMIN_SCOPES)
-
-
 def build_router(runtime: OpsRuntime) -> APIRouter:
     router = APIRouter(prefix=OPS_PREFIX, tags=["ops"])
 
     @router.get("/capabilities")
-    async def capabilities(_actor: str = Depends(require_admin_proxy)) -> JSONResponse:  # noqa: B008
+    async def capabilities(access: Viewer) -> JSONResponse:
         started = time.monotonic()
         rid = current_request_id() or "-"
         meta: dict[str, Any] = {"request_id": rid}
         if runtime.hub is not None:
-            # 실시간 구독의 시작점(§4.2 `live_cursor`·`ledger_id`). concierge 화면은 이벤트를 목록 재조회 신호로만
-            # 쓰므로(스냅샷은 각 목록 API) 연결 시점부터 구독하고 (재)연결 때 목록을 다시 읽는다.
+            # 목록 무효화용 시작점이다. log.tail은 시스템 로그 첫 목록의 위치에서 재개한다.
             try:
                 async with runtime.engine.connect() as conn:
-                    meta["live_cursor"] = await read_live_cursor(conn, ops_console.SCHEMA)
-                    meta["ledger_id"] = (await read_watermark(conn, ops_console.SCHEMA))[1]
+                    meta["live_cursor"], meta["ledger_id"] = await read_live_position(conn, ops_console.SCHEMA)
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패는 capability 응답을 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         return JSONResponse(
             {
                 "data": {
                     "ops_contract": 1,
-                    "capabilities": runtime.capabilities(),
-                    "topics": runtime.topics(),
-                    "actions": [],
+                    "capabilities": runtime.capabilities(access.scopes),
+                    "topics": runtime.topics(access.scopes),
+                    "actions": sorted(access.actions),
                 },
                 "meta": {**meta, "duration_ms": int((time.monotonic() - started) * 1000)},
             },
@@ -311,8 +311,14 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
 
     router.include_router(build_dagster_router(runtime.settings, runtime.dagster_http))
     router.include_router(build_reads_router(runtime.engine, runtime.settings.KTC_ADMIN_PROXY_SECRET))
-    router.include_router(build_resources_router(runtime.engine, runtime.dagster_http, runtime.settings))
+    router.include_router(build_actions_router(runtime.engine, runtime.dagster_http, runtime.settings))
+    router.include_router(build_resources_router(runtime.engine, runtime.settings))
     if runtime.hub is not None:
+        @router.get("/live/session", include_in_schema=False)
+        async def live_session(access: Viewer) -> JSONResponse:
+            # BFF의 서명 직전 전용 조회다. 사용자명이나 인증 비밀은 내려보내지 않는다.
+            return JSONResponse({"scopes": sorted(access.scopes)}, headers={"Cache-Control": "no-store"})
+
         router.include_router(
             build_live_router(runtime.hub, authenticate=ops_principal, issue_tickets=False)
         )
