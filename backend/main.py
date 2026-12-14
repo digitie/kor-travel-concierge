@@ -107,11 +107,9 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        detail = safe_validation_errors(exc.errors(), request=request)
-        # 원본 예외나 입력을 읽지 않고, 검수 시각 오류 두 종류만 기존 공개 형식으로 복원한다.
-        for error in detail:
-            if message := SELECTED_HIT_ERRORS.get(error["type"]):
-                error.update(type="value_error", msg=f"Value error, {message}")
+        detail = safe_validation_errors(
+            exc.errors(), request=request, public_value_errors=SELECTED_HIT_ERRORS
+        )
         return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.get("/")
