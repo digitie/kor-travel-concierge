@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 
 import type { NextRequest } from "next/server";
 
@@ -11,6 +11,6 @@ export async function GET(request: NextRequest) {
   if (status !== "valid" || !value) {
     return new Response(null, { status: status === "unavailable" ? 503 : 401, headers });
   }
-  const revision = createHash("sha256").update("concierge-ops:").update(value).digest("hex");
+  const revision = hash("sha256", "concierge-ops:" + value, "hex");
   return Response.json({ revision }, { headers });
 }

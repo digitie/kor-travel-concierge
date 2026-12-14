@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import OverviewPage from "@/app/(admin)/ops/overview/page";
 import { session } from "@/lib/ops-read";
+import { OpsLiveProvider } from "./OpsLive";
 import { OpsObservations } from "./OpsObservations";
 
 const base = "/api/v1/admin/ops";
@@ -234,4 +235,74 @@ it("운영 개요는 필요한 권한을 모두 확인한 뒤에만 실행과 �
   expect(ui.host.textContent).toContain("조회할 권한이 없습니다");
   expect(ui.requests(activeRuns)).toHaveLength(0);
   expect(ui.requests(recentFailures)).toHaveLength(0);
+});
+
+it("폐기한 세션에서 늦게 도착한 403은 복구된 화면과 새 캐시를 닫지 않는다", async () => {
+  await ui.render();
+  await ui.waitFor(signature);
+  const old = ui.client.getQueryCache().findAll().map(query => query.queryHash);
+  const pending = Promise.withResolvers<Response>();
+  vi.mocked(fetch).mockImplementationOnce(() => pending.promise);
+  let refetch!: Promise<void>;
+  await act(async () => {
+    refetch = ui.client.invalidateQueries({ queryKey: ["ops", "failures"] });
+  });
+  const signal = ui.requests(detail).at(-1)![1]?.signal;
+  await act(async () => session.invalidate());
+  expect(signal?.aborted).toBe(true);
+  ui.server.revision = "session-b";
+  ui.server.actions = [];
+  await ui.click("세션 다시 확인");
+  await ui.waitFor(signature);
+  await act(async () => {
+    pending.resolve(new Response(null, { status: 403 }));
+    await refetch;
+  });
+  expect(ui.host.textContent).toContain(signature);
+  expect(ui.button("확인 처리")).toBeUndefined();
+  const active = ui.client.getQueryCache().findAll({ type: "active" });
+  expect(active).toHaveLength(1);
+  expect(old).not.toContain(active[0].queryHash);
+});
+
+it("실시간 티켓 403은 개요와 두 캐시를 닫고 재검증 뒤 새 연결만 허용한다", async () => {
+  const ticket = Promise.withResolvers<Response>();
+  const socket = vi.fn();
+  vi.stubGlobal("WebSocket", class {
+    constructor(...args: unknown[]) { socket(...args); }
+    close() {}
+  });
+  const api = fetch;
+  const issue = vi.fn().mockReturnValueOnce(ticket.promise)
+    .mockImplementation(() => Response.json({ data: { ticket: "new-ticket" } }));
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === "/api/ops/live-ticket") return issue();
+    if (path === base + "/capabilities") return Response.json({
+      data: { capabilities: ["dagster", "failures", "live"], actions: [], topics: ["failure.signature"] },
+      meta: { live_cursor: "42", ledger_id: "sample" },
+    });
+    return api(path, init);
+  });
+  await act(async () => ui.root.render(createElement(QueryClientProvider, { client: ui.client },
+    createElement(OpsLiveProvider, {
+      liveUrl: "wss://admin.invalid/live", children: createElement(OverviewPage),
+    }))));
+  await ui.waitFor("overview-run");
+  const cache = () => ui.client.getQueryCache().findAll({ queryKey: ["ops"] });
+  const previous = cache().map(q => q.queryHash);
+  expect(previous).toHaveLength(2);
+  expect(issue).toHaveBeenCalledTimes(1);
+  await act(async () => ticket.resolve(new Response(null, { status: 403 })));
+  await ui.waitFor("세션 다시 확인");
+  expect(ui.host.textContent).not.toContain("overview-run");
+  expect(ui.host.textContent).not.toContain("test-job");
+  await vi.waitFor(() => expect(cache()).toHaveLength(0));
+  expect(socket).not.toHaveBeenCalled();
+  ui.server.revision = "session-b";
+  await ui.click("세션 다시 확인");
+  await ui.waitFor("overview-run");
+  expect(cache()).toHaveLength(2);
+  expect(cache().some(q => previous.includes(q.queryHash))).toBe(false);
+  expect(issue).toHaveBeenCalledTimes(2);
+  expect(socket).toHaveBeenCalledExactlyOnceWith("wss://admin.invalid/live", ["kt-ops-live.v1", "new-ticket"]);
 });

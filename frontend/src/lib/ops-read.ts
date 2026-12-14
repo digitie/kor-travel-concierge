@@ -2,6 +2,8 @@ import { createOpsLiveReaders, createOpsSessionEvents, type OpsGet, type OpsEnve
 
 export async function readOps<T>(path: string, signal: AbortSignal): Promise<OpsEnvelope<T>> {
   const response = await fetch("/api/v1/admin/ops" + path, { cache: "no-store", signal });
+  // 이전 화면의 지연된 거부 응답으로 복구된 세션까지 무효화하지 않는다.
+  signal.throwIfAborted();
   if (response.status === 401 || response.status === 403) {
     session.invalidate();
   }
