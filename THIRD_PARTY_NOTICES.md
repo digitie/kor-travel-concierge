@@ -41,4 +41,4 @@ SOFTWARE.
 | `vworld-map-core`, `vworld-map-web` | GPL-3.0-only | 각 배포본의 `LICENSE`와 `NOTICE` |
 | `lightningcss` | MPL-2.0 | 배포본의 `LICENSE`와 별도 구성 요소 고지 `wasm/NAPI-WASM-NOTICE` |
 | MapLibre GL JS 및 지도 워커 | BSD-3-Clause | `maplibre-gl` 배포본의 라이선스 |
-| Timescale pg-aiguide | Apache-2.0 | `.agents/skills/`, `.claude/skills/`, `.opencode/skills/`의 원본 출처 및 라이선스 표기 |
+| Timescale pg-aiguide | [Apache-2.0 전문](LICENSES/Apache-2.0.txt) | `.agents/skills/`, `.claude/skills/`, `.opencode/skills/`의 원본 출처 및 라이선스 표기 |
