@@ -13,8 +13,17 @@ from dataclasses import dataclass
 from datetime import UTC, timedelta
 
 import httpx
+from kortravelcommon.backoff import exponential_delay
 from kortravelcommon.dagster import PROJECT_TAG, RecoveryPolicy
+from kortravelcommon.dagster_active import active_or_unknown
+from kortravelcommon.dagster_deadline import (
+    RunMetadataState,
+    classify_run,
+    remaining_run_seconds,
+)
+from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.deadline import call_with_deadline
+from kortravelcommon.pg_errors import driver_sqlstate, explicit_pg_chain
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -57,7 +66,7 @@ TRANSIENT_SQLSTATES = frozenset({"57014"})
 
 def backoff_seconds(failures, *, key, base, cap):
     """failures회 실패 뒤 대기 시간. key가 같으면 같은 값이라 sensor tick마다 흔들리지 않는다."""
-    delay = min(cap, base * 2 ** min(max(failures - 1, 0), 16))
+    delay = exponential_delay(base, min(max(failures - 1, 0), 16), cap=cap)
     digest = hashlib.sha256(f"{key}:{failures}".encode()).digest()
     fraction = int.from_bytes(digest[:8], "big") / 2**64
     # equal jitter: 같은 시각에 실패한 행들이 한꺼번에 다시 발화하지 않게 흩는다.
@@ -79,14 +88,10 @@ DETERMINISTIC_SQLSTATE_CLASSES = frozenset({"22", "23", "42", "0A"})
 
 
 def is_deterministic_error(exc):
-    current = exc
-    seen = set()
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        code = getattr(current, "sqlstate", None) or getattr(current, "pgcode", None)
+    for current in explicit_pg_chain(exc):
+        code = driver_sqlstate(current, pgcode=True)
         if code:
             return str(code)[:2] in DETERMINISTIC_SQLSTATE_CLASSES
-        current = getattr(current, "orig", None) or current.__cause__
     return False
 
 
@@ -107,15 +112,11 @@ def is_transient_error(exc):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code == 429 or exc.response.status_code >= 500
-    current = exc
-    seen = set()
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        code = getattr(current, "sqlstate", None) or getattr(current, "pgcode", None)
+    for current in explicit_pg_chain(exc):
+        code = driver_sqlstate(current, pgcode=True)
         # 53xxx(자원 부족: 연결 수·메모리·디스크)·58xxx(시스템 I/O)는 서버 상태라 지나간다.
         if code and (code in TRANSIENT_SQLSTATES or str(code)[:2] in {"53", "58"}):
             return True
-        current = getattr(current, "orig", None) or current.__cause__
     return is_transient_database_error(exc)
 
 
@@ -123,10 +124,25 @@ def location():
     return get_settings().KTC_DAGSTER_LOCATION
 
 
-def job_tags(name):
-    return RecoveryPolicy(
-        max_runtime_seconds=get_settings().KTC_DAGSTER_MAX_RUNTIME_SECONDS
-    ).tags(project=PROJECT, job_name=name)
+def active(context, name):
+    """조회 실패 시 이 작업만 보류하고 다른 작업과 커서 처리는 계속한다."""
+    return active_or_unknown(
+        context,
+        job_name=name,
+        project=PROJECT,
+        location_name=location,
+        timeout_seconds=5,
+        on_unknown=lambda error: context.log.warning(
+            "활성 metadata UNKNOWN(job=%s, %s)", name, error
+        ),
+    )
+
+
+jobs = JobFactory(
+    PROJECT,
+    lambda _: RecoveryPolicy(max_runtime_seconds=get_settings().KTC_DAGSTER_MAX_RUNTIME_SECONDS),
+)
+job_tags = jobs.tags
 
 
 def _server_settings():
@@ -458,12 +474,12 @@ async def reset_analysis(s, row, *, cancelled=False):
 async def reconcile_one(factory, before, native):
     settings = get_settings()
     now = utcnow()
-    if native is not None:
-        if not owned_native(native, LANE_JOBS[before.lane]):
-            raise RuntimeError("다른 코드 위치의 실행은 회수하지 않습니다")
-        if not native.is_finished:
-            return False
-    else:
+    if native is not None and not owned_native(native, LANE_JOBS[before.lane]):
+        raise RuntimeError("다른 코드 위치의 실행은 회수하지 않습니다")
+    state = classify_run(native)
+    if state is RunMetadataState.ACTIVE:
+        return False
+    if state is RunMetadataState.MISSING:
         anchor = before.started or before.updated
         if anchor is None or now - anchor < timedelta(
             seconds=settings.KTC_DAGSTER_MISSING_GRACE_SECONDS
@@ -591,7 +607,8 @@ def native_runtime_expired(instance, native):
     cap = int(native.tags["dagster/max_runtime"])
     if not 0 < cap <= 86400:
         raise ValueError("native 시간 상한이 올바르지 않습니다")
-    return utcnow().timestamp() - record.start_time >= cap
+    remaining = remaining_run_seconds(cap, elapsed_seconds=utcnow().timestamp() - record.start_time)
+    return remaining <= 0
 
 
 async def finish_interrupt(factory, row, native, *, timed_out=False):

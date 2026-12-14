@@ -5,6 +5,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { UseFormReturn } from "react-hook-form";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { describedBy, useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon, PlayIcon } from "lucide-react";
 import Link from "next/link";
@@ -282,14 +283,18 @@ function HarvestFields({
   repeatIntervalMinutes: number;
   repeatMaxRuns: number;
 }) {
+  const typeIds = useFieldIds("harvest-target-type");
+  const targetIds = useFieldIds("harvest-target");
+  const maxIds = useFieldIds("harvest-max-videos");
+  const { errors } = form.formState;
   return (
     <FieldGroup className="lg:grid lg:grid-cols-2 lg:gap-x-5">
       <Field
-        data-invalid={Boolean(form.formState.errors.targetType)}
+        data-invalid={Boolean(errors.targetType)}
         className="lg:col-span-2"
       >
         <div className="flex items-center gap-1">
-          <FieldLabel>대상 유형</FieldLabel>
+          <FieldLabel htmlFor={typeIds.fieldId}>대상 유형</FieldLabel>
           <HelpTip>
             &lsquo;자동&rsquo;으로 두면 붙여넣은 링크·문자열을 재생목록 → 영상 →
             채널 → 검색어 순으로 판별합니다. 특정 유형만 받으려면 직접
@@ -307,7 +312,9 @@ function HarvestFields({
         >
           <SelectTrigger
             className="w-full"
-            aria-invalid={Boolean(form.formState.errors.targetType)}
+            id={typeIds.fieldId}
+            aria-describedby={errors.targetType ? typeIds.errorId : undefined}
+            aria-invalid={Boolean(errors.targetType)}
           >
             <SelectValue>{targetLabels[targetType]}</SelectValue>
           </SelectTrigger>
@@ -321,24 +328,28 @@ function HarvestFields({
             </SelectGroup>
           </SelectContent>
         </Select>
-        <FieldError errors={[form.formState.errors.targetType]} />
+        <FieldError id={typeIds.errorId} errors={[errors.targetType]} />
       </Field>
 
       <Field
-        data-invalid={Boolean(form.formState.errors.targetValue)}
+        data-invalid={Boolean(errors.targetValue)}
         className="lg:col-span-2"
       >
-        <FieldLabel htmlFor="harvest-target">
+        <FieldLabel htmlFor={targetIds.fieldId}>
           {targetLabels[targetType]}
         </FieldLabel>
         <Input
-          id="harvest-target"
+          id={targetIds.fieldId}
+          aria-describedby={describedBy(
+            detected ? targetIds.hintId : undefined,
+            errors.targetValue ? targetIds.errorId : undefined,
+          )}
           placeholder={targetPlaceholders[targetType]}
-          aria-invalid={Boolean(form.formState.errors.targetValue)}
+          aria-invalid={Boolean(errors.targetValue)}
           {...form.register("targetValue")}
         />
         {detected ? (
-          <p className="text-[12px] text-text-secondary" aria-live="polite">
+          <p id={targetIds.hintId} className="text-[12px] text-text-secondary" aria-live="polite">
             자동 인식:{" "}
             <span className="font-medium text-brand">
               {targetTypeDisplayLabel(detected.kind)}
@@ -348,26 +359,27 @@ function HarvestFields({
               : null}
           </p>
         ) : null}
-        <FieldError errors={[form.formState.errors.targetValue]} />
+        <FieldError id={targetIds.errorId} errors={[errors.targetValue]} />
       </Field>
 
-      <Field data-invalid={Boolean(form.formState.errors.maxVideos)}>
+      <Field data-invalid={Boolean(errors.maxVideos)}>
         <div className="flex items-center gap-1">
-          <FieldLabel htmlFor="harvest-max-videos">최대 영상 수</FieldLabel>
+          <FieldLabel htmlFor={maxIds.fieldId}>최대 영상 수</FieldLabel>
           <HelpTip>
             한 번 실행에서 가져올 영상 상한(1~300). YouTube API 할당량을
             아끼려면 필요한 만큼만 지정하세요.
           </HelpTip>
         </div>
         <Input
-          id="harvest-max-videos"
+          id={maxIds.fieldId}
+          aria-describedby={errors.maxVideos ? maxIds.errorId : undefined}
           type="number"
           min={1}
           max={300}
-          aria-invalid={Boolean(form.formState.errors.maxVideos)}
+          aria-invalid={Boolean(errors.maxVideos)}
           {...form.register("maxVideos", { valueAsNumber: true })}
         />
-        <FieldError errors={[form.formState.errors.maxVideos]} />
+        <FieldError id={maxIds.errorId} errors={[errors.maxVideos]} />
       </Field>
 
       <Field>

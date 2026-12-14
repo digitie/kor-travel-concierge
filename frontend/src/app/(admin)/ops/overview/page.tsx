@@ -5,20 +5,29 @@ import {
 } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 
-import { dagsterData, readDagster } from "@/lib/dagster";
+import { OpsAccess, useOpsAccess } from "@/components/OpsAccess";
+import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
 import { routes } from "@/lib/ops-menu";
-import { readOps } from "@/lib/ops-read";
+import { readOps, session } from "@/lib/ops-read";
 
 export default function OverviewPage() {
+  return <OpsAccess required={["dagster", "failures"]}><Overview /></OpsAccess>;
+}
+
+function Overview() {
+  const { scopeKey } = useOpsAccess();
   const runs = useQuery({
-    queryKey: ["ops", "dagster", "runs?page_size=30&group=active"],
+    queryKey: ["ops", "dagster", scopeKey, "runs?page_size=30&group=active"],
     queryFn: ({ signal }) => readDagster<{ items: OpsRunListItem[] }>(
       "runs?page_size=30&group=active", dagsterData.runs, signal,
-    ),
+    ).catch(error => {
+      if (!signal.aborted && error instanceof DagsterAccessError) session.invalidate();
+      throw error;
+    }),
     retry: false, gcTime: 0, refetchInterval: 30_000,
   });
   const failures = useQuery({
-    queryKey: ["ops", "failures", "overview"],
+    queryKey: ["ops", "failures", scopeKey, "overview"],
     queryFn: ({ signal }) => readOps<{ items: OpsFailureSignature[] }>("/failures?page_size=5", signal),
     retry: false, gcTime: 0, refetchInterval: 30_000,
   });

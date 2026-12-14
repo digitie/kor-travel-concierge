@@ -12,20 +12,26 @@ export const routes = {
   logs: "/ops",
 } satisfies OpsMenuRoutes;
 
-export const opsGroups = opsMenuGroups({
-  capabilities: Object.keys(routes), routes,
-  icons: {
-    overview: <ChartNoAxesCombined size={16} />, dagster: <Workflow size={16} />,
-    failures: <Bell size={16} />, schedules: <CalendarClock size={16} />,
-    resources: <Activity size={16} />, calls: <Network size={16} />, logs: <FileText size={16} />,
-  },
-});
+export function opsGroups(capabilities: readonly string[]) {
+  const enabled = new Set(capabilities);
+  // 개요는 실행과 실패 두 목록을 함께 읽는다. 스케줄은 Common이 dagster로 판정한다.
+  if (enabled.has("dagster") && enabled.has("failures")) enabled.add("overview");
+  else enabled.delete("overview");
+  return opsMenuGroups({
+    capabilities: [...enabled], routes,
+    icons: {
+      overview: <ChartNoAxesCombined size={16} />, dagster: <Workflow size={16} />,
+      failures: <Bell size={16} />, schedules: <CalendarClock size={16} />,
+      resources: <Activity size={16} />, calls: <Network size={16} />, logs: <FileText size={16} />,
+    },
+  });
+}
 
-export function currentOpsPage(location: string) {
+export function currentOpsPage(location: string, groups: ReturnType<typeof opsGroups>) {
   // 작업 큐는 /jobs와 같은 화면이므로 기존 별칭을 유지하되 링크는 하나만 노출한다.
-  const id = activeOpsMenuId(opsGroups, location.split("?")[0] === "/ops/x/jobs" ? "/jobs" : location, {
+  const id = activeOpsMenuId(groups, location.split("?")[0] === "/ops/x/jobs" ? "/jobs" : location, {
     calls: ["/ops?view=call"], logs: ["/ops?view=timeline"],
   });
   const view = (Object.keys(routes) as (keyof typeof routes)[]).find(key => id === "ops-" + key);
-  return { id, title: view && opsNavLabel(view), group: opsGroups.find(g => g.items.some(item => item.id === id)) };
+  return { id, title: view && opsNavLabel(view), group: groups.find(g => g.items.some(item => item.id === id)) };
 }

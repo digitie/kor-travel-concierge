@@ -1,0 +1,59 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/auth", () => ({
+  requestSessionStatus: async () => "valid",
+  requestHasSameOrigin: () => true,
+  adminUsernameFromEnv: () => "viewer",
+}));
+
+import { POST } from "./route";
+
+const origin = "https://admin.example.test";
+const backend = "http://backend.example.test";
+function request() {
+  return new NextRequest(origin + "/api/ops/live-ticket", {
+    method: "POST",
+    headers: { origin, "sec-fetch-site": "same-origin", "X-KTC-Actor": "forged", "X-Ops-Scopes": "ops:logs" },
+  });
+}
+
+describe("운영 콘솔 티켓의 서버 권한", () => {
+  beforeEach(() => {
+    vi.stubEnv("KTC_ADMIN_PROXY_SECRET", "proxy-test-only");
+    vi.stubEnv("KT_OPS_LIVE_TICKET_SECRET", "test-only-ticket-key-with-at-least-thirty-two-bytes");
+    vi.stubEnv("KT_OPS_LIVE_ALLOWED_ORIGINS", origin);
+    vi.stubEnv("BACKEND_ORIGIN", backend);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([false, true])("실제 API의 감사 권한만 서명한다 (%s)", async (audit) => {
+    const scopes = audit ? ["ops:logs", "ops:read"] : ["ops:read"];
+    const lookup = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(Response.json({ scopes }));
+    vi.stubGlobal("fetch", lookup);
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    const [url, options] = lookup.mock.calls[0];
+    expect(url).toBe(backend + "/api/v1/admin/ops/live/session");
+    expect(options.redirect).toBe("error");
+    const headers = new Headers(options.headers);
+    expect(headers.get("X-KTC-Actor")).toBe("viewer");
+    expect(headers.has("X-Ops-Scopes")).toBe(false);
+    const ticket = (await response.json()).data.ticket;
+    const payload = JSON.parse(Buffer.from(ticket.split(".")[1], "base64url").toString());
+    expect(payload.scopes).toEqual(scopes);
+    expect(payload.sub).not.toContain("viewer");
+  });
+
+  it.each([403, 503, 200])("권한 거부·조회 실패·읽기 범위 누락 시 티켓을 발급하지 않는다 (%s)", async status => {
+    vi.stubGlobal("fetch", async () => Response.json({ scopes: ["ops:logs"] }, { status }));
+    const response = await POST(request());
+    expect(response.status).toBe(status === 503 ? 503 : 403);
+    expect(await response.json()).not.toHaveProperty("data");
+  });
+});

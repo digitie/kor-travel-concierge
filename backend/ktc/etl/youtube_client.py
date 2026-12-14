@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 import httpx
+from kortravelcommon.backoff import exponential_delay
 
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 
@@ -75,7 +76,7 @@ class YouTubeClient:
                     headers={"X-goog-api-key": self._api_key},
                 )
                 if resp.status_code in {429, 500, 502, 503, 504} and attempt < self._max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                    await asyncio.sleep(exponential_delay(0.5, attempt))
                     continue
                 resp.raise_for_status()
                 self.quota_used += cost
@@ -98,7 +99,7 @@ class YouTubeClient:
                 last_error = exc
                 status_code = exc.response.status_code
                 if status_code in {429, 500, 502, 503, 504} and attempt < self._max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                    await asyncio.sleep(exponential_delay(0.5, attempt))
                     continue
                 reason, api_status, detail = _youtube_error_details(exc.response)
                 details = [f"status={status_code}", f"attempts={attempt + 1}"]
@@ -119,7 +120,7 @@ class YouTubeClient:
             except httpx.HTTPError as exc:
                 last_error = exc
                 if attempt < self._max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                    await asyncio.sleep(exponential_delay(0.5, attempt))
                     continue
                 raise YouTubeApiError(
                     f"YouTube API {path} 네트워크 오류(attempts={attempt + 1}; "

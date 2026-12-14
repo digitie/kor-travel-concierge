@@ -79,3 +79,29 @@ async def test_prometheus_access_rejects_forwarded_peer_without_dedicated_key():
         await require_prometheus_access(request, settings)
 
     assert getattr(raised.value, "status_code", None) == 403
+
+
+@pytest.mark.asyncio
+async def test_scrape_checks_key_without_opening_a_db_session(monkeypatch):
+    from unittest.mock import Mock
+
+    from httpx import ASGITransport, AsyncClient
+
+    from ktc.core import database
+    from ktc.core.config import get_settings
+    from main import create_app
+
+    app = create_app()
+    settings = Settings(
+        PROMETHEUS_METRICS_ENABLED=True,
+        PROMETHEUS_METRICS_API_KEY="metrics-test-key",
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
+    factory = Mock(side_effect=AssertionError("scrape opened a session"))
+    monkeypatch.setattr(database, "async_session_factory", factory)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/metrics")).status_code == 403
+        response = await client.get("/metrics", headers={"X-API-Key": "metrics-test-key"})
+    assert response.status_code == 200
+    assert "ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds" in response.text
+    factory.assert_not_called()

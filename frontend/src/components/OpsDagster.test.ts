@@ -5,6 +5,7 @@ import { act, createElement, type AnchorHTMLAttributes } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OpsAccess } from "./OpsAccess";
 import { OpsDagster } from "./OpsDagster";
 
 vi.mock("next/link", () => ({
@@ -23,6 +24,8 @@ let root: Root;
 let result: number;
 
 function response(path: string) {
+  if (path.endsWith("/auth/session")) return Response.json({ revision: "session" });
+  if (path.endsWith("/capabilities")) return Response.json({ data: { capabilities: ["dagster", "logs"], actions: [] } });
   const data = path.endsWith("/catalog") ? { locations: [{
     name: "ktc.dagster.definitions", jobs: [], load_status: "LOADED",
     asset_count: 0, sensor_count: 0, schedule_count: 0,
@@ -35,8 +38,10 @@ function response(path: string) {
   });
 }
 
-async function render(runId: string) {
-  await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(OpsDagster, { runId }))));
+async function render(runId: string, schedulesOnly = false) {
+  await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(OpsAccess, {
+    required: ["dagster"], children: createElement(OpsDagster, { runId, schedulesOnly }),
+  }))));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 }
 
@@ -62,6 +67,76 @@ describe("공용 Dagster 화면", () => {
     expect(paths).toContain("/api/v1/admin/ops/dagster/runs?page_size=30&group=finished");
     expect(host.querySelector('a[href="/ops?view=dagster&run=' + id + '"]')).not.toBeNull();
   });
+  it("종료 목록의 커서만 인코딩하고 마지막 쪽에서 첫 페이지로 돌아간다", async () => {
+    vi.mocked(fetch).mockImplementation(async path => {
+      const url = String(path);
+      if (!url.endsWith("group=finished")) return response(url);
+      const body = await response(url).json();
+      return Response.json({ ...body, meta: { ...body.meta, page: { next_cursor: "a+b/c" } } });
+    });
+    await render("");
+    const finished = host.querySelector('section[aria-label="최근 종료"]')!;
+    const pager = () => finished.querySelector('nav[data-slot="pager"]')!;
+    expect(host.querySelector('section[aria-label="진행 중·대기"] nav')).toBeNull();
+    expect(pager()?.textContent).toBe("다음 페이지");
+    async function move() {
+      await act(async () => { pager().querySelector("button")!.click(); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    }
+    await move();
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain(
+      "/api/v1/admin/ops/dagster/runs?page_size=30&group=finished&cursor=a%2Bb%2Fc",
+    );
+    expect(pager().textContent).toBe("첫 페이지");
+    await move();
+    expect(pager().textContent).toBe("다음 페이지");
+  });
+  it("로그 권한이 없으면 실행 요약만 표시하고 예외 원문·이벤트·로그 링크를 숨긴다", async () => {
+    vi.mocked(fetch).mockImplementation(async path => {
+      const url = String(path);
+      if (url.endsWith("/capabilities")) return Response.json({ data: { capabilities: ["dagster"], actions: [] } });
+      if (!url.endsWith(id)) return response(url);
+      const body = await response(url).json();
+      body.data.failure = { reason: "STEP_FAILURE", chain: [
+        { level: "exception", error_class: "ValueError", message: "예외 원문" },
+      ] };
+      return Response.json(body, { headers: response(url).headers });
+    });
+    await render(id);
+    expect(host.textContent).toContain(id);
+    expect(host.textContent).not.toContain("예외 원문");
+    expect(host.textContent).not.toContain("Dagster 실행 로그");
+    expect(vi.mocked(fetch).mock.calls.some(([path]) => String(path).includes("/events"))).toBe(false);
+  });
+
+  it("실행·스케줄·센서에서 세션과 대상 양쪽이 허용한 동작만 제공한다", async () => {
+    vi.mocked(fetch).mockImplementation(async path => {
+      const url = String(path);
+      if (url.endsWith("/capabilities")) return Response.json({ data: {
+        capabilities: ["dagster"], actions: ["run.reexecute", "schedule.start", "sensor.stop"],
+      } });
+      if (url.endsWith("/schedules")) return Response.json({
+        data: { items: ["schedule", "sensor"].map(kind => ({
+          kind, name: kind + "-test", repository: "repo", code_location: "ktc", flags: {}, holds: [],
+          status: kind === "schedule" ? "STOPPED" : "RUNNING",
+          allowed_actions: [{ action: kind === "schedule" ? "schedule.start" : "sensor.stop", tier: 1 }],
+        })) },
+        meta: { request_id: "test", duration_ms: 1 },
+      });
+      if (!url.endsWith(id)) return response(url);
+      const body = await response(url).json();
+      body.data.allowed_actions = [{ action: "run.reexecute", tier: 1 }, { action: "run.cancel", tier: 2 }];
+      return Response.json(body);
+    });
+    const buttons = () => [...host.querySelectorAll("button")].map(b => b.textContent);
+    await render(id);
+    expect(buttons()).toContain("재실행");
+    expect(buttons()).not.toContain("실행 취소");
+    await render("", true);
+    expect(buttons()).toContain("스케줄 켜기");
+    expect(buttons()).toContain("센서 끄기");
+  });
+
   it.each([401, 403, 404, 503])("상세 연결과 재조회 후 노출 범위를 지킨다 %s", async status => {
     await render(id);
     expect(host.querySelector('a[href="/jobs/15"]')).not.toBeNull();

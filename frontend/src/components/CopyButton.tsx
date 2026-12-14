@@ -1,5 +1,6 @@
 "use client";
 
+import { useClipboardCopy } from "@kor-travel/ui/copy-button";
 import { useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
@@ -17,8 +18,13 @@ export function CopyButton({
   copiedLabel?: string;
   size?: "xs" | "sm";
 }) {
-  const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const { copied, copy } = useClipboardCopy(text, {
+    duration: 1500,
+    requireSecure: false,
+    failureDuration: 1500,
+    onFailure: () => setCopyError(true),
+  });
   return (
     <div className="flex flex-col items-end gap-1">
       <Button
@@ -27,21 +33,10 @@ export function CopyButton({
         variant="outline"
         onClick={async () => {
           setCopyError(false);
-          try {
-            await navigator.clipboard.writeText(text);
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-          } catch {
-            setCopied(false);
-            setCopyError(true);
-          }
+          await copy();
         }}
       >
-        {copied ? (
-          <CheckIcon data-icon="inline-start" />
-        ) : (
-          <CopyIcon data-icon="inline-start" />
-        )}
+        {copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
         {copied ? copiedLabel : label}
       </Button>
       {copyError ? (

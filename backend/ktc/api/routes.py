@@ -17,6 +17,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -182,6 +183,16 @@ class CorrectPlaceRequest(BaseModel):
     api_source: str | None = None
 
 
+SELECTED_HIT_ERRORS = {
+    "selected_hit_timezone": "검색·선택 시각에는 timezone이 필요하다",
+    "selected_hit_order": "선택 시각은 검색 시각보다 빠를 수 없다",
+}
+
+
+def _selected_hit_error(code: str) -> PydanticCustomError:
+    return PydanticCustomError(code, SELECTED_HIT_ERRORS[code])
+
+
 class SelectedPlaceHitRequest(BaseModel):
     """검수자가 외부 검색 결과에서 선택한 당시의 원본 snapshot."""
 
@@ -201,13 +212,13 @@ class SelectedPlaceHitRequest(BaseModel):
     @classmethod
     def require_timezone(cls, value: datetime) -> datetime:
         if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("검색·선택 시각에는 timezone이 필요하다")
+            raise _selected_hit_error("selected_hit_timezone")
         return value
 
     @model_validator(mode="after")
     def require_chronological_selection(self) -> "SelectedPlaceHitRequest":
         if self.selected_at < self.searched_at:
-            raise ValueError("선택 시각은 검색 시각보다 빠를 수 없다")
+            raise _selected_hit_error("selected_hit_order")
         return self
 
 

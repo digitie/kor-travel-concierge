@@ -5,23 +5,27 @@
 """
 
 import logging
-import time
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from kortravelcommon.health import liveness
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import RequestLogMiddleware
+from kortravelcommon.prometheus_http import HttpObservation, instrument_http
+from kortravelcommon.validation import safe_validation_errors
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.api import ops as ops_api
 from ktc.api import router
+from ktc.api.routes import SELECTED_HIT_ERRORS
 from ktc.core import ops_console
 from ktc.core.config import get_settings
-from ktc.core.database import get_session, init_db
+from ktc.core.database import init_db
 from ktc.core.security import require_prometheus_access
 
 
@@ -47,7 +51,11 @@ async def lifespan(app: FastAPI):
     """애플리케이션 lifespan: 인증 구성 경고 후 DB를 준비하고 운영 콘솔 관측 기록을 연다."""
     _warn_on_risky_auth_config()
     await init_db()
-    async with ops_console.api_lifespan(), ops_api.ops_lifespan(app.state.ops_runtime):
+    async with (
+        ops_console.api_lifespan(),
+        ops_api.ops_lifespan(app.state.ops_runtime),
+        telemetry.run_metrics_lifespan(enabled=get_settings().PROMETHEUS_METRICS_ENABLED),
+    ):
         yield
 
 
@@ -73,25 +81,18 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def collect_http_metrics(request: Request, call_next):
-        started = time.perf_counter()
-        status_code = 500
-        try:
-            response = await call_next(request)
-            status_code = response.status_code
-            return response
-        finally:
-            if settings.PROMETHEUS_METRICS_ENABLED:
-                try:
-                    telemetry.record_http_request(
-                        method=request.method,
-                        path=telemetry.request_path(request),
-                        status_code=status_code,
-                        duration_seconds=time.perf_counter() - started,
-                    )
-                except Exception:  # pragma: no cover - prometheus client 장애 격리
-                    logging.getLogger("ktc.telemetry").exception(
-                        "Prometheus HTTP 지표 기록에 실패했다"
-                    )
+        if not settings.PROMETHEUS_METRICS_ENABLED:
+            return await call_next(request)
+
+        def observe(sample: HttpObservation, response: Response | None) -> None:
+            telemetry.record_http_request(
+                method=sample.method,
+                path=telemetry.request_path(request),
+                status_code=sample.status_code,
+                duration_seconds=sample.duration_seconds,
+            )
+
+        return await instrument_http(request.method, lambda: call_next(request), observe)
 
     # 운영 콘솔(T-221): 요청 로그는 요청 ID 안쪽(같은 ID를 기록), 요청 ID가 가장 바깥이다(나중에 더한 것이 바깥).
     # 수신 `X-Request-ID`는 관리자 proxy 비밀을 가진 BFF 요청에서만 믿는다(common 설계 §9.1).
@@ -104,6 +105,13 @@ def create_app() -> FastAPI:
         )
     app.add_middleware(RequestIdMiddleware, trust_incoming=ops_console.trust_request_id)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        detail = safe_validation_errors(
+            exc.errors(), request=request, public_value_errors=SELECTED_HIT_ERRORS
+        )
+        return JSONResponse(status_code=422, content={"detail": detail})
+
     @app.get("/")
     def read_root() -> dict[str, str]:
         return {
@@ -113,24 +121,14 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return liveness()
 
     @app.get(
         "/metrics",
         include_in_schema=False,
         dependencies=[Depends(require_prometheus_access)],
     )
-    async def prometheus_metrics(
-        session: AsyncSession = Depends(get_session),
-    ) -> Response:
-        try:
-            await telemetry.refresh_run_metrics(session)
-        except Exception:
-            # 지표 endpoint 자체는 DB 집계가 잠시 실패해도 process/HTTP 지표를 제공한다.
-            telemetry.mark_run_metrics_refresh_failed()
-            logging.getLogger("ktc.telemetry").exception(
-                "Prometheus 작업 지표 갱신에 실패했다"
-            )
+    async def prometheus_metrics() -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(router)

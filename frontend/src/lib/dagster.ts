@@ -22,7 +22,7 @@ export const dagsterData = {
   events: z.object({ items: z.array(z.object({ log_id: id, level: id, message: z.string() })) }),
 };
 
-export class DagsterAccessError extends Error {}
+export class DagsterAccessError extends Error { readonly status = 403; }
 
 export function nativeLink(header: string | null) {
   const href = header?.match(/^<(https?:\/\/[^<>\s]+)>; rel="alternate"$/)?.[1];

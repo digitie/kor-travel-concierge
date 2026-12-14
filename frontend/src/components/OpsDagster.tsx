@@ -1,21 +1,24 @@
 "use client";
 
 import {
-  DagsterCatalog, RunDetail, ScheduleBoard,
-  type OpsDagsterCatalog, type OpsRunDetail, type OpsRunEvent, type OpsRunListItem, type OpsScheduleList,
+  DagsterCatalog, RunDetail, ScheduleBoard, projectOpsRunDetail, useOpsRunEvents, type OpsGet,
+  type OpsDagsterCatalog, type OpsRunDetail, type OpsRunListItem, type OpsScheduleList,
 } from "@kor-travel/ui/ops";
+import { createPaginationBar } from "@kor-travel/ui/pagination-bar";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Component, useState, type ReactNode } from "react";
 
+import { useOpsAccess, useOpsActions } from "@/components/OpsAccess";
 import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
 
 const runHref = (id: string) => "/ops?view=dagster&run=" + encodeURIComponent(id);
 const loadError = "Dagster 상태를 확인하지 못했습니다.";
 
 function useDagster<T>(path: string, kind: keyof typeof dagsterData, enabled = true) {
+  const { scopeKey } = useOpsAccess();
   return useQuery({
-    queryKey: ["ops", "dagster", path],
+    queryKey: ["ops", "dagster", scopeKey, path],
     queryFn: ({ signal }) => readDagster<T>(path, dagsterData[kind], signal),
     enabled, retry: false, gcTime: 0, refetchInterval: 30_000,
     throwOnError: (error) => error instanceof DagsterAccessError,
@@ -29,17 +32,27 @@ function Refresh({ failed, stale, refresh }: { failed: boolean; stale: boolean; 
   </div>;
 }
 
+const getEvents: OpsGet = <T,>(path: string, params?: Parameters<OpsGet>[1], signal?: AbortSignal) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value != null) query.set(key, String(value));
+  }
+  return readDagster<T>(path.slice("/dagster/".length) + "?" + query, dagsterData.events,
+    signal ?? AbortSignal.timeout(15000));
+};
+
 function DagsterRun({ id }: { id: string }) {
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [errorsOnly, setErrorsOnly] = useState(false);
-  const [stepKey, setStepKey] = useState<string | null>(null);
   const path = "runs/" + encodeURIComponent(id);
-  const params = new URLSearchParams({ errors_only: String(errorsOnly) });
-  if (cursor) params.set("cursor", cursor);
-  if (stepKey) params.set("step_key", stepKey);
   const run = useDagster<OpsRunDetail>(path, "detail");
-  const events = useDagster<{ items: OpsRunEvent[] }>(path + "/events?" + params, "events", run.isSuccess);
-  const item = run.data?.data.run;
+  const { scopeKey, capabilities } = useOpsAccess();
+  const canReadLogs = capabilities.includes("logs");
+  const detail = projectOpsRunDetail(run.data?.data, canReadLogs);
+  const item = detail?.run;
+  const { actions, restrict } = useOpsActions(() => void run.refetch());
+  const { events, denied } = useOpsRunEvents({
+    get: getEvents, runId: id, status: item?.status, scopeKey, allowed: canReadLogs && item?.run_id === id,
+  });
+  if (denied || (item && item.run_id !== id)) throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
   const domain = item?.tags["concierge/crawl_run_id"];
   return (
     <div className="space-y-3">
@@ -47,19 +60,13 @@ function DagsterRun({ id }: { id: string }) {
       <Refresh failed={run.isError} stale={!!item} refresh={() => void run.refetch()} />
       {item && <section data-testid="concierge-selected-run" className="space-y-2 break-all">
         <p>{item.run_id} · {item.status} · 시간 상한: {item.max_runtime_ms ? item.max_runtime_ms / 1000 + "초" : "미확인"}</p>
-        {run.data?.native && <a className="underline" href={run.data.native} target="_blank" rel="noreferrer">Dagster 실행 로그</a>}
+        {canReadLogs && run.data?.native && <a className="underline" href={run.data.native} target="_blank" rel="noreferrer">Dagster 실행 로그</a>}
         {domain && /^[1-9]\d{0,9}$/.test(domain) && <p><Link className="underline" href={"/jobs/" + domain}>수집 작업 #{domain} 상세·중지·재시작</Link></p>}
       </section>}
       {(item || run.isLoading) && <RunDetail
-        data={run.data?.data ?? null} meta={run.data?.meta} loading={run.isLoading} links={{ run: runHref }}
-        events={{
-          items: events.data?.data.items ?? [], nextCursor: events.data?.meta.page?.next_cursor,
-          hasPrev: cursor !== null, onFirst: () => setCursor(null), onNext: setCursor, errorsOnly,
-          onErrorsOnlyChange: (next) => { setErrorsOnly(next); setCursor(null); },
-          stepKey, onStepKeyChange: (next) => { setStepKey(next); setCursor(null); },
-          loading: events.isLoading, error: events.isError ? loadError : undefined,
-          onRetry: () => void events.refetch(),
-        }}
+        data={detail ? restrict(detail) : null} actions={run.isError ? undefined : actions}
+        snapshotVersion={run.dataUpdatedAt} meta={run.data?.meta} loading={run.isLoading} links={{ run: runHref }}
+        events={events}
       />}
     </div>
   );
@@ -81,6 +88,18 @@ class AccessBoundary extends Component<{ children: ReactNode }> {
     </div> : this.props.children;
   }
 }
+
+// 기존 목록은 이동할 수 있는 버튼만 같은 줄에 표시한다.
+const { CursorPager } = createPaginationBar({
+  Button: ({ "aria-label": label, disabled, loading, onClick }) => disabled ? null : (
+    <button type="button" className="min-h-11" aria-disabled={loading || undefined} onClick={onClick}>
+      {label}
+    </button>
+  ),
+  cn: () => "contents [&>div]:contents",
+  formatCount: value => String(value),
+  nullGlyph: "—",
+});
 
 function DagsterList() {
   const [search, setSearch] = useState("");
@@ -112,6 +131,7 @@ function DagsterList() {
         const matches = query.data?.data.items.filter(run =>
           [run.run_id, run.job_key, labels.get(run.job_key), run.status].join(" ").toLowerCase().includes(term));
         const next = query.data?.meta.page?.next_cursor;
+        const isFirst = group !== key || !cursor;
         return <section key={key} aria-label={title} className="space-y-2">
           <h2 className="font-semibold">{title}</h2>
           {query.isLoading && <p role="status">실행 목록을 불러오는 중입니다.</p>}
@@ -123,8 +143,11 @@ function DagsterList() {
               </Link>
             </li>)}
           </ul>
-          {group === key && cursor && <button type="button" className="min-h-11" onClick={() => setCursor(null)}>첫 페이지</button>}
-          {next && <button type="button" className="min-h-11" onClick={() => { setGroup(key); setCursor(next); }}>다음 페이지</button>}
+          {(!isFirst || next) && (
+            <CursorPager navAriaPrefix={title} isFirst={isFirst} hasNext={Boolean(next)}
+              isFetching={query.isFetching} onFirst={() => setCursor(null)}
+              onNext={() => { if (next) { setGroup(key); setCursor(next); } }} />
+          )}
         </section>;
       })}
       <Link href="/ops?view=schedules" className="underline">스케줄·센서</Link>
@@ -134,9 +157,11 @@ function DagsterList() {
 
 function Schedules() {
   const schedules = useDagster<OpsScheduleList>("schedules", "schedules");
+  const { actions, restrict } = useOpsActions(() => void schedules.refetch());
   return <>
     <Refresh failed={schedules.isError} stale={!!schedules.data} refresh={() => void schedules.refetch()} />
-    <ScheduleBoard items={schedules.data?.data.items ?? null} meta={schedules.data?.meta}
+    <ScheduleBoard actions={schedules.isError ? undefined : actions} snapshotVersion={schedules.dataUpdatedAt}
+      items={schedules.data?.data.items.map(restrict) ?? null} meta={schedules.data?.meta}
       loading={schedules.isLoading} links={{ run: runHref }} />
   </>;
 }

@@ -16,6 +16,7 @@ from concurrent.futures import CancelledError as ThreadCancelledError
 from typing import Any
 
 import requests
+from kortravelcommon.backoff import exponential_delay
 
 from ktc.core import ops_console
 from ktc.core.config import get_settings
@@ -51,7 +52,7 @@ def human_like_retry_delay(
     지수 백오프(`base * 2**attempt`)에 상한(`max_delay`)을 두고 ±`jitter` 비율의
     무작위 흔들림을 더한다. 너무 빠른(2·4·8초) 재시도 대신 충분히 늦은 대기를 준다.
     """
-    delay = min(base_delay_seconds * (2**attempt), max_delay_seconds)
+    delay = exponential_delay(base_delay_seconds, attempt, cap=max_delay_seconds)
     delay *= 1.0 + jitter * (2.0 * rng() - 1.0)
     return max(0.0, delay)
 

@@ -8,8 +8,18 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
+from kortravelcommon.ops.events import read_live_position
+from kortravelcommon.ops.failure_actions import failure_allowed_actions
+from kortravelcommon.ops.live import can_read_audit
 from kortravelcommon.ops.log_models import OpsConsoleLogs, OpsConsoleTimeline
-from kortravelcommon.ops.log_query import LogQuery, LogQueryEngine, LogSearchLimitError
+from kortravelcommon.ops.log_query import (
+    LogHistoryQuery,
+    LogQuery,
+    LogQueryEngine,
+    LogSearchLimitError,
+    read_log_rows,
+    timeline_source,
+)
 from kortravelcommon.ops.models import (
     AlertState,
     LogLevel,
@@ -33,10 +43,10 @@ from kortravelcommon.ops.request_id import current_request_id, is_valid_request_
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from ktc.core.security import require_admin_proxy
+from ktc.api.ops_access import Viewer, require_logs, require_viewer
+from ktc.core.ops_console import SCHEMA
 
 APP = "concierge"
-LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 PAGE = Annotated[int, Query(ge=1, le=200)]
 CURSOR = Annotated[str | None, Query(max_length=2048)]
 IDENTIFIER = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[\w.-]+$")]
@@ -98,9 +108,22 @@ class ConciergeLogs(LogQueryEngine):
 LOG_ENGINE = ConciergeLogs(rows_sql=_log_query("all"), timeline_sql=TIMELINE, timeline_limit=200)
 
 
-FAILURES = """
-    SELECT s.signature, s.state, s.kind, s.job_key, s.first_seen_at, s.last_seen_at,
-           s.count_total, s.last_run_id, s.sample_message, s.ack_by, s.ack_at, s.ack_memo, s.mute_until,
+class ConciergeHistory(ConciergeLogs):
+    # 기존 이력 계약에서 빈 문자열은 null과 구분한다.
+    def _record(self, row, app: str) -> OpsLogRecord:
+        record = super()._record(row, app)
+        if row.actor == "":
+            record.actor = ""
+        if row.event == "":
+            record.event = ""
+        return record
+
+
+_STATE = "CASE WHEN s.mute_until <= now() THEN 'open' ELSE s.state END"
+FAILURES = f"""
+    SELECT s.signature, {_STATE} AS state, s.kind, s.job_key, s.first_seen_at, s.last_seen_at,
+           s.count_total, s.last_run_id, s.sample_message, s.ack_by, s.ack_at, s.ack_memo,
+           CASE WHEN s.mute_until > now() THEN s.mute_until END AS mute_until,
            s.components ->> 'failure_reason' AS reason,
            NULLIF(s.components ->> 'step_key_normalized', '') AS step_key,
            NULLIF(s.components ->> 'root_error_class', '') AS error_class,
@@ -122,18 +145,20 @@ FAILURES = """
 """
 
 
-def _failure_item(row) -> OpsFailureSignature:
+def _failure_item(row, access) -> OpsFailureSignature:
+    logs = can_read_audit(access.scopes)
     return OpsFailureSignature(
         signature=row["signature"], state=row["state"], job_keys=row["job_keys"] or [row["job_key"]],
         reason=row["reason"], step_key=row["step_key"], error_class=row["error_class"],
         sqlstate=row["sqlstate"], upstream=row["upstream"], first_seen_at=row["first_seen_at"],
         last_seen_at=row["last_seen_at"], count_24h=row["count_24h"], count_total=row["count_total"],
-        last_run_id=row["last_run_id"], mute_until=row["mute_until"], allowed_actions=[],
-        sample_message=redact_text(row["sample_message"]) if row["sample_message"] else None,
+        last_run_id=row["last_run_id"], mute_until=row["mute_until"],
+        allowed_actions=failure_allowed_actions(access, row["state"]),
+        sample_message=redact_text(row["sample_message"]) if logs and row["sample_message"] else None,
         ack=OpsFailureAck(
             by=row["ack_by"], at=row["ack_at"],
-            memo=redact_text(row["ack_memo"]) if row["ack_memo"] else None,
-        ) if row["ack_by"] and row["ack_at"] else None,
+            memo=redact_text(row["ack_memo"]) if logs and row["ack_memo"] else None,
+        ) if logs and row["ack_by"] and row["ack_at"] else None,
         delivery=OpsAlertDelivery(
             channel=row["channel"], status=row["delivery_status"],
             at=row["delivery_at"], error_code=row["error_code"],
@@ -145,12 +170,14 @@ def no_cache(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-def envelope(data, started, *, page=None, sources=None):
+def envelope(data, started, *, page=None, sources=None, position: tuple[str, str] | None = None):
     return OpsEnvelope(
         data=data,
         meta=OpsMeta(
             request_id=current_request_id() or "-", duration_ms=int((monotonic() - started) * 1000),
             page=page, sources=sources,
+            live_cursor=position[0] if position else None,
+            ledger_id=position[1] if position else None,
         ),
     )
 
@@ -161,38 +188,38 @@ async def rows(engine, sql, params):
 
 
 def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(require_admin_proxy), Depends(no_cache)])
+    router = APIRouter(dependencies=[Depends(require_viewer), Depends(no_cache)])
     # 관리자 자격에서 목록 전용 HMAC 키를 도출한다. 로컬에서는 프로세스 수명 동안만 유효하다.
     key = digest(secret.encode(), b"concierge-ops-list-cursors", "sha256") if secret else token_bytes(32)
     codec = CursorCodec({"v1": key}, "v1")
 
     async def page(sql, *, kind, filters, size, cursor, time_col, id_col, params):
         fingerprint = query_fingerprint("newest", filters)
-        # 열 이름과 SQL 조각은 아래 고정 호출 지점의 값만 사용한다.
-        where = ""
+        after = None
         if cursor:
             try:
                 at, row_id = codec.decode(cursor, kind=kind, fingerprint=fingerprint)
-                where = f"WHERE ({time_col}, {id_col}) < (:boundary_at, :boundary_id)"
-                params = {**params, "boundary_at": datetime.fromisoformat(at), "boundary_id": row_id}
+                after = (datetime.fromisoformat(at), row_id)
             except (CursorTampered, TypeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
-        result = await rows(
-            engine,
-            f"""SELECT * FROM ({sql}) AS records {where}
-                ORDER BY {time_col} DESC, {id_col} DESC LIMIT :size""",
-            {**params, "size": size + 1},
-        )
+        # 열 이름과 SQL 조각은 아래 고정 호출 지점의 값만 사용한다.
+        async with engine.connect() as conn:
+            records, more = await read_log_rows(
+                conn, f"SELECT * FROM ({sql}) AS records WHERE TRUE", params,
+                at_column=time_col, key_column=id_col, after=after, page_size=size,
+            )
+        result = [row._mapping for row in records]
         next_cursor = None
-        if len(result) > size:
-            last = result[size - 1]
+        if more:
+            last = result[-1]
             next_cursor = codec.encode(
                 kind=kind, fingerprint=fingerprint, key=[last[time_col].isoformat(), last[id_col]]
             )
-        return result[:size], OpsPageMeta(page_size=size, next_cursor=next_cursor)
+        return result, OpsPageMeta(page_size=size, next_cursor=next_cursor)
 
     @router.get("/failures", response_model=OpsEnvelope[OpsFailureList])
     async def failures(
+        access: Viewer,
         state: AlertState | None = None,
         include_canceled: bool = False,
         page_size: PAGE = 50,
@@ -201,24 +228,24 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         started = monotonic()
         filters = {"state": state, "include_canceled": include_canceled}
         result, meta = await page(
-            FAILURES + """
+            FAILURES + f"""
                 WHERE (:include_canceled OR s.kind <> 'canceled_manual')
-                  AND (CAST(:state AS text) IS NULL OR s.state = :state)
+                  AND (CAST(:state AS text) IS NULL OR {_STATE} = :state)
             """,
             kind="failures", filters=filters, size=page_size, cursor=cursor,
             time_col="last_seen_at", id_col="signature", params=filters,
         )
-        return envelope(OpsFailureList(items=[_failure_item(row) for row in result]), started, page=meta)
+        return envelope(OpsFailureList(items=[_failure_item(row, access) for row in result]), started, page=meta)
 
     @router.get("/failures/{signature}", response_model=OpsEnvelope[OpsFailureSignature])
-    async def failure_detail(signature: Annotated[str, Path(min_length=1, max_length=256)]):
+    async def failure_detail(access: Viewer, signature: Annotated[str, Path(min_length=1, max_length=256)]):
         started = monotonic()
         result = await rows(engine, FAILURES + " WHERE s.signature = :signature", {"signature": signature})
         if not result:
             raise HTTPException(status_code=404, detail={"code": "FAILURE_NOT_FOUND"})
-        return envelope(_failure_item(result[0]), started)
+        return envelope(_failure_item(result[0], access), started)
 
-    @router.get("/logs", response_model=OpsEnvelope[OpsConsoleLogs])
+    @router.get("/logs", dependencies=[Depends(require_logs)], response_model=OpsEnvelope[OpsConsoleLogs])
     async def logs(
         source: LogSource | Literal["all"] = "system",
         min_level: LogLevel = "DEBUG",
@@ -228,78 +255,35 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         cursor: Annotated[str | None, Query(max_length=5120)] = None,
     ):
         started = monotonic()
-        if minutes in (15, 60, 1440):
-            try:
-                data, meta = await LOG_ENGINE.read_logs(engine, APP, codec, LogQuery(
-                    source=source, minutes=minutes, min_level=min_level, q=q, page_size=page_size, cursor=cursor,
-                ))
-            except CursorTampered as exc:
-                raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
-            except LogSearchLimitError as exc:
-                raise HTTPException(status_code=422, detail={"code": "LOG_SEARCH_LIMIT"}) from exc
-            return envelope(data, started, page=OpsPageMeta(**meta), sources=[
-                OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC)),
-            ])
-        # 기간을 생략하거나 임의 분 단위를 쓰는 기존 REST 소비자는 종전 계약을 유지한다.
-        search = q.strip().casefold()
-        fingerprint = query_fingerprint("newest", {
-            "source": source, "min_level": min_level, "q": search, "minutes": minutes,
-        })
-        end = datetime.now(UTC)
-        params = {"levels": list(LEVELS[LEVELS.index(min_level):])}
-        where = "level = ANY(:levels) AND at <= :end_at"
-        if cursor:
-            try:
-                stamp, boundary = codec.decode(cursor, kind="logs", fingerprint=fingerprint)
-                end = datetime.fromisoformat(stamp)
-                if boundary:
-                    at, origin, row_id = boundary
-                    where += " AND (at, source, log_id) < (:at, :origin, :row_id)"
-                    params.update(at=datetime.fromisoformat(at), origin=origin, row_id=row_id)
-            except (CursorTampered, TypeError, ValueError) as exc:
-                raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
-        if minutes:
-            where += " AND at >= :start_at"
-            params["start_at"] = end - timedelta(minutes=minutes)
-        params.update(end_at=end, limit=10001 if search else page_size + 1)
-        sql = f"""SELECT * FROM ({_log_query(source)}) AS logs WHERE {where}
-                  ORDER BY at DESC, source DESC, log_id DESC LIMIT :limit"""
-        items = []
-        next_cursor = None
-        sources = [OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC))]
-        # 숨긴 값의 존재를 검색으로 추측하지 못하도록 화면에 나가는 값만 비교한다.
-        async with engine.connect() as conn, conn.stream(text(sql), params) as stream:
-            scanned = 0
-            async for row in stream.mappings():
-                scanned += 1
-                if scanned > 10000:
-                    sources = [OpsSourceStatus(
-                        name=APP, status="stale", reason="SEARCH_LIMIT", checked_at=datetime.now(UTC),
-                    )]
-                    break
-                record = dict(row)
-                for field in ("message", "logger", "event", "actor"):
-                    if record[field]:
-                        record[field] = redact_text(record[field])
-                if search and not any(
-                    search in (record[field] or "").casefold()
-                    for field in ("message", "logger", "event", "request_id", "run_id")
-                ):
-                    continue
-                if len(items) == page_size:
-                    last = items[-1]
-                    next_cursor = codec.encode(
-                        kind="logs", fingerprint=fingerprint,
-                        key=[end.isoformat(), [last.at.isoformat(), last.source, last.log_id]],
-                    )
-                    break
-                record["detail"] = redact_value(record["detail"])
-                items.append(OpsLogRecord.model_validate({**record, "app": APP}))
-        first = codec.encode(kind="logs", fingerprint=fingerprint, key=[end.isoformat(), None])
-        return envelope(
-            OpsConsoleLogs(items=items, first_cursor=first), started, sources=sources,
-            page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor),
-        )
+        # 첫 시스템 목록보다 먼저 읽어 조회 중 도착한 log.tail을 놓치지 않는다.
+        # 서명된 첫 쪽 복귀 커서도 저장 검색이므로 실시간 시작점으로 쓰지 않는다.
+        position = None
+        if source == "system" and cursor is None:
+            async with engine.connect() as conn:
+                position = await read_live_position(conn, SCHEMA)
+        filters = {
+            "source": source, "minutes": minutes, "min_level": min_level, "q": q,
+            "page_size": page_size, "cursor": cursor,
+        }
+        try:
+            if minutes in (15, 60, 1440):
+                data, meta = await LOG_ENGINE.read_logs(engine, APP, codec, LogQuery.model_validate(filters))
+                truncated = False
+            else:
+                # 기존 이력은 원천별 ID 중복을 허용하고 검색 한도까지의 결과를 유지한다.
+                history = ConciergeHistory(rows_sql=_log_query(source), timeline_sql=TIMELINE)
+                data, meta, truncated = await history.read_history(
+                    engine, APP, codec, LogHistoryQuery.model_validate(filters),
+                )
+        except CursorTampered as exc:
+            raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
+        except LogSearchLimitError as exc:
+            raise HTTPException(status_code=422, detail={"code": "LOG_SEARCH_LIMIT"}) from exc
+        status = OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC))
+        if truncated:
+            status.status = "stale"
+            status.reason = "SEARCH_LIMIT"
+        return envelope(data, started, page=OpsPageMeta(**meta), position=position, sources=[status])
 
     @router.get("/calls/outbound", response_model=OpsEnvelope[OpsOutboundCallsData])
     async def outbound(window_hours: Annotated[int, Query(ge=1, le=168)] = 24):
@@ -320,7 +304,7 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
             window_from=start, window_to=end, targets=[OpsOutboundTargetStats.model_validate(row) for row in result],
         ), started)
 
-    @router.get("/calls/outbound/records")
+    @router.get("/calls/outbound/records", dependencies=[Depends(require_logs)])
     async def outbound_records(
         target: Annotated[str | None, Query(max_length=256)] = None,
         page_size: PAGE = 50,
@@ -336,7 +320,7 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         return envelope({"items": [OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}) for row in result]},
                         started, page=meta)
 
-    @router.get("/calls/inbound")
+    @router.get("/calls/inbound", dependencies=[Depends(require_logs)])
     async def inbound(page_size: PAGE = 50, cursor: CURSOR = None):
         started = monotonic()
         result, meta = await page(
@@ -345,7 +329,7 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         )
         return envelope({"items": [OpsInboundRequestRecord.model_validate(row) for row in result]}, started, page=meta)
 
-    @router.get("/calls/{call_id}", response_model=OpsEnvelope[OpsCallRecord])
+    @router.get("/calls/{call_id}", dependencies=[Depends(require_logs)], response_model=OpsEnvelope[OpsCallRecord])
     async def call_detail(call_id: IDENTIFIER):
         started = monotonic()
         result = await rows(engine, "SELECT * FROM ops_console.ops_call_log WHERE call_id = :id", {"id": call_id})
@@ -354,25 +338,20 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         row = result[0]
         return envelope(OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}), started)
 
-    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsConsoleTimeline])
+    @router.get("/timeline/{request_id}", dependencies=[Depends(require_logs)], response_model=OpsEnvelope[OpsConsoleTimeline])
     async def timeline(request_id: IDENTIFIER, local_only: bool = False):
         started = monotonic()
         if not is_valid_request_id(request_id):
             raise HTTPException(status_code=422, detail="요청 ID 형식이 올바르지 않습니다.")
         data, truncated = await LOG_ENGINE.read_timeline(engine, APP, request_id)
-        checked_at = datetime.now(UTC)
-        sources = [OpsSourceStatus(name=APP, status="ok", checked_at=checked_at)]
-        if truncated:
-            sources = [OpsSourceStatus(
-                name=APP, status="stale", reason="TIMELINE_TRUNCATED", checked_at=checked_at,
-            )]
+        sources = [timeline_source(APP, truncated)]
         if not local_only and await rows(engine, """
             SELECT 1 FROM ops_console.ops_call_log WHERE request_id = :rid
             AND direction = 'outbound' AND target = 'kor-travel-geo' LIMIT 1
         """, {"rid": request_id}):
             # Geo 서비스 간 조회 계약 활성화 전에도 누락을 완전한 결과로 표시하지 않는다.
             sources.append(OpsSourceStatus(
-                name="geo", status="unavailable", reason="NOT_CONFIGURED", checked_at=checked_at,
+                name="geo", status="unavailable", reason="NOT_CONFIGURED", checked_at=sources[0].checked_at,
             ))
         return envelope(data, started, sources=sources)
 

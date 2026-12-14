@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
+import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, type AnchorHTMLAttributes } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  pathname: "/jobs/one", replace: vi.fn(), refresh: vi.fn(), clear: vi.fn(),
+  pathname: "/jobs/one", replace: vi.fn(), refresh: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -17,7 +18,7 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("@tanstack/react-query", async (original) => ({
   ...await original<typeof import("@tanstack/react-query")>(),
-  useQueryClient: () => ({ clear: state.clear }),
+  useQueryClient: () => client,
 }));
 vi.mock("@/components/JobStatusLink", () => ({
   JobStatusLink: () => createElement("a", { href: "/jobs", "data-testid": "job-observer" }, "작업 상태"),
@@ -25,8 +26,15 @@ vi.mock("@/components/JobStatusLink", () => ({
 
 import { AdminPageTitle } from "@kor-travel/ui/admin-shell";
 
+import { session } from "@/lib/ops-read";
 import { AppShell } from "./AppShell";
+import { OpsAccess } from "./OpsAccess";
 
+const all = ["dagster", "failures", "calls", "resources", "logs"];
+const capabilities = (names: string[]) => Response.json({ data: { capabilities: names, actions: [] } });
+const links = () => [...host.querySelectorAll('[data-slot="app-menu-link"]')].map(a => a.getAttribute("href"));
+
+let client: QueryClient;
 let root: Root;
 let host: HTMLDivElement;
 let desktop = true;
@@ -53,11 +61,14 @@ async function click(button: Element | null) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  client = new QueryClient();
+  vi.spyOn(client, "clear");
   localStorage.clear();
   desktop = true;
   state.pathname = "/jobs/one";
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url === "/api/auth/logout" ? Response.json({ ok: true }) : capabilities(all)));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
@@ -157,9 +168,129 @@ describe("Common AdminShell 이관", () => {
     await render();
     await click(document.querySelector('button[aria-label="메뉴 열기"]'));
     await click(document.querySelector('[role="dialog"] button[aria-label="로그아웃"]'));
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/auth/logout", { method: "POST" });
-    expect(state.clear).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({ method: "POST", redirect: "error" }));
+    expect(localStorage.getItem("concierge:logout")).not.toBeNull();
+    expect(client.clear).toHaveBeenCalledTimes(1);
     expect(state.replace).toHaveBeenCalledWith("/login");
     expect(state.refresh).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each(["storage", "BroadcastChannel"])("다른 탭 로그아웃(%s)은 일반 관리자 본문과 로그인 기록 캐시를 즉시 비운다", async transport => {
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("BroadcastChannel", class {
+    constructor(name: string) { if (name === "concierge:logout") listeners.add(this.notify); }
+    onmessage = () => {};
+    close() { listeners.delete(this.notify); }
+    notify = () => this.onmessage();
+  });
+  state.pathname = "/status";
+  const key = ["login-events", "status"];
+  const history = "최근 로그인 192.0.2.10";
+  client.setQueryData(key, history);
+  await render(history);
+  await act(async () => {
+    session.invalidate();
+    window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" }));
+  });
+  expect(host.textContent).toContain(history);
+  expect(client.getQueryData(key)).toBe(history);
+  expect(state.replace).not.toHaveBeenCalled();
+  const remoteLogout = () => {
+    if (transport === "storage") window.dispatchEvent(new StorageEvent("storage", { key: "concierge:logout", newValue: "1" }));
+    else listeners.forEach(notify => notify());
+  };
+  await act(async () => { remoteLogout(); remoteLogout(); });
+  expect(document.body.textContent).not.toContain(history);
+  expect(host.querySelector('[data-slot="admin-shell"]')).toBeNull();
+  expect(client.getQueryData(key)).toBeUndefined();
+  expect(client.clear).toHaveBeenCalledTimes(1);
+  expect(state.replace).toHaveBeenCalledExactlyOnceWith("/login");
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(fetch).not.toHaveBeenCalledWith("/api/auth/logout", expect.anything());
+  expect(localStorage.getItem("concierge:logout")).toBeNull();
+});
+
+it("다른 탭에서 로그아웃을 완료하면 이 탭의 늦은 실패로 재시도 화면을 열지 않는다", async () => {
+  await render();
+  const pending = Promise.withResolvers<Response>();
+  vi.mocked(fetch).mockReturnValueOnce(pending.promise);
+  await click(host.querySelector('[aria-label="로그아웃"]'));
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key: "concierge:logout", newValue: "1" }));
+    pending.resolve(new Response(null, { status: 503 }));
+  });
+  expect(state.replace).toHaveBeenCalledExactlyOnceWith("/login");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.textContent).not.toContain("기존 본문");
+});
+
+it.each(["503", "network", "invalid-body"])("로그아웃 실패 %s 시 화면을 잠그고 다시 시도한 뒤에만 이동한다", async mode => {
+  await render("비공개 본문");
+  const pending = Promise.withResolvers<Response>();
+  vi.mocked(fetch).mockReturnValueOnce(pending.promise);
+  await click(host.querySelector('[aria-label="로그아웃"]'));
+  expect(document.body.textContent).not.toContain("비공개 본문");
+  expect(client.clear).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    if (mode === "network") pending.reject(new Error("private"));
+    else pending.resolve(Response.json({ error: "private" }, { status: mode === "503" ? 503 : 200 }));
+  });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("로그아웃");
+  expect(host.textContent).not.toContain("private");
+  expect(state.replace).not.toHaveBeenCalled();
+  expect(state.refresh).not.toHaveBeenCalled();
+  expect(localStorage.getItem("concierge:logout")).toBeNull();
+  await click(host.querySelector("button"));
+  expect(state.replace).toHaveBeenCalledExactlyOnceWith("/login");
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem("concierge:logout")).not.toBeNull();
+});
+
+it("운영 화면에서 검증한 권한이 회수·복구되면 본문과 메뉴를 함께 바꾼다", async () => {
+  state.pathname = "/ops";
+  let names = all;
+  vi.mocked(fetch).mockImplementation(async url =>
+    url === "/api/auth/session" ? Response.json({ revision: "A" }) : capabilities(names));
+  await act(async () => root.render(createElement(AppShell, null,
+    createElement(OpsAccess, { required: ["logs"], children: "보호된 로그" }))));
+  expect(host.textContent).toContain("보호된 로그");
+  expect(links()).toContain("/ops");
+  expect(links()).toContain("/ops/resources");
+  names = ["calls", "dagster", "failures"];
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(host.textContent).not.toContain("보호된 로그");
+  expect(host.textContent).toContain("조회할 권한이 없습니다");
+  expect(links()).not.toContain("/ops");
+  expect(links()).not.toContain("/ops/resources");
+  expect(links()).toContain("/ops?view=calls");
+  names = all;
+  await click([...host.querySelectorAll("button")].find(button => button.textContent === "다시 시도") ?? null);
+  expect(host.textContent).toContain("보호된 로그");
+  expect(links()).toContain("/ops");
+  expect(links()).toContain("/ops/resources");
+});
+
+it("메뉴는 권한 확인 전·회수 후·이전 요청의 지연 응답에도 제한한다", async () => {
+  const pending = Promise.withResolvers<Response>();
+  vi.mocked(fetch).mockReturnValueOnce(pending.promise);
+  await render();
+  expect(links().some(href => href?.startsWith("/ops"))).toBe(false);
+  await act(async () => pending.resolve(capabilities(all)));
+  expect(links()).toContain("/ops/resources");
+  vi.mocked(fetch).mockResolvedValueOnce(capabilities(["dagster", "failures", "calls"]));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(links()).not.toContain("/ops/resources");
+  expect(links()).not.toContain("/ops");
+  expect(links()).toContain("/ops/overview");
+  expect(links()).toContain("/ops?view=schedules");
+  expect(links()).toContain("/ops?view=calls");
+  const late = Promise.withResolvers<Response>();
+  vi.mocked(fetch).mockReturnValueOnce(late.promise);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => session.invalidate());
+  await act(async () => late.resolve(capabilities(all)));
+  expect(links().some(href => href?.startsWith("/ops"))).toBe(false);
+  expect(links()).toContain("/jobs");
 });

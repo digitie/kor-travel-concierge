@@ -383,17 +383,19 @@ async def test_native_timeout_preserves_owned_lease_and_spends_recovery_budget(
     )
 
 
-def test_native_timeout_uses_actual_start_and_native_cap():
+def test_native_timeout_uses_actual_start_and_native_cap(monkeypatch):
+    now = utcnow()
+    monkeypatch.setattr(rt, "utcnow", lambda: now)
     run = native("native-old", DagsterRunStatus.CANCELING)
     run.tags["dagster/max_runtime"] = "60"
     instance = SimpleNamespace(
         get_run_record_by_id=lambda owner: SimpleNamespace(
-            start_time=utcnow().timestamp() - 61
+            start_time=now.timestamp() - 60
         )
     )
     assert rt.native_runtime_expired(instance, run)
     instance.get_run_record_by_id = lambda owner: SimpleNamespace(
-        start_time=utcnow().timestamp() - 10
+        start_time=now.timestamp() - 59.99
     )
     assert not rt.native_runtime_expired(instance, run)
     instance.get_run_record_by_id = lambda owner: None

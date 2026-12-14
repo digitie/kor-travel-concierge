@@ -6,6 +6,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
+from kortravelcommon.backoff import exponential_delay
+from kortravelcommon.pg_errors import driver_sqlstate, explicit_pg_chain
 from sqlalchemy.exc import (
     DBAPIError,
     DisconnectionError,
@@ -30,11 +32,8 @@ def is_transient_database_error(exc: BaseException) -> bool:
     if transient_root(exc) is not exc:
         # 무효가 된 세션을 다시 쓴 오류다. 원인은 앞선 flush 실패(__context__)에 있다.
         return is_transient_database_error(transient_root(exc))
-    current: BaseException | None = exc
-    seen: set[int] = set()
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        code = getattr(current, "sqlstate", None) or getattr(current, "pgcode", None)
+    for current in explicit_pg_chain(exc):
+        code = driver_sqlstate(current, pgcode=True)
         if code:
             return str(code).startswith("08") or code in {
                 "57P01",
@@ -45,7 +44,6 @@ def is_transient_database_error(exc: BaseException) -> bool:
                 # lock_timeout: 같은 행을 잠깐 쥔 다른 세션과의 경합이다(IO 정체 때 늘어남).
                 "55P03",
             }
-        current = getattr(current, "orig", None) or current.__cause__
     return (
         isinstance(
             exc, (OperationalError, InterfaceError, DisconnectionError, ConnectionError)
@@ -60,7 +58,7 @@ def is_transient_database_error(exc: BaseException) -> bool:
 
 def retry_delay(attempt: int, *, base: float = 2) -> float:
     """2·4·8·16·30초 백오프. 장기 장애에서도 수치가 무한히 커지지 않는다."""
-    return min(30, base * (2 ** min(max(attempt - 1, 0), 5)))
+    return exponential_delay(base, min(max(attempt - 1, 0), 5), cap=30)
 
 
 async def retry_database(

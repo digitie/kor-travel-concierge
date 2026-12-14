@@ -1,5 +1,6 @@
 "use client";
 
+import { session, subscribeRemoteLogout } from "@/lib/ops-read";
 import { AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
 import { AppMenu, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,8 +10,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { MenuAccessContext, useMenuAccess } from "@/lib/ops-menu-access";
 import { JobStatusLink } from "@/components/JobStatusLink";
 import { OpsLiveIndicator } from "@/components/OpsLive";
 import { Button } from "@/components/ui/button";
@@ -57,21 +59,23 @@ const navGroups: readonly NavGroup[] = [
   },
 ] as const;
 
-const pipeline = opsGroups.find(group => group.id === "ops-pipeline");
-const menuGroups = [
-  ...navGroups.map(group => ({
-    id: group.label,
-    label: group.label,
-    items: [
-      ...(group.label === pipeline?.label ? pipeline.items : []),
-      ...group.items.map(item => ({
-        id: item.href, href: item.href, label: item.label, exact: item.href === "/",
-        icon: <item.icon className="size-4" />,
-      })),
-    ],
-  })),
-  ...opsGroups.filter(group => group !== pipeline),
-];
+function buildMenu(groups: ReturnType<typeof opsGroups>) {
+  const pipeline = groups.find(group => group.id === "ops-pipeline");
+  return [
+    ...navGroups.map(group => ({
+      id: group.label,
+      label: group.label,
+      items: [
+        ...(group.label === pipeline?.label ? pipeline.items : []),
+        ...group.items.map(item => ({
+          id: item.href, href: item.href, label: item.label, exact: item.href === "/",
+          icon: <item.icon className="size-4" />,
+        })),
+      ],
+    })),
+    ...groups.filter(group => group !== pipeline),
+  ];
+}
 
 const navItems = navGroups.flatMap((group) => group.items);
 const SIDEBAR_COLLAPSED_KEY = "kor-travel-concierge:sidebar-collapsed";
@@ -143,22 +147,56 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const search = useSearchParams();
-  const ops = currentOpsPage(pathname + "?" + search.toString());
+  const completed = useRef(false);
+  const [logoutState, setLogoutState] = useState<"pending" | "failed" | "confirmed" | null>(null);
+  const { capabilities, publish } = useMenuAccess(pathname, logoutState !== null);
+  const groups = useMemo(() => opsGroups(capabilities), [capabilities]);
+  const menuGroups = useMemo(() => buildMenu(groups), [groups]);
+  const ops = currentOpsPage(pathname + "?" + search.toString(), groups);
   const activeHref = pickActiveNavHref(pathname === "/ops/x/jobs" ? "/jobs" : pathname, navItems.map((item) => item.href));
   const activeGroup = navGroups.find((group) => group.items.some((item) => item.href === activeHref));
   const route = adminRouteLayout(pathname);
 
-  async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-    window.dispatchEvent(new Event("concierge:ops-denied"));
-    if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel("concierge:logout");
-      channel.postMessage("logout");
-      channel.close();
-    }
-    queryClient.clear();
+  function finishLogout(source: "local" | "remote") {
+    if (completed.current) return;
+    completed.current = true;
+    setLogoutState("confirmed");
+    if (source === "remote") queryClient.clear();
+    else session.logout();
     router.replace("/login");
     router.refresh();
+  }
+
+  const onRemoteLogout = useEffectEvent(() => finishLogout("remote"));
+  useEffect(() => subscribeRemoteLogout(() => onRemoteLogout()), []);
+
+  async function logout() {
+    if (logoutState === "pending") return;
+    setLogoutState("pending");
+    // 이 탭은 즉시 잠근다. 다른 탭에는 서버가 폐기를 확인한 뒤에만 완료를 알린다.
+    session.invalidate();
+    queryClient.clear();
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10_000),
+      });
+      if (response.ok && (await response.json())?.ok === true) {
+        finishLogout("local");
+        return;
+      }
+    } catch { /* 응답을 확인하지 못하면 잠금 상태에서 재시도한다. */ }
+    if (!completed.current) setLogoutState("failed");
+  }
+
+  if (logoutState) {
+    return (
+      <main className="grid min-h-dvh place-content-center justify-items-center gap-4 px-6 text-center">
+        {logoutState === "failed" ? <>
+          <p role="alert">로그아웃을 확인하지 못했습니다. 세션이 남아 있을 수 있습니다.</p>
+          <Button type="button" onClick={logout}>로그아웃 다시 시도</Button>
+        </> : <p role="status">{logoutState === "confirmed" ? "로그인 화면으로 이동합니다." : "로그아웃을 확인하고 있습니다."}</p>}
+      </main>
+    );
   }
 
   return (
@@ -189,7 +227,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       }
     >
-      {children}
+      <MenuAccessContext.Provider value={publish}>{children}</MenuAccessContext.Provider>
     </AdminShell>
   );
 }

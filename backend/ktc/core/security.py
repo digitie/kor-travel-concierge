@@ -10,13 +10,12 @@
 
 from __future__ import annotations
 
-import hmac
-import ipaddress
 import logging
 import re
 
 from fastapi import Depends, HTTPException, Query, Request, Security, status
 from fastapi.security import APIKeyHeader
+from kortravelcommon.auth import constant_time_equal, peer_in_networks
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc.core.config import Settings, get_settings
@@ -121,14 +120,14 @@ async def require_api_key(
         )
 
     if credential_source == "header" and provided_key is not None and any(
-        hmac.compare_digest(provided_key, static_key)
+        constant_time_equal(provided_key, static_key)
         for static_key in settings.api_keys
     ):
         _authorize_scope(request, "admin")
         return
 
     if credential_source == "query" and provided_key is not None and any(
-        hmac.compare_digest(provided_key, static_key)
+        constant_time_equal(provided_key, static_key)
         for static_key in settings.api_keys
     ):
         raise HTTPException(
@@ -197,7 +196,7 @@ def resolve_admin_proxy_actor(request: Request, settings: Settings) -> str | Non
     if not expected_secret:
         return None
     actual_secret = (request.headers.get(ADMIN_PROXY_SECRET_HEADER_NAME) or "").strip()
-    if not actual_secret or not hmac.compare_digest(actual_secret, expected_secret):
+    if not actual_secret or not constant_time_equal(actual_secret, expected_secret):
         return None
     actor = (request.headers.get(ADMIN_ACTOR_HEADER_NAME) or "").strip()
     return actor or None
@@ -233,7 +232,7 @@ async def require_prometheus_access(
     expected_key = settings.PROMETHEUS_METRICS_API_KEY.strip()
     if expected_key:
         provided_key = (request.headers.get(API_KEY_HEADER_NAME) or "").strip()
-        if provided_key and hmac.compare_digest(provided_key, expected_key):
+        if provided_key and constant_time_equal(provided_key, expected_key):
             return
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -257,16 +256,9 @@ async def require_prometheus_access(
 
 
 def _peer_in_cidrs(request: Request, cidrs: list[str]) -> bool:
-    if not cidrs or request.client is None:
-        return False
-    try:
-        peer_ip = ipaddress.ip_address(request.client.host)
-    except ValueError:
-        return False
-    for raw in cidrs:
-        try:
-            if peer_ip in ipaddress.ip_network(raw, strict=False):
-                return True
-        except ValueError:
-            logger.warning("잘못된 CIDR 설정을 무시한다: %s", raw)
-    return False
+    peer = request.client.host if request.client is not None else None
+    return peer_in_networks(peer, cidrs, on_invalid_cidr=_warn_invalid_cidr)
+
+
+def _warn_invalid_cidr(raw: str) -> None:
+    logger.warning("잘못된 CIDR 설정을 무시한다: %s", raw)
