@@ -2,29 +2,19 @@
 
 import {
   createOpsActionAdapter, OpsScreenFallback, OpsSessionBoundary,
-  type OpsActionHandlers, type OpsAllowedAction, type OpsCapabilities,
+  type OpsActionHandlers, type OpsAllowedAction,
 } from "@kor-travel/ui/ops";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { MenuAccessContext } from "@/lib/ops-menu-access";
 import { useLiveSession } from "@/components/OpsLive";
-import { readOps, session, verifyAdmin } from "@/lib/ops-read";
+import { readAccess, session, type Access } from "@/lib/ops-read";
 
-type Access = OpsCapabilities & { revision: string };
 const AccessContext = createContext<Access>({ capabilities: [], actions: [], topics: [], revision: "" });
-
-async function readAccess(signal: AbortSignal) {
-  const revision = await verifyAdmin(signal);
-  signal.throwIfAborted();
-  if (!revision?.trim()) return null;
-  const { data, meta } = await readOps<OpsCapabilities>("/capabilities", signal);
-  if (!Array.isArray(data?.capabilities) || !Array.isArray(data.actions)) return null;
-  const access: Access = { revision, capabilities: [...data.capabilities].sort(),
-    actions: [...data.actions].sort(), topics: [...(data.topics ?? [])].sort() };
-  return { access, meta };
-}
 
 export function OpsAccess({ required, children }: { required: readonly string[]; children: ReactNode }) {
   const renew = useLiveSession();
+  const publish = useContext(MenuAccessContext);
   const [access, setAccess] = useState<Access | null>(null);
   const [attempt, setAttempt] = useState(0);
   const verify = useCallback(async (signal: AbortSignal) => {
@@ -33,11 +23,12 @@ export function OpsAccess({ required, children }: { required: readonly string[];
     const key = next && JSON.stringify(next.access);
     const capabilities = new Set(next?.access.capabilities);
     const allowed = next && required.every(name => capabilities.has(name));
+    publish(next?.access.capabilities ?? []);
     setAccess(allowed ? next.access : null);
     renew(allowed && key
       ? { key, data: next.access, meta: next.meta } : null);
     return key;
-  }, [required, renew]);
+  }, [required, renew, publish]);
   return (
     <OpsSessionBoundary key={attempt} scopeKey={JSON.stringify(required)} verify={verify} subscribe={session.subscribe}>
       {access

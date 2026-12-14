@@ -1,4 +1,4 @@
-import { createOpsLiveReaders, createOpsSessionEvents, type OpsGet, type OpsEnvelope } from "@kor-travel/ui/ops";
+import { createOpsLiveReaders, createOpsSessionEvents, type OpsCapabilities, type OpsGet, type OpsEnvelope } from "@kor-travel/ui/ops";
 
 export async function readOps<T>(path: string, signal: AbortSignal): Promise<OpsEnvelope<T>> {
   const response = await fetch("/api/v1/admin/ops" + path, { cache: "no-store", signal });
@@ -17,14 +17,47 @@ export async function readOps<T>(path: string, signal: AbortSignal): Promise<Ops
   return response.json();
 }
 
-export async function verifyAdmin(signal: AbortSignal) {
+export async function verifyAdmin(signal: AbortSignal, retryUnavailable = false) {
   const response = await fetch("/api/auth/session", { cache: "no-store", signal, redirect: "error" });
+  if (retryUnavailable && response.status >= 500) throw responseError(response);
   if (!response.ok) return null;
   const { revision } = await response.json();
   return typeof revision === "string" ? revision : null;
 }
 
-export const session = createOpsSessionEvents("concierge:logout");
+export type Access = OpsCapabilities & { revision: string };
+
+export async function readAccess(signal: AbortSignal, expectedRevision?: string) {
+  const revision = await verifyAdmin(signal, expectedRevision !== undefined);
+  signal.throwIfAborted();
+  if (!revision?.trim() || (expectedRevision !== undefined && revision !== expectedRevision)) return null;
+  const { data, meta } = await readOps<OpsCapabilities>("/capabilities", signal);
+  signal.throwIfAborted();
+  if (!Array.isArray(data?.capabilities) || !Array.isArray(data.actions)) return null;
+  const access: Access = { revision, capabilities: [...data.capabilities].sort(),
+    actions: [...data.actions].sort(), topics: [...(data.topics ?? [])].sort() };
+  return { access, meta };
+}
+
+const logoutKey = "concierge:logout";
+export const session = createOpsSessionEvents(logoutKey);
+
+// session.subscribe는 현재 탭의 권한 거부도 알린다. 셸 전체는 다른 탭의 로그아웃 통지만 받는다.
+export function subscribeRemoteLogout(listener: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === logoutKey) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  let channel: BroadcastChannel | undefined;
+  try {
+    channel = new BroadcastChannel(logoutKey);
+    channel.onmessage = listener;
+  } catch { /* 채널을 사용할 수 없으면 저장소 이벤트만 받는다. */ }
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    channel?.close();
+  };
+}
 
 export function responseError(response: Response) {
   return Object.assign(new Error("운영 정보를 읽지 못했습니다 (HTTP " + response.status + ")"), { status: response.status });

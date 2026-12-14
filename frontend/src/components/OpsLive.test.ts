@@ -133,3 +133,61 @@ it("거절·로그아웃 뒤 검증된 새 권한과 위치로만 복귀하고 �
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["복구", "503 후 복구", "401", "403", "권한 회수", "세션 변경", "로그아웃"])("검증된 권한에 원장 위치가 없으면 같은 세션에서만 재시도한다 (%s)", async mode => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const client = new QueryClient();
+  let attempts = 0;
+  let revision = "verified";
+  let unavailable = mode === "503 후 복구";
+  const options = () => vi.mocked(useOpsLive).mock.calls.at(-1)![0];
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/auth/session") {
+      if (attempts === 2 && unavailable) {
+        unavailable = false;
+        return new Response(null, { status: 503 });
+      }
+      if (attempts === 2 && mode === "401") return new Response(null, { status: 401 });
+      return Response.json({ revision });
+    }
+    if (url !== "/api/v1/admin/ops/capabilities") throw new Error("예상하지 않은 요청");
+    attempts++;
+    if (attempts === 3 && mode === "403") return new Response(null, { status: 403 });
+    return Response.json({
+      data: {
+        capabilities: attempts === 3 && mode === "권한 회수" ? ["live"] : ["live", "failures"],
+        actions: [], topics: ["failure.signature"],
+      },
+      meta: attempts < 3 ? {} : { live_cursor: "57", ledger_id: "latest" },
+    });
+  });
+  try {
+    await act(async () => root.render(createElement(QueryClientProvider, { client },
+      createElement(OpsLiveProvider, {
+        liveUrl: "wss://example.invalid/live",
+        children: createElement(OpsAccess, { required: ["failures"], children: "실패 목록" }),
+      }))));
+    expect(host.textContent).toContain("실패 목록");
+    expect(options().enabled).toBe(false);
+    expect(attempts).toBe(2);
+    if (mode === "로그아웃") await act(async () => session.invalidate());
+    if (mode === "세션 변경") revision = "another";
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    if (mode.endsWith("복구")) {
+      expect(options().enabled).toBe(true);
+      expect(options().subs).toEqual([{ name: "failures", topic: "failure.signature", since: "57", ledgerId: "latest" }]);
+    } else {
+      expect(options().enabled).toBe(false);
+      expect(host.textContent).toContain("세션 다시 확인");
+    }
+    expect(attempts).toBe(["로그아웃", "세션 변경", "401"].includes(mode) ? 2 : 3);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
