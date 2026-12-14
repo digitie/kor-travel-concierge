@@ -22,6 +22,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from ktc import telemetry
 from ktc.api import ops as ops_api
 from ktc.api import router
+from ktc.api.routes import SELECTED_HIT_ERRORS
 from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.core.database import init_db
@@ -106,9 +107,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        return JSONResponse(
-            status_code=422, content={"detail": safe_validation_errors(exc.errors(), request=request)}
-        )
+        detail = safe_validation_errors(exc.errors(), request=request)
+        # 원본 예외나 입력을 읽지 않고, 검수 시각 오류 두 종류만 기존 공개 형식으로 복원한다.
+        for error in detail:
+            if message := SELECTED_HIT_ERRORS.get(error["type"]):
+                error.update(type="value_error", msg=f"Value error, {message}")
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.get("/")
     def read_root() -> dict[str, str]:
