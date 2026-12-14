@@ -1,12 +1,16 @@
-# Common 1.0.0 운영 콘솔
+# Common 1.0.0 운영 콘솔 후보
+
+- [프런트엔드 제작 실행 49301033805](https://github.com/digitie/kor-travel-common/actions/runs/49301033805)의 소스와 백엔드·Dagster의 Python 고정 커밋은 `c0001652f24c51ab06c81183c116f28db0c7470e`이다.
+- [카탈로그](https://github.com/digitie/kor-travel-common/blob/2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746/frontend-artifacts.json)와 프런트엔드·Python CI 정책은 `2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746`에 고정했다.
+- UI·tokens·toast는 모두 1.0.0 후보(`CANDIDATE_NOT_RELEASED`)다. 세 압축 파일 중 UI만 직전 후보와 달라져 원장과 잠금 파일의 UI SRI를 갱신했다. 세 패키지의 이름·버전·경로와 SHA-512 무결성 값을 선언, 원장, 잠금 파일, 동봉한 압축 파일에서 대조했다.
+
+## 이전 후보(Common 1.0.0, 제작 실행 49276334371)
 
 - [프런트 패키지 세 개의 main 제작본](https://github.com/digitie/kor-travel-common/actions/runs/49276334371)은 `63d28add0daaac53ea8d0a176ea3b08c068536ea`에서 생성했다.
 - [무결성 기록](https://github.com/digitie/kor-travel-common/blob/be929120f1453d571458eaab53e4732bb3f9305c/docs/evidence/releases/ops-console-ui-1.0.0-catalog.md)과 CI 정책 고정 커밋은 `be929120f1453d571458eaab53e4732bb3f9305c`이다.
 - Python 소스는 `459a50724984e2c7e5df5d9cabded11d997f8abd`이다. 별도 CI checkout의 고정값과 세 패키지의 원장·잠금·실물을 확인했다.
 
-## 이전 판
-
-# 현재 Common 운영 콘솔 산출물 정본(UI 0.2.25)
+## 이전 정본(UI 0.2.25)
 
 [Common #176](https://github.com/digitie/kor-travel-common/pull/176)의 카탈로그와 CI 정책 `a55eddf19a8640a244261c1919ddc775e2d89515`에 맞춰 UI 0.2.25·tokens 0.1.26·toast 0.1.25를 고정했다. Python 0.1.0.dev16을 유지한다.
 [제작 실행](https://github.com/digitie/kor-travel-common/actions/runs/49228666984)의 산출물 `16724326230`에서 소스 `0689ffcd3b2c98af6c7743b85529bf5722be0407`, ZIP과 패키지 SHA-256, SRI, 내부 이름과 버전을 [검증 기록](https://github.com/digitie/kor-travel-common/blob/a55eddf19a8640a244261c1919ddc775e2d89515/docs/evidence/releases/ops-console-ui-0.2.25-catalog.md)과 대조했다.
@@ -80,7 +84,7 @@ UI0.2.6과 tokens0.1.7은 [Common producer 05d7f91](https://github.com/digitie/k
 - lock은 두 tgz의 version·resolved·integrity와 ui peer(tokens 0.1.7)만 바뀐다(ui·tokens dependencies 목록 불변). 미사용 Toast 0.1.6은 설치하지 않는다. 기존 VWorld·Radix/LightningCSS 패치 bytes와 출처는 유지한다.
 - 앱 로컬 정책(2026-11-25, T-211): `src/components/ui/dialog.tsx`·`alert-dialog.tsx`의 Content가 공개 prop(`onOpenAutoFocus`/`onCloseAutoFocus`)으로 trigger 없는 대화상자의 focus를 연 요소로 돌려준다(`src/lib/dialog-focus-return.ts`). 공통 bytes·focus trap은 바꾸지 않았고, Common 상류에 같은 동작이 들어오면 이 로컬 정책을 걷어낸다.
 
-# 이전 Common 입력·선택 포커스 정본(ui 0.2.5)
+## 이전 Common 입력·선택 포커스 정본(ui 0.2.5)
 
 UI0.2.5와 tokens0.1.6은 [Common producer fe14114](https://github.com/digitie/kor-travel-common/commit/fe141143cc8ba75e8fd0b6134e1c9e518e294fa2)의 main CI artifact14782962353 원본이다(PR #81 입력·선택 컨트롤 포커스 FS-7.8, 체크박스·스위치 md 미만 터치 영역 44px). 로컬 pack 재생성은 하지 않았다. [Common catalog ade7b3e](https://github.com/digitie/kor-travel-common/blob/ade7b3eb50c0197caad4a1c98fcb97cffbc2a8a4/frontend-artifacts.json)(PR #82)의 버전·파일명·SRI를 common-artifacts.json과 npm12 생성 lock에 연결했다.
 
@@ -89,7 +93,7 @@ UI0.2.5와 tokens0.1.6은 [Common producer fe14114](https://github.com/digitie/k
 - tokens SHA256: `4a3256fa17f72ef3677b9c7e9489e8b27d566a3244b3dad1b3a672333a544be5`
 - 미사용 Toast는 설치하지 않는다. 기존 VWorld·Radix/LightningCSS 패치 bytes와 출처는 유지한다.
 
-# 이전 Common 관리자 셸 정본(ui 0.2.3)
+## 이전 Common 관리자 셸 정본(ui 0.2.3)
 
 UI0.2.3와 tokens0.1.4는 [Common producer0e2a3f5](https://github.com/digitie/kor-travel-common/commit/0e2a3f5aa16323df0d009360802661c9bc496dc6)의 main CI artifact14500111373 원본이다. 로컬 pack 재생성은 하지 않았다. [catalogd644](https://github.com/digitie/kor-travel-common/blob/d644632ea9eaf2f6b6baa49305d65fae5bbc0bd4/frontend-artifacts.json)의 버전·파일명·SRI를 common-artifacts.json과 npm12 생성 lock에 연결했다.
 
@@ -98,9 +102,7 @@ UI0.2.3와 tokens0.1.4는 [Common producer0e2a3f5](https://github.com/digitie/ko
 - tokens SHA256: `33d08d7b37c60d3e319da19608ce05137f6bf587dc8d42e3ce0dfb4b597a61fc`
 - tar의 regular file에서 유도한 실제 사용 파일: UI96+tokens25=121. 미사용 Toast는 설치하지 않는다. 기존 VWorld·Radix/LightningCSS 패치 bytes와 출처는 유지한다.
 
-다음은 이전 릴리스의 출처 이력이다. 현재 버전은 위 원장과 lock을 따른다.
-
-# 공통 산출물 채택 출처
+## 이전 공통 산출물 채택 출처(UI 0.2.2)
 
 고정 catalog/policy C는 main 병합 P(2b0c02a2018c2c8c791bc6d6c7b5a2290579e09e)의 선행 commit이다. 실제 R/P pack bytes 동일성이 확인됐다. 운영 적용은 별도다.
 
@@ -116,11 +118,9 @@ producer: 706aaa7821588dfca72f660c9161f56be2d0445f
 기존 직접 의존성만 갱신한다. Pinvi 모바일은 tokens-only를 유지한다.
 lock은 Node26/npm12 재생성과 정본 guard 대조 후 수용한다.
 
-## 과거 출처 기록 — 이전 현재 버전 설명
+## 이전 공통 UI·지도·CSS·Focus Scope 후보 출처(UI 0.2.1)
 
-# 공통 UI·지도·CSS·Focus Scope 후보 출처
-
-2026-11-17 현재 정본은 integration-12-review다(common #58 `97f8ed98` 동결: ui 0.2.1·tokens 0.1.2·vworld web 1.0.4/rn 1.0.2). 부모의 tgz·원장·sources를 그대로 소비한다.
+2026-11-17 당시 정본은 integration-12-review였다(common #58 `97f8ed98` 동결: ui 0.2.1·tokens 0.1.2·vworld web 1.0.4/rn 1.0.2). 부모의 tgz·원장·sources를 그대로 소비한다.
 common PR49는 main e8ed3ae75000be5cd22a3a11492bd97660635d78로 병합됐다.
 동일 버전의 bytes 변경·독립 repack은 하지 않는다. 후속 runtime 변경은 새 버전으로 소비한다.
 원장의 제작 시점 CANDIDATE_NOT_RELEASED 라벨은 정본 그대로 보존한다. 원장의7종 중 이 웹 앱은6종을 직접 사용하고 RN은 사용하지 않는다.
