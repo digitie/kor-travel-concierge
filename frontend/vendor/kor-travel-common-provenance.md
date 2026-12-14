@@ -1,3 +1,11 @@
+# Common 1.0.0 운영 콘솔
+
+- [세 패키지의 main 제작본](https://github.com/digitie/kor-travel-common/actions/runs/49266602990)과 Python 소스는 `a1ae470acbaa1909016bfd644fac368c77e33688`에서 만들었다.
+- [무결성 기록](https://github.com/digitie/kor-travel-common/blob/f8a182d5611becbf1e0bd222e55eeeb86cb9cf6d/docs/evidence/releases/ops-console-ui-1.0.0-catalog.md)과 정책 검사는 `f8a182d5611becbf1e0bd222e55eeeb86cb9cf6d`에 고정했다.
+- 갱신 도구로 파일·원장·lock을 대조한 뒤 같은 명령을 다시 실행해 변경이 없음을 확인했다.
+
+## 이전 판
+
 # 현재 Common 운영 콘솔 산출물 정본(UI 0.2.25)
 
 [Common #176](https://github.com/digitie/kor-travel-common/pull/176)의 카탈로그와 CI 정책 `a55eddf19a8640a244261c1919ddc775e2d89515`에 맞춰 UI 0.2.25·tokens 0.1.26·toast 0.1.25를 고정했다. Python 0.1.0.dev16을 유지한다.
