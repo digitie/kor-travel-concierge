@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  DagsterCatalog, RunDetail, ScheduleBoard, useOpsRunEvents, type OpsGet,
+  DagsterCatalog, RunDetail, ScheduleBoard, projectOpsRunDetail, useOpsRunEvents, type OpsGet,
   type OpsDagsterCatalog, type OpsRunDetail, type OpsRunListItem, type OpsScheduleList,
 } from "@kor-travel/ui/ops";
 import { createPaginationBar } from "@kor-travel/ui/pagination-bar";
@@ -9,14 +9,16 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Component, useState, type ReactNode } from "react";
 
+import { useOpsAccess, useOpsActions } from "@/components/OpsAccess";
 import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
 
 const runHref = (id: string) => "/ops?view=dagster&run=" + encodeURIComponent(id);
 const loadError = "Dagster 상태를 확인하지 못했습니다.";
 
 function useDagster<T>(path: string, kind: keyof typeof dagsterData, enabled = true) {
+  const { scopeKey } = useOpsAccess();
   return useQuery({
-    queryKey: ["ops", "dagster", path],
+    queryKey: ["ops", "dagster", scopeKey, path],
     queryFn: ({ signal }) => readDagster<T>(path, dagsterData[kind], signal),
     enabled, retry: false, gcTime: 0, refetchInterval: 30_000,
     throwOnError: (error) => error instanceof DagsterAccessError,
@@ -42,9 +44,13 @@ const getEvents: OpsGet = <T,>(path: string, params?: Parameters<OpsGet>[1], sig
 function DagsterRun({ id }: { id: string }) {
   const path = "runs/" + encodeURIComponent(id);
   const run = useDagster<OpsRunDetail>(path, "detail");
-  const item = run.data?.data.run;
+  const { scopeKey, capabilities } = useOpsAccess();
+  const canReadLogs = capabilities.includes("logs");
+  const detail = projectOpsRunDetail(run.data?.data, canReadLogs);
+  const item = detail?.run;
+  const { actions, restrict } = useOpsActions(() => void run.refetch());
   const { events, denied } = useOpsRunEvents({
-    get: getEvents, runId: id, status: item?.status, allowed: !!item && item.run_id === id,
+    get: getEvents, runId: id, status: item?.status, scopeKey, allowed: canReadLogs && item?.run_id === id,
   });
   if (denied || (item && item.run_id !== id)) throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
   const domain = item?.tags["concierge/crawl_run_id"];
@@ -54,11 +60,12 @@ function DagsterRun({ id }: { id: string }) {
       <Refresh failed={run.isError} stale={!!item} refresh={() => void run.refetch()} />
       {item && <section data-testid="concierge-selected-run" className="space-y-2 break-all">
         <p>{item.run_id} · {item.status} · 시간 상한: {item.max_runtime_ms ? item.max_runtime_ms / 1000 + "초" : "미확인"}</p>
-        {run.data?.native && <a className="underline" href={run.data.native} target="_blank" rel="noreferrer">Dagster 실행 로그</a>}
+        {canReadLogs && run.data?.native && <a className="underline" href={run.data.native} target="_blank" rel="noreferrer">Dagster 실행 로그</a>}
         {domain && /^[1-9]\d{0,9}$/.test(domain) && <p><Link className="underline" href={"/jobs/" + domain}>수집 작업 #{domain} 상세·중지·재시작</Link></p>}
       </section>}
       {(item || run.isLoading) && <RunDetail
-        data={run.data?.data ?? null} meta={run.data?.meta} loading={run.isLoading} links={{ run: runHref }}
+        data={detail ? restrict(detail) : null} actions={run.isError ? undefined : actions}
+        snapshotVersion={run.dataUpdatedAt} meta={run.data?.meta} loading={run.isLoading} links={{ run: runHref }}
         events={events}
       />}
     </div>
@@ -150,9 +157,11 @@ function DagsterList() {
 
 function Schedules() {
   const schedules = useDagster<OpsScheduleList>("schedules", "schedules");
+  const { actions, restrict } = useOpsActions(() => void schedules.refetch());
   return <>
     <Refresh failed={schedules.isError} stale={!!schedules.data} refresh={() => void schedules.refetch()} />
-    <ScheduleBoard items={schedules.data?.data.items ?? null} meta={schedules.data?.meta}
+    <ScheduleBoard actions={schedules.isError ? undefined : actions} snapshotVersion={schedules.dataUpdatedAt}
+      items={schedules.data?.data.items.map(restrict) ?? null} meta={schedules.data?.meta}
       loading={schedules.isLoading} links={{ run: runHref }} />
   </>;
 }

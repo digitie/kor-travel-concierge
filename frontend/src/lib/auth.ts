@@ -1,3 +1,4 @@
+import { createLoginPathSanitizer } from "@kor-travel/ui/navigation";
 import type { NextRequest } from "next/server";
 
 import { revokeSession, sessionIsRevoked, sessionSigningSecret } from "./auth-session-store";
@@ -256,20 +257,7 @@ export function clearLoginFailures(request: RequestLike, identifier?: string): v
   loginFailures.delete(loginAttemptKey(request, identifier));
 }
 
-export function sanitizeLocalPath(raw: string | null | undefined, fallback = "/"): string {
-  if (!raw) {
-    return fallback;
-  }
-  try {
-    const decoded = decodeURIComponent(raw);
-    if (!decoded.startsWith("/") || decoded.startsWith("//") || decoded.includes("\\")) {
-      return fallback;
-    }
-    return decoded;
-  } catch {
-    return fallback;
-  }
-}
+export const sanitizeLocalPath = createLoginPathSanitizer({ decode: true });
 
 export function clientIpForSecurity(request: RequestLike, env: Env = process.env): string | null {
   if (!isEnabled(env[TRUST_FORWARDED_IPS_ENV])) {

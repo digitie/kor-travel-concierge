@@ -15,6 +15,13 @@ export async function readOps<T>(path: string, signal: AbortSignal): Promise<Ops
   return response.json();
 }
 
+export async function verifyAdmin(signal: AbortSignal) {
+  const response = await fetch("/api/auth/session", { cache: "no-store", signal, redirect: "error" });
+  if (!response.ok) return null;
+  const { revision } = await response.json();
+  return typeof revision === "string" ? revision : null;
+}
+
 export const session = createOpsSessionEvents("concierge:logout");
 
 export function responseError(response: Response) {

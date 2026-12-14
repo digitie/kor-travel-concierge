@@ -4,7 +4,7 @@
 // 질의를 다시 읽게 한다 — 이벤트 payload를 데이터로 쓰지 않는다(스냅샷 정본은 각 목록 API). 실시간 채널이 꺼져
 // 있으면(설정 없음) 아무것도 하지 않고 기존 polling이 그대로 동작한다.
 import { liveReaders, responseError, session } from "@/lib/ops-read";
-import { isOpsAccessDenied, OpsLiveBadge, type OpsLiveState, type OpsLiveSubscription, useOpsLive } from "@kor-travel/ui/ops";
+import { isOpsAccessDenied, OpsLiveBadge, type OpsLiveState, type OpsLiveSubscription, type OpsLogRecord, useOpsLive } from "@kor-travel/ui/ops";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
@@ -35,7 +35,12 @@ async function fetchSnapshot(): Promise<Snapshot | "disabled"> {
   };
   if (!body.data?.capabilities?.includes("live")) return "disabled";
   if (!body.meta?.live_cursor) throw new Error("live_cursor 없음");
-  return { since: body.meta.live_cursor, ledgerId: body.meta.ledger_id ?? null, topics: body.data.topics ?? [] };
+  const topics = (body.data.topics ?? []).filter(topic => {
+    if (topic === FAILURE_TOPIC) return body.data?.capabilities?.includes("failures");
+    if (topic === "log.tail") return body.data?.capabilities?.includes("logs");
+    return topic === CRAWL_RUN_TOPIC;
+  });
+  return { since: body.meta.live_cursor, ledgerId: body.meta.ledger_id ?? null, topics };
 }
 
 /** 일시 실패는 1·5·15·60초 간격으로 다시 시도한다. live가 꺼져 있으면 null. 언마운트되면 멈춘다. */
@@ -75,6 +80,12 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
   const alive = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => session.subscribe(() => {
+    alive.current = false;
+    if (timer.current !== null) clearTimeout(timer.current);
+    setBroken(true);
+  }), []);
+
   const invalidateRuns = useCallback(() => {
     if (timer.current !== null) return;
     timer.current = setTimeout(() => {
@@ -90,11 +101,10 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
   // 처음 연결하거나 원장이 바뀌면 새 시작점과 REST 목록 사이의 변화도 읽는다.
   const startedAt = snapshotQuery.dataUpdatedAt;
   useEffect(() => {
-    if (initial) {
-      invalidateRuns();
-      invalidateFailures();
-    }
-  }, [initial, startedAt, invalidateRuns, invalidateFailures]);
+    if (!initial || broken) return;
+    if (initial.topics.includes(CRAWL_RUN_TOPIC)) invalidateRuns();
+    if (initial.topics.includes(FAILURE_TOPIC)) invalidateFailures();
+  }, [initial, broken, startedAt, invalidateRuns, invalidateFailures]);
 
   useEffect(() => {
     alive.current = true;
@@ -110,7 +120,7 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
       if (!initial) return [];
       const { since, ledgerId } = initial;
       return [
-        { name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since, ledgerId },
+        ...(initial.topics.includes(CRAWL_RUN_TOPIC) ? [{ name: "crawl-runs", topic: CRAWL_RUN_TOPIC, since, ledgerId }] : []),
         ...(initial.topics.includes(FAILURE_TOPIC) ? [{ name: "failures", topic: FAILURE_TOPIC, since, ledgerId }] : []),
       ];
     },
@@ -119,7 +129,7 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
 
   const live = useOpsLive({
     url: liveUrl ?? "",
-    enabled: Boolean(liveUrl && initial && !broken),
+    enabled: Boolean(liveUrl && subs.length && !broken),
     ...liveReaders,
     subs,
     onDenied: () => { setBroken(true); session.invalidate(); },
@@ -127,7 +137,7 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
       if (event.topic === CRAWL_RUN_TOPIC) invalidateRuns();
       if (event.topic === FAILURE_TOPIC) invalidateFailures();
     },
-    onReset: (_name, reason, resume) => {
+    onReset: (name, reason, resume) => {
       // 구독 자체가 거절됐다(`error:*`) — 다시 붙어도 같으니 멈추고 기존 polling에 맡긴다.
       if (reason.startsWith("error:")) {
         setBroken(true);
@@ -136,19 +146,23 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
       // 재개 창 초과·원장 교체: 새 시작점으로 같은 구독을 이어 가고 목록을 다시 읽는다.
       void snapshotWithRetry(() => alive.current).then((next) => {
         if (!alive.current) return;
-        if (!next) {
+        const topic = subs.find(sub => sub.name === name)?.topic;
+        if (!next || !topic || !next.topics.includes(topic)) {
           setBroken(true);
           return;
         }
         resume(next.since, next.ledgerId);
-        invalidateRuns();
-        invalidateFailures();
+        if (topic === CRAWL_RUN_TOPIC) invalidateRuns();
+        if (topic === FAILURE_TOPIC) invalidateFailures();
       });
     },
   });
 
   const status = useMemo<LiveStatus>(
-    () => (liveUrl && initial && !broken ? { state: live.state, lastEventAt: live.lastEventAt, logUrl: initial.topics.includes("log.tail") ? liveUrl : undefined } : null),
+    () => (liveUrl && initial?.topics.length && !broken ? {
+      state: live.state, lastEventAt: live.lastEventAt,
+      logUrl: initial.topics.includes("log.tail") ? liveUrl : undefined,
+    } : null),
     [liveUrl, initial, broken, live.state, live.lastEventAt],
   );
   return <OpsLiveStatusContext.Provider value={status}>{children}</OpsLiveStatusContext.Provider>;
@@ -156,7 +170,7 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
 
 export function useLogConnection() {
   const url = useContext(OpsLiveStatusContext)?.logUrl;
-  return url ? { url, ...liveReaders, onDenied: session.invalidate } : undefined;
+  return url ? { url, ...liveReaders, accept: (row: OpsLogRecord) => !row.run_id, onDenied: session.invalidate } : undefined;
 }
 
 /** 연결 상태 배지(`live`·`reconnecting`·`polling`·`offline`). 실시간 채널이 꺼져 있으면 그리지 않는다. */

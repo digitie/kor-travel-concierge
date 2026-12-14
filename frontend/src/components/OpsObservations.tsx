@@ -1,18 +1,23 @@
 "use client";
 
 import {
-  CallExplorer, createOpsReaders, OpsLogWorkspace, OpsJsonButton, OpsSessionBoundary,
+  CallExplorer, createOpsReaders, OpsLogWorkspace, OpsJsonButton,
   OpsRequestTimelineScreen, publicOpsCall, type OpsCallRecord, type OpsTimelineItem,
 } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useLogConnection } from "@/components/OpsLive";
 
+import { OpsAccess, useOpsAccess } from "@/components/OpsAccess";
 import { OpsDagster } from "@/components/OpsDagster";
 import { OpsFailures } from "@/components/OpsFailures";
 import { getOps, readOps, session } from "@/lib/ops-read";
 
 type View = "schedules" | "logs" | "calls" | "timeline" | "call" | "dagster" | "failures";
+const required: Record<View, string[]> = {
+  schedules: ["dagster"], dagster: ["dagster"], logs: ["logs"], timeline: ["logs"],
+  calls: ["calls"], call: ["calls", "logs"], failures: ["failures"],
+};
 const requestHref = (id: string) => "/ops?view=timeline&request=" + encodeURIComponent(id);
 const callHref = (id: string) => "/ops?view=call&call=" + encodeURIComponent(id);
 
@@ -21,13 +26,6 @@ const links = {
   refHref: (item: OpsTimelineItem) => item.app !== "concierge" ? null :
     item.kind === "request" ? requestHref(item.ref) : item.kind === "call" ? callHref(item.ref) : null,
 };
-
-async function verifyAdmin(signal: AbortSignal) {
-  const response = await fetch("/api/auth/session", { cache: "no-store", signal, redirect: "error" });
-  if (!response.ok) return null;
-  const { revision } = await response.json();
-  return typeof revision === "string" ? revision : null;
-}
 
 export function OpsObservations({ view, requestId, callId, runId, signature }: {
   view: View; requestId: string; callId: string; runId: string; signature: string;
@@ -43,15 +41,11 @@ export function OpsObservations({ view, requestId, callId, runId, signature }: {
         <p>요청 흐름은 처음 200건까지 표시합니다.</p>
         <OpsRequestTimelineScreen requestId={requestId} loadTimeline={logs.loadTimeline} links={links} />
       </> : (view === "logs" || view === "timeline") && <LogConsole />}
-      {view === "calls" && <CallExplorer requestHref={requestHref} callHref={callHref} {...calls} />}
+      {view === "calls" && <Calls />}
       {view === "call" && <CallDetail callId={callId} />}
     </div>
   );
-  return (
-    <OpsSessionBoundary scopeKey="concierge-admin" verify={verifyAdmin} subscribe={session.subscribe}>
-      {content}
-    </OpsSessionBoundary>
-  );
+  return <OpsAccess required={required[view]}>{content}</OpsAccess>;
 }
 
 const include = ["actor", "detail"] as const;
@@ -63,9 +57,16 @@ function LogConsole() {
     searchLimitNote="검색 후보가 1만 건을 넘었습니다. 기간이나 원천을 좁혀 주세요." />;
 }
 
+function Calls() {
+  const { capabilities } = useOpsAccess();
+  if (!capabilities.includes("logs")) return <CallExplorer fetchOutbound={calls.fetchOutbound} />;
+  return <CallExplorer requestHref={requestHref} callHref={callHref} {...calls} />;
+}
+
 function CallDetail({ callId }: { callId: string }) {
+  const { scopeKey } = useOpsAccess();
   const call = useQuery({
-    queryKey: ["ops", "call", callId],
+    queryKey: ["ops", "call", scopeKey, callId],
     queryFn: async ({ signal }) => {
       const result = await readOps<OpsCallRecord>("/calls/" + encodeURIComponent(callId), signal);
       if (result.data.call_id !== callId) throw new Error("호출 식별자를 확인하세요.");

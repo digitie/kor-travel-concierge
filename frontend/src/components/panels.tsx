@@ -1,3 +1,4 @@
+import { createEmptyMessage } from "@kor-travel/ui/empty-filter";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -191,10 +192,4 @@ export function CountList({
 }
 
 /** 비어 있음/로딩 안내 문단(공용). */
-export function EmptyState({ children }: { children: ReactNode }) {
-  return (
-    <p className="border-y border-border py-3 text-sm text-text-secondary">
-      {children}
-    </p>
-  );
-}
+export const EmptyState = createEmptyMessage("border-y border-border py-3 text-sm text-text-secondary", cn);
