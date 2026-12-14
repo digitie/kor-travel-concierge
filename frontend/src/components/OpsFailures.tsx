@@ -27,6 +27,7 @@ export function OpsFailures({ signature }: { signature: string }) {
     queryFn: ({ signal }) => readOps<{ items: OpsFailureSignature[] }>("/failures?" + params, signal),
     refetchInterval: 15_000,
     retry: false,
+    gcTime: 0,
   });
   const detail = useQuery({
     queryKey: ["ops", "failures", "detail", signature],
@@ -36,6 +37,7 @@ export function OpsFailures({ signature }: { signature: string }) {
     ),
     refetchInterval: 15_000,
     retry: false,
+    gcTime: 0,
   });
   const links = { signature: failureHref, run: runHref };
   if (signature) {

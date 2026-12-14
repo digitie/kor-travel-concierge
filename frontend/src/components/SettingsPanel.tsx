@@ -11,6 +11,7 @@ import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
+import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRoundIcon, Loader2Icon, SaveIcon } from "lucide-react";
 import { useState } from "react";
@@ -191,6 +192,8 @@ function AiEngineSettings({
   preprompt: string;
   setPrepromptEdit: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
+  const engineIds = useFieldIds("ai-engine-select");
+  const promptIds = useFieldIds("settings-preprompt");
   return (
     <section className="flex min-w-0 flex-col gap-5 rounded-panel border border-border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
@@ -219,12 +222,12 @@ function AiEngineSettings({
       </div>
 
       <Field>
-        <FieldLabel htmlFor="ai-engine-select">AI 엔진</FieldLabel>
+        <FieldLabel htmlFor={engineIds.fieldId}>AI 엔진</FieldLabel>
         <Select
           value={engine}
           onValueChange={(value) => setEngineEdit(value ?? "")}
         >
-          <SelectTrigger id="ai-engine-select" className="w-full">
+          <SelectTrigger id={engineIds.fieldId} aria-describedby={engineIds.hintId} className="w-full">
             <SelectValue>{engine || "선택"}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -237,14 +240,14 @@ function AiEngineSettings({
             </SelectGroup>
           </SelectContent>
         </Select>
-        <FieldDescription>
+        <FieldDescription id={engineIds.hintId}>
           기본값: {settings.gemini_engine_default}
         </FieldDescription>
       </Field>
 
       <Field data-invalid={prepromptTooLong}>
         <div className="flex items-center gap-1">
-          <FieldLabel htmlFor="settings-preprompt">AI 사전 프롬프트</FieldLabel>
+          <FieldLabel htmlFor={promptIds.fieldId}>AI 사전 프롬프트</FieldLabel>
           <HelpTip>
             모든 AI 호출 프롬프트 앞에 붙는 지시문입니다. 말투·판단 기준·출력
             형식 같은 공통 규칙을 적어 두면 검색어 보정, POI 추출, 카테고리
@@ -252,13 +255,15 @@ function AiEngineSettings({
           </HelpTip>
         </div>
         <Textarea
-          id="settings-preprompt"
+          id={promptIds.fieldId}
+          aria-describedby={promptIds.hintId}
           className="min-h-44"
           aria-invalid={prepromptTooLong}
           value={preprompt}
           onChange={(event) => setPrepromptEdit(event.target.value)}
         />
         <p
+          id={promptIds.hintId}
           className={
             prepromptTooLong
               ? "text-right text-[12px] text-destructive"

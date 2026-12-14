@@ -1,5 +1,6 @@
 "use client";
 
+import { session } from "@/lib/ops-read";
 import { AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
 import { AppMenu, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
 import { useQueryClient } from "@tanstack/react-query";
@@ -150,12 +151,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-    window.dispatchEvent(new Event("concierge:ops-denied"));
-    if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel("concierge:logout");
-      channel.postMessage("logout");
-      channel.close();
-    }
+    session.logout();
     queryClient.clear();
     router.replace("/login");
     router.refresh();

@@ -1,14 +1,10 @@
 "use client";
 
+import { useErrorRecovery } from "@kor-travel/ui/error-recovery";
 import { ArrowLeft, RefreshCw } from "lucide-react";
-import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  errorRecoveryMessage,
-  errorReloadStorageKey,
-  isLikelyRecoverableNextRuntimeError,
-} from "@/lib/error-recovery";
+import { errorRecovery } from "@/lib/error-recovery";
 
 type AppErrorPanelProps = {
   error: Error & { digest?: string };
@@ -23,62 +19,7 @@ type AppErrorPanelProps = {
 
 export function AppErrorPanel({ error, reset, inShell = false }: AppErrorPanelProps) {
   const Heading = inShell ? "h2" : "h1";
-  const recoverable = isLikelyRecoverableNextRuntimeError(error);
-  const details = errorRecoveryMessage(error);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    if (!recoverable) {
-      return;
-    }
-    const storageKey = errorReloadStorageKey(window.location.pathname);
-    let alreadyReloaded = false;
-    try {
-      alreadyReloaded = window.sessionStorage.getItem(storageKey) === "1";
-    } catch {
-      alreadyReloaded = false;
-    }
-    if (alreadyReloaded) {
-      return;
-    }
-    try {
-      window.sessionStorage.setItem(storageKey, "1");
-    } catch {
-      // sessionStorage 접근 불가 시 자동 새로고침을 건너뛴다.
-      return;
-    }
-    window.location.reload();
-  }, [recoverable]);
-
-  const retry = () => {
-    if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.removeItem(errorReloadStorageKey(window.location.pathname));
-      } catch {
-        // sessionStorage 접근 불가는 무시한다.
-      }
-    }
-    if (reset) {
-      reset();
-      return;
-    }
-    if (typeof window !== "undefined") {
-      window.location.reload();
-    }
-  };
-
-  const goBack = () => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    if (window.history.length > 1) {
-      window.history.back();
-      return;
-    }
-    window.location.assign("/");
-  };
+  const { recoverable, details, retry, goBack } = useErrorRecovery(error, reset, errorRecovery);
 
   return (
     <div

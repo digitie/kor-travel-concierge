@@ -98,6 +98,7 @@ export function Select({
         size={trigger?.size}
         aria-label={trigger?.["aria-label"]}
         aria-labelledby={trigger?.["aria-labelledby"]}
+        aria-describedby={trigger?.["aria-describedby"]}
         aria-invalid={trigger?.["aria-invalid"]}
         className={trigger?.className ?? "w-full"}
         onChange={(event) => onValueChange(event.currentTarget.value)}

@@ -62,6 +62,30 @@ describe("공용 Dagster 화면", () => {
     expect(paths).toContain("/api/v1/admin/ops/dagster/runs?page_size=30&group=finished");
     expect(host.querySelector('a[href="/ops?view=dagster&run=' + id + '"]')).not.toBeNull();
   });
+  it("종료 목록의 커서만 인코딩하고 마지막 쪽에서 첫 페이지로 돌아간다", async () => {
+    vi.mocked(fetch).mockImplementation(async path => {
+      const url = String(path);
+      if (!url.endsWith("group=finished")) return response(url);
+      const body = await response(url).json();
+      return Response.json({ ...body, meta: { ...body.meta, page: { next_cursor: "a+b/c" } } });
+    });
+    await render("");
+    const finished = host.querySelector('section[aria-label="최근 종료"]')!;
+    const pager = () => finished.querySelector('nav[data-slot="pager"]')!;
+    expect(host.querySelector('section[aria-label="진행 중·대기"] nav')).toBeNull();
+    expect(pager()?.textContent).toBe("다음 페이지");
+    async function move() {
+      await act(async () => { pager().querySelector("button")!.click(); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    }
+    await move();
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain(
+      "/api/v1/admin/ops/dagster/runs?page_size=30&group=finished&cursor=a%2Bb%2Fc",
+    );
+    expect(pager().textContent).toBe("첫 페이지");
+    await move();
+    expect(pager().textContent).toBe("다음 페이지");
+  });
   it.each([401, 403, 404, 503])("상세 연결과 재조회 후 노출 범위를 지킨다 %s", async status => {
     await render(id);
     expect(host.querySelector('a[href="/jobs/15"]')).not.toBeNull();

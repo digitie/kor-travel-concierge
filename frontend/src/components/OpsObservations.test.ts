@@ -14,11 +14,12 @@ it("개별 호출 첫 조회 실패는 오류만 표시하고 재시도 성공 �
   const root = createRoot(host);
   let attempts = 0;
   vi.stubGlobal("fetch", async (path: string) => {
+    if (path === "/api/auth/session") return Response.json({ revision: "admin-1" });
     const endpoint = path.split("?")[0];
     if (endpoint === "/api/v1/admin/ops/calls/outbound/records" && ++attempts === 1) {
       return new Response("내부 오류 원문", { status: 503 });
     }
-    const data = endpoint.endsWith("/outbound") ? { targets: [] } : { items: [] };
+    const data = endpoint.endsWith("/outbound") ? { targets: [], window_from: "2026-12-12T00:00:00Z", window_to: "2026-12-13T00:00:00Z" } : { items: [] };
     return Response.json({ data, meta: {} });
   });
   try {

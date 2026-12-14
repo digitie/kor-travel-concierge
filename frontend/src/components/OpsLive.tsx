@@ -3,7 +3,8 @@
 // 운영 콘솔 실시간 채널(T-221, common 설계 §5). 작업 큐 상태 이벤트(`x.concierge.crawl_run`)를 받아 작업 목록·상세
 // 질의를 다시 읽게 한다 — 이벤트 payload를 데이터로 쓰지 않는다(스냅샷 정본은 각 목록 API). 실시간 채널이 꺼져
 // 있으면(설정 없음) 아무것도 하지 않고 기존 polling이 그대로 동작한다.
-import { OpsLiveBadge, type OpsLiveState, type OpsLiveSubscription, useOpsLive } from "@kor-travel/ui/ops";
+import { liveReaders, responseError, session } from "@/lib/ops-read";
+import { isOpsAccessDenied, OpsLiveBadge, type OpsLiveState, type OpsLiveSubscription, useOpsLive } from "@kor-travel/ui/ops";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
@@ -15,7 +16,7 @@ const RUN_QUERY_ROOTS = new Set(["run-queue", "runs", "run", "run-video-stats", 
 const INVALIDATE_DEBOUNCE_MS = 400;
 const SNAPSHOT_RETRY_MS = [1_000, 5_000, 15_000, 60_000];
 
-type LiveStatus = { state: OpsLiveState; lastEventAt: number | null } | null;
+type LiveStatus = { logUrl?: string; state: OpsLiveState; lastEventAt: number | null } | null;
 const OpsLiveStatusContext = createContext<LiveStatus>(null);
 
 type Snapshot = { since: string; ledgerId: string | null; topics: string[] };
@@ -23,7 +24,11 @@ type Snapshot = { since: string; ledgerId: string | null; topics: string[] };
 /** 실시간 구독 시작점. live가 꺼져 있으면 `"disabled"`, 일시 실패는 예외(다시 시도한다). */
 async function fetchSnapshot(): Promise<Snapshot | "disabled"> {
   const response = await fetch("/api/v1/admin/ops/capabilities", { cache: "no-store" });
-  if (!response.ok) throw new Error(`capabilities ${response.status}`);
+  if (!response.ok) {
+    const error = responseError(response);
+    if (isOpsAccessDenied(error)) session.invalidate();
+    throw error;
+  }
   const body = (await response.json()) as {
     data?: { capabilities?: string[]; topics?: string[] };
     meta?: { live_cursor?: string; ledger_id?: string };
@@ -33,29 +38,14 @@ async function fetchSnapshot(): Promise<Snapshot | "disabled"> {
   return { since: body.meta.live_cursor, ledgerId: body.meta.ledger_id ?? null, topics: body.data.topics ?? [] };
 }
 
-async function fetchTicket(): Promise<string> {
-  const response = await fetch("/api/ops/live-ticket", { method: "POST", cache: "no-store" });
-  if (!response.ok) throw new Error(`ticket ${response.status}`);
-  const body = (await response.json()) as { data?: { ticket?: string } };
-  if (!body.data?.ticket) throw new Error("ticket 없음");
-  return body.data.ticket;
-}
-
-async function poll(subsParam: string) {
-  const response = await fetch(`/api/v1/admin/ops/live/events?subs=${encodeURIComponent(subsParam)}`, {
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`poll ${response.status}`);
-  return (await response.json()).data;
-}
-
 /** 일시 실패는 1·5·15·60초 간격으로 다시 시도한다. live가 꺼져 있으면 null. 언마운트되면 멈춘다. */
 async function snapshotWithRetry(alive: () => boolean): Promise<Snapshot | null> {
   for (let attempt = 0; alive(); attempt += 1) {
     try {
       const next = await fetchSnapshot();
       return next === "disabled" ? null : next;
-    } catch {
+    } catch (error) {
+      if (isOpsAccessDenied(error)) return null;
       const wait = SNAPSHOT_RETRY_MS[Math.min(attempt, SNAPSHOT_RETRY_MS.length - 1)];
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
@@ -75,9 +65,9 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
     },
     enabled: Boolean(liveUrl),
     staleTime: Infinity,
-    gcTime: Infinity,
+    gcTime: 0,
     refetchOnWindowFocus: false,
-    retry: true,
+    retry: (_, error) => !isOpsAccessDenied(error),
     retryDelay: (attempt) => SNAPSHOT_RETRY_MS[Math.min(attempt, SNAPSHOT_RETRY_MS.length - 1)],
   });
   const initial = snapshotQuery.data ?? null;
@@ -130,9 +120,9 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
   const live = useOpsLive({
     url: liveUrl ?? "",
     enabled: Boolean(liveUrl && initial && !broken),
-    getTicket: fetchTicket,
+    ...liveReaders,
     subs,
-    poll,
+    onDenied: () => { setBroken(true); session.invalidate(); },
     onEvent: (_name, event) => {
       if (event.topic === CRAWL_RUN_TOPIC) invalidateRuns();
       if (event.topic === FAILURE_TOPIC) invalidateFailures();
@@ -158,10 +148,15 @@ export function OpsLiveProvider({ liveUrl, children }: { liveUrl: string | null;
   });
 
   const status = useMemo<LiveStatus>(
-    () => (liveUrl && initial && !broken ? { state: live.state, lastEventAt: live.lastEventAt } : null),
+    () => (liveUrl && initial && !broken ? { state: live.state, lastEventAt: live.lastEventAt, logUrl: initial.topics.includes("log.tail") ? liveUrl : undefined } : null),
     [liveUrl, initial, broken, live.state, live.lastEventAt],
   );
   return <OpsLiveStatusContext.Provider value={status}>{children}</OpsLiveStatusContext.Provider>;
+}
+
+export function useLogConnection() {
+  const url = useContext(OpsLiveStatusContext)?.logUrl;
+  return url ? { url, ...liveReaders, onDenied: session.invalidate } : undefined;
 }
 
 /** 연결 상태 배지(`live`·`reconnecting`·`polling`·`offline`). 실시간 채널이 꺼져 있으면 그리지 않는다. */
