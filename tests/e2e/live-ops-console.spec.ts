@@ -288,3 +288,67 @@ for (const width of [320, 390, 1440]) {
     await expect(panel.getByRole('alert')).toContainText('로그를 불러오지 못했습니다.');
   });
 }
+
+test('공용 로그 검색의 클릭 영역과 스크롤 위치를 유지한다', async ({ page }, info) => {
+  fault(info);
+  // 운영 데이터 양과 무관하게 긴 목록에서 짧은 검색 결과로 전환한다.
+  const at = new Date().toISOString();
+  const items = Array.from({ length: 9 }, (_, i) => ({
+    at, source: 'system', level: 'INFO', app: 'concierge', log_id: String(i),
+    message: i === 0 ? '검색 대상' : '일반 기록',
+  }));
+  const pending = Promise.withResolvers<void>();
+  await page.route('**/api/v1/admin/ops/logs?*', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has('q')) await pending.promise;
+    return route.fulfill({ json: {
+      data: { items: query.has('q') ? items.slice(0, 1) : items },
+      meta: { generated_at: at, sources: [{ name: 'concierge', status: 'ok', checked_at: at }] },
+    } });
+  });
+  await login(page, '/ops');
+  const panel = page.locator('[data-slot="ops-log-console"]');
+  const rows = panel.locator('[data-slot="ops-log-row"]');
+  const input = panel.getByRole('textbox', { name: '로그 검색' });
+  const buttons = panel.getByRole('group', { name: '로그 원천' }).getByRole('button');
+  await expect(rows).toHaveCount(9);
+  await expect(buttons).toHaveCount(5);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  for (const width of [320, 414, 768, 1440, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    const sizes = await buttons.evaluateAll(nodes => nodes.map(el => {
+      const { width, height } = el.getBoundingClientRect();
+      return Math.min(width, height);
+    }));
+    const box = (await input.boundingBox())!;
+    console.log(`로그 영역 ${width}px 버튼 최소 ${Math.min(...sizes)}px 입력 높이 ${box.height}px`);
+    expect(Math.min(...sizes, box.width, box.height)).toBeGreaterThanOrEqual(24);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await input.click();
+    await expect(input).toBeFocused();
+  }
+
+  await page.evaluate(() => window.scrollTo({ top: 100, behavior: 'instant' }));
+  const before = (await input.boundingBox())!;
+  const checkPosition = async () => {
+    expect(await page.evaluate(() => window.scrollY)).toBe(100);
+    expect(await input.boundingBox()).toEqual(before);
+    await input.blur();
+    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    await expect(input).toBeFocused();
+  };
+  await input.fill('검색');
+  await expect(rows).toHaveCount(0);
+  await checkPosition();
+  pending.resolve();
+  await expect(rows).toHaveCount(1);
+  await checkPosition();
+  await panel.getByLabel('검색 지우기').click();
+  await expect(rows).toHaveCount(9);
+  await checkPosition();
+  await input.fill('검색');
+  await expect(rows).toHaveCount(1);
+  await panel.getByLabel('필터 초기화').click();
+  await expect(rows).toHaveCount(9);
+  await checkPosition();
+});
