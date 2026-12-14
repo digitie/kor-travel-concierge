@@ -29,3 +29,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ```
+
+## 외부 구성 요소
+
+프로젝트의 [GPL-3.0-or-later](./LICENSE) 표기는 아래 구성 요소의 라이선스를 변경하지 않는다.
+
+| 구성 요소 | 라이선스 | 원본 고지 위치 |
+|---|---|---|
+| `@kor-travel/ui`, `@kor-travel/tokens`, `@kor-travel/toast` | GPL-3.0-or-later | [프런트엔드 배포본](./frontend/vendor/) 안의 `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` 및 [테스트용 UI 고지](./tests/vendor/common-ui/NOTICE) |
+| shadcn/ui, `@radix-ui/react-focus-scope` | MIT | UI·토큰 배포본의 `SHADCN_LICENSE`(2023 shadcn), Focus Scope 배포본의 `LICENSE`(2022 WorkOS) |
+| `vworld-map-core`, `vworld-map-web` | GPL-3.0-only | 각 배포본의 `LICENSE`와 `NOTICE` |
+| `lightningcss` | MPL-2.0 | 배포본의 `LICENSE`와 별도 구성 요소 고지 `wasm/NAPI-WASM-NOTICE` |
+| MapLibre GL JS 및 지도 워커 | BSD-3-Clause | `maplibre-gl` 배포본의 라이선스 |
+| Timescale pg-aiguide | Apache-2.0 | `.agents/skills/`, `.claude/skills/`, `.opencode/skills/`의 원본 출처 및 라이선스 표기 |

@@ -206,7 +206,9 @@ Windows fallback이 필요한 경우에는 Windows 호스트의 `tests` 디렉�
 
 ## 라이선스
 
-MIT License. 자세한 내용은 [`LICENSE`](./LICENSE)를 참고합니다.
+이 프로젝트의 자체 작성 코드는 [GNU GPL 버전 3](./LICENSE) 또는 수령자가 선택한 이후 버전(`GPL-3.0-or-later`)으로 제공합니다. GPLv3 제7조에 따른 추가 허가는 없습니다.
+
+전환 전에 부여한 MIT 허가는 유지됩니다. [기존 허가와 외부 구성 요소 고지](./THIRD_PARTY_NOTICES.md)와 [프런트엔드 배포 고지](./frontend/public/NOTICE)를 참고하세요.
 
 공용 Dagster 이관 설계와 drain/복구/rollback 절차: [적용 가이드](docs/dagster-adoption.md).
 
