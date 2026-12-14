@@ -369,6 +369,16 @@ test('공용 API 호출 화면이 좁은 폭에서 열리고 권한 거부 시 �
 for (const width of [320, 390, 1440]) {
   test(`개별 호출 첫 오류와 재시도 결과를 구분한다 (${width}px)`, async ({ page, observations }, info) => {
     await page.setViewportSize({ width, height: 850 });
+    // REST 회귀 시험의 새로고침마다 운영 WebSocket 티켓을 발급하지 않는다.
+    // 인증과 조회 권한은 실제 응답을 유지하고 이 브라우저에서만 실시간 구독을 끈다.
+    fault(info);
+    await page.route(`**${capabilitiesPath}`, async route => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const body = await response.json();
+      body.data.capabilities = body.data.capabilities.filter((name: string) => name !== 'live');
+      await route.fulfill({ response, json: body });
+    });
     const path = '/api/v1/admin/ops/calls/outbound/records';
     const tab = page.getByRole('tab', { name: '아웃바운드 호출', exact: true });
     await login(page, '/ops?view=calls');
@@ -376,7 +386,6 @@ for (const width of [320, 390, 1440]) {
     await tab.click();
     expect((await live).status()).toBe(200);
 
-    fault(info);
     observations.allowed.add('503:' + path);
     let attempts = 0;
     const call = {
