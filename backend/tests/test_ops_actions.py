@@ -1,13 +1,16 @@
 """BFF·서버 정책·공용 동작 경계. 실제 원장·Dagster·발송기는 사용하지 않는다."""
 
+import base64
+import json
 from datetime import UTC, datetime
 from hashlib import sha256
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from kortravelcommon.ops import events
 from kortravelcommon.ops.action_handler import ActionDecision
 from kortravelcommon.ops.action_store import ActionBegin
 from kortravelcommon.ops.ticket import issue_ticket
@@ -76,6 +79,7 @@ def test_viewer_reads_only_aggregates_and_no_free_text(monkeypatch):
         response = client.get(PREFIX + "/failures/sig")
         assert response.status_code == 200 and "private" not in response.text
         assert response.json()["data"]["allowed_actions"] == []
+        assert response.json()["data"]["ack"] is None
         assert client.post(PREFIX + "/actions", json=ACK).status_code == 403
     with client_for({"admin": ["viewer", "failure_operator"]}) as client:
         info = client.get(PREFIX + "/failures/sig").json()["data"]
@@ -83,7 +87,51 @@ def test_viewer_reads_only_aggregates_and_no_free_text(monkeypatch):
             "failure.ack", "failure.mute", "failure.unmute",
         ]
         assert info["allowed_actions"][-1]["disabled_reason"] == "NOT_MUTED"
-        assert info["sample_message"] is None
+        assert info["sample_message"] is None and info["ack"] is None
+    with client_for({"admin": ["viewer", "log_reader"]}) as client:
+        info = client.get(PREFIX + "/failures/sig").json()["data"]
+        assert info["ack"]["by"] == "actor"
+
+
+@pytest.mark.parametrize("audit", [False, True])
+def test_live_session_hello_subscription_poll_and_audit_rest_agree(monkeypatch, audit):
+    roles = ["viewer", "failure_operator"] + (["log_reader"] if audit else [])
+    settings = _settings(KTC_OPS_USER_ROLES={"admin": roles})
+    engine = MagicMock()
+    monkeypatch.setattr(ops, "_engine", lambda *args, **kwargs: engine)
+    monkeypatch.setattr(ops, "read_live_position", AsyncMock(return_value=("0", RUN)))
+    monkeypatch.setattr(events, "read_watermark", AsyncMock(return_value=(0, RUN)))
+    app, runtime = _app(settings)
+    monkeypatch.setattr(runtime.hub, "claim_nonce", AsyncMock(return_value=True))
+    ticket = issue_ticket(
+        ops.ticket_keys(settings)[0], aud=ops.AUDIENCE, origin=ORIGIN,
+        sub=sha256(b"concierge-admin:admin").hexdigest()[:24],
+        scopes=["ops:read", "ops:logs", "ops:metrics"],
+    )
+    subs = [{"sub_id": "run", "topic": "dagster.run", "since": "0"},
+            {"sub_id": "audit", "topic": "action", "since": "0"}]
+    with TestClient(app, client=("127.0.0.1", 40000), headers=HEADERS) as client:
+        caps = client.get(PREFIX + "/capabilities").json()["data"]
+        assert "failure.ack" in caps["actions"]
+        assert ("action" in caps["topics"]) == audit
+        session = client.get(PREFIX + "/live/session")
+        assert session.headers["cache-control"] == "no-store"
+        assert session.json()["scopes"] == (["ops:logs", "ops:read"] if audit else ["ops:read"])
+        assert client.get(PREFIX + "/live/session", headers={"X-KTC-Actor": "removed"}).status_code == 403
+        with client.websocket_connect(
+            PREFIX + "/live", subprotocols=["kt-ops-live.v1", ticket], headers={"Origin": ORIGIN},
+        ) as ws:
+            hello = ws.receive_json()
+            assert hello["topics_allowed"] == sorted(caps["topics"])
+            if not audit:
+                ws.send_json({"type": "subscribe", "id": "try", "subs": subs})
+                assert ws.receive_json()["code"] == "SCOPE_DENIED"
+        if not audit:
+            encoded = base64.urlsafe_b64encode(json.dumps(subs).encode()).decode().rstrip("=")
+            denied = client.get(PREFIX + "/live/events", params={"subs": encoded})
+            assert denied.status_code == 403 and denied.json()["code"] == "SCOPE_DENIED"
+            assert client.get(PREFIX + "/logs?source=audit").status_code == 403
+            assert client.get(PREFIX + "/timeline/" + RUN).status_code == 403
 
 
 def test_ticket_only_narrows_signed_scopes_and_poll_requires_viewer(monkeypatch):
@@ -145,7 +193,9 @@ def test_ack_permission_params_and_status(monkeypatch, ledger):
         assert accepted.json()["data"]["result"] == "accepted"
         assert execute.await_args.args[2].actor == "admin"
         assert client.get(path + "/" + KEY).json()["data"] == accepted.json()["data"]
-        ledger.get.assert_awaited_once_with("admin", KEY)
+        ledger.get.assert_awaited_once_with(
+            "admin", KEY, allowed_actions=frozenset({"failure.ack", "failure.mute", "failure.unmute"})
+        )
 
 
 def test_force_requires_confirmation_and_own_location(monkeypatch, ledger):

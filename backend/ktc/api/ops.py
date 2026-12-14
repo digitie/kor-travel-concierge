@@ -43,6 +43,7 @@ from kortravelcommon.ops.live import (
     LiveHub,
     app_topic,
     build_live_router,
+    can_read_audit,
 )
 from kortravelcommon.ops.request_id import current_request_id
 from kortravelcommon.ops.resource_router import can_read_resources
@@ -189,7 +190,7 @@ class OpsRuntime:
 
     def capabilities(self, scopes: frozenset[str]) -> list[str]:
         return [
-            *(["logs"] if "ops:logs" in scopes else []), "calls", "dagster", "failures",
+            *(["logs"] if can_read_audit(scopes) else []), "calls", "dagster", "failures",
             *(["resources"] if can_read_resources(scopes) else []),
             *(["live"] if self.live else []),
         ]

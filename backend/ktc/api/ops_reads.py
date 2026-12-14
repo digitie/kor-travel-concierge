@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
 from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.failure_actions import failure_allowed_actions
+from kortravelcommon.ops.live import can_read_audit
 from kortravelcommon.ops.log_models import OpsConsoleLogs, OpsConsoleTimeline
 from kortravelcommon.ops.log_query import (
     LogHistoryQuery,
@@ -145,7 +146,7 @@ FAILURES = f"""
 
 
 def _failure_item(row, access) -> OpsFailureSignature:
-    logs = "ops:logs" in access.scopes
+    logs = can_read_audit(access.scopes)
     return OpsFailureSignature(
         signature=row["signature"], state=row["state"], job_keys=row["job_keys"] or [row["job_key"]],
         reason=row["reason"], step_key=row["step_key"], error_class=row["error_class"],
