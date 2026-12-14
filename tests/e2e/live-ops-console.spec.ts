@@ -365,3 +365,49 @@ test('공용 API 호출 화면이 좁은 폭에서 열리고 권한 거부 시 �
   await expect(explorer).toHaveCount(0);
   await expect(page.getByText(/세션 또는 권한을 확인할 수 없습니다/)).toBeVisible();
 });
+
+for (const width of [320, 390, 1440]) {
+  test(`개별 호출 첫 오류와 재시도 결과를 구분한다 (${width}px)`, async ({ page, observations }, info) => {
+    await page.setViewportSize({ width, height: 850 });
+    const path = '/api/v1/admin/ops/calls/outbound/records';
+    const tab = page.getByRole('tab', { name: '아웃바운드 호출', exact: true });
+    await login(page, '/ops?view=calls');
+    const live = page.waitForResponse(r => new URL(r.url()).pathname === path);
+    await tab.click();
+    expect((await live).status()).toBe(200);
+
+    fault(info);
+    observations.allowed.add('503:' + path);
+    let attempts = 0;
+    const call = {
+      call_id: 'sample-25', target: 'sample', method: 'GET', status: 200, duration_ms: 10,
+      url: 'https://example.invalid/', started_at: '2026-12-14T00:00:00Z', ended_at: '2026-12-14T00:00:00.010Z',
+    };
+    await page.route(url => url.pathname === path, route => {
+      if (++attempts === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { data: { items: attempts === 2 ? [] : [call] }, meta: {} } });
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await tab.click();
+    const error = page.locator('[data-slot="ops-list-error"]:visible');
+    const empty = page.getByText('조건에 맞는 호출이 없습니다.', { exact: true });
+    await expect(error).toContainText('호출 목록을 불러오지 못했습니다.');
+    await expect(empty).toHaveCount(0);
+    await error.getByRole('button').click();
+    await expect(empty).toBeVisible();
+    await expect(error).toHaveCount(0);
+    expect(attempts).toBe(2);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await tab.click();
+    const detail = page.getByRole('link', { name: '호출 sample-25 상세' });
+    await expect(detail).toHaveAttribute('href', '/ops?view=call&call=sample-25');
+    await page.getByRole('tab', { name: '인바운드 요청', exact: true }).click();
+    await tab.click();
+    await expect(detail).toBeVisible();
+    expect(attempts).toBe(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.route('**/api/v1/admin/ops/calls/sample-25', route => route.fulfill({ json: { data: call, meta: {} } }));
+    await detail.click();
+    await expect(page.locator('dd').filter({ hasText: /^GET 200$/ })).toBeVisible();
+  });
+}

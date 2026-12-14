@@ -25,7 +25,7 @@
 n150에서 Concierge `023c8e5`와 0037을 확인하고 로그인 POST와 공개 HTTPS Playwright 5건을 검증했다. 배포 시점에 Manager는 n150과 odroid 모두 `689c162`였다.
 API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Manager root 티켓 키와 API·UI의 이행 별칭을 제거했다.
 
-채택 버전은 Common Python 0.1.0.dev16과 UI 0.2.24·tokens 0.1.25·toast 0.1.24이다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
+채택 버전은 Common Python 0.1.0.dev16과 UI 0.2.25·tokens 0.1.26·toast 0.1.25이다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
 
 ## 2. env 이름
 
@@ -60,7 +60,7 @@ Common Python 0.1.0.dev11의 저장소를 0037로 설치한다. Dagster 브리�
 
 ### 자원 조회
 
-Common Python 0.1.0.dev16과 UI 0.2.24, tokens 0.1.25, toast 0.1.24를 사용한다.
+Common Python 0.1.0.dev16과 UI 0.2.25, tokens 0.1.26, toast 0.1.25를 사용한다.
 
 관리자 화면 `/ops/resources`에서 `GET /api/v1/admin/ops/resources`를 30초마다 읽는다.
 Prometheus는 Manager가 주입한 `KT_OPS_PROMETHEUS_URL`로만 조회한다.
