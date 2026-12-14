@@ -277,8 +277,13 @@ for (const width of [320, 390, 1440]) {
     let state = 'empty';
     await page.route('**' + path + '?*', route => {
       if (state === 'failure') return route.fulfill({ status: 503, body: '' });
-      const sources = [{ name: 'concierge', status: state === 'partial' ? 'stale' : 'ok' }];
-      return route.fulfill({ json: { data: { items: [], first_cursor: 'empty' }, meta: { ...envelope.meta, sources } } });
+      const sources = [{
+        name: 'concierge', status: state === 'partial' ? 'stale' : 'ok', checked_at: new Date().toISOString(),
+      }];
+      return route.fulfill({ json: {
+        data: { items: [], first_cursor: 'empty' },
+        meta: { ...envelope.meta, page: { page_size: 9, next_cursor: null }, sources },
+      } });
     });
     await panel.getByLabel('필터 초기화').click();
     await expect(panel.getByText('조건에 맞는 기록이 없습니다.', { exact: false })).toBeVisible();
