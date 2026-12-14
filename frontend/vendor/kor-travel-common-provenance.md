@@ -1,4 +1,9 @@
-# 현재 Common 운영 콘솔 산출물 정본(UI 0.2.24)
+# 현재 Common 운영 콘솔 산출물 정본(UI 0.2.25)
+
+[Common #176](https://github.com/digitie/kor-travel-common/pull/176)의 카탈로그와 CI 정책 `a55eddf19a8640a244261c1919ddc775e2d89515`에 맞춰 UI 0.2.25·tokens 0.1.26·toast 0.1.25를 고정했다. Python 0.1.0.dev16을 유지한다.
+[제작 실행](https://github.com/digitie/kor-travel-common/actions/runs/49228666984)의 산출물 `16724326230`에서 소스 `0689ffcd3b2c98af6c7743b85529bf5722be0407`, ZIP과 패키지 SHA-256, SRI, 내부 이름과 버전을 [검증 기록](https://github.com/digitie/kor-travel-common/blob/a55eddf19a8640a244261c1919ddc775e2d89515/docs/evidence/releases/ops-console-ui-0.2.25-catalog.md)과 대조했다.
+
+## 이전 정본(UI 0.2.24)
 
 [Common #170](https://github.com/digitie/kor-travel-common/pull/170)의 카탈로그와 정책 `4da82514e3ffedcbdad0408f650a09e59e108a52`에 맞춰 UI 0.2.24·tokens 0.1.25·toast 0.1.24를 고정했다.
 [제작 실행](https://github.com/digitie/kor-travel-common/actions/runs/49217907729)의 산출물 `16719867822`에서 소스 `00ea61cfd209264378d31938acfd9a7209b566dd`, ZIP과 패키지 SHA-256, SRI, 내부 이름과 버전을 확인했다.
