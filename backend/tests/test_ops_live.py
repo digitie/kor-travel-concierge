@@ -351,12 +351,22 @@ async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
                               headers=_admin_headers())
 
         combined = logs(page_size=2).json()
+        # 첫 요청보다 앞에 정렬될 같은 시각의 지연 기록을 추가한다.
+        async with ops_db.begin() as conn:
+            await conn.execute(text("""
+                INSERT INTO ops_console.ops_log (log_id, at, level, logger, message)
+                SELECT 'zzz-late', at, 'INFO', 'test', '지연 기록'
+                FROM ops_console.ops_log WHERE log_id = 'log-b'
+            """))
+        assert logs().json()["data"]["items"][0]["log_id"] == "zzz-late"
         assert combined["data"]["items"] == logs(
             page_size=2, cursor=combined["data"]["first_cursor"],
         ).json()["data"]["items"]
         following = combined["meta"]["page"]["next_cursor"]
-        assert logs(minutes=15, cursor=following).status_code == 422
-        records = combined["data"]["items"] + logs(cursor=following).json()["data"]["items"]
+        assert combined["data"]["counts"]["all"] == 4
+        assert logs(page_size=1, cursor=following).status_code == 422
+        assert logs(minutes=15, page_size=2, cursor=following).status_code == 422
+        records = combined["data"]["items"] + logs(page_size=2, cursor=following).json()["data"]["items"]
         assert {r["source"] for r in records} == {"system", "request", "run"}
         assert len(records) == 4
         assert logs(q="fake-fixture-token").json()["data"]["items"] == []
@@ -367,6 +377,7 @@ async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
         aggregate = client.get(prefix + "/calls/outbound", headers=_admin_headers()).json()["data"]["targets"][0]
         assert (aggregate["calls"], aggregate["errors"], aggregate["p95_ms"]) == (1, 1, 10)
         timeline = client.get(prefix + f"/timeline/{request_id}", headers=_admin_headers()).json()
+        assert timeline["data"]["http"]["status"] == 502
         assert [item["kind"] for item in timeline["data"]["items"]] == ["request", "call", "log", "log", "log"]
         assert [s["name"] for s in timeline["meta"]["sources"]] == ["concierge"]
 

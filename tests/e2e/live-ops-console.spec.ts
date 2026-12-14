@@ -1,3 +1,5 @@
+// n150 시험 컨테이너에는 tests만 마운트하므로 공용 패키지의 시험 진입점만 함께 둔다.
+import { captureLogSearchPosition, expectLogControls, expectMobileLogDetail } from '../vendor/common-ui/ops-browser-test';
 import { test, expect, login, fault } from './live-ui-fixtures';
 
 const socketPath = '/api/v1/admin/ops/live';
@@ -248,7 +250,7 @@ for (const width of [320, 390, 1440]) {
     await row.click();
     const sheet = page.getByRole('dialog', { name: '선택 로그 상세' });
     if (width < 1100) {
-      await expect(sheet).toBeVisible();
+      await expectMobileLogDetail(page);
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       await expect(row).toBeFocused();
@@ -265,7 +267,7 @@ for (const width of [320, 390, 1440]) {
     expect(body.meta.sources.map((s: { name: string }) => s.name)).toEqual(['concierge']);
     expect(body.data.request_id).toBe(id);
     if (width < 1100) {
-      await expect(sheet).toBeVisible();
+      await expectMobileLogDetail(page);
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
     }
@@ -276,7 +278,7 @@ for (const width of [320, 390, 1440]) {
     await page.route('**' + path + '?*', route => {
       if (state === 'failure') return route.fulfill({ status: 503, body: '' });
       const sources = [{ name: 'concierge', status: state === 'partial' ? 'stale' : 'ok' }];
-      return route.fulfill({ json: { data: { items: [] }, meta: { ...envelope.meta, sources } } });
+      return route.fulfill({ json: { data: { items: [], first_cursor: 'empty' }, meta: { ...envelope.meta, sources } } });
     });
     await panel.getByLabel('필터 초기화').click();
     await expect(panel.getByText('조건에 맞는 기록이 없습니다.', { exact: false })).toBeVisible();
@@ -289,66 +291,72 @@ for (const width of [320, 390, 1440]) {
   });
 }
 
-test('공용 로그 검색의 클릭 영역과 스크롤 위치를 유지한다', async ({ page }, info) => {
-  fault(info);
-  // 운영 데이터 양과 무관하게 긴 목록에서 짧은 검색 결과로 전환한다.
-  const at = new Date().toISOString();
-  const items = Array.from({ length: 9 }, (_, i) => ({
-    at, source: 'system', level: 'INFO', app: 'concierge', log_id: String(i),
-    message: i === 0 ? '검색 대상' : '일반 기록',
-  }));
-  const pending = Promise.withResolvers<void>();
-  await page.route('**/api/v1/admin/ops/logs?*', async route => {
-    const query = new URL(route.request().url()).searchParams;
-    if (query.has('q')) await pending.promise;
-    return route.fulfill({ json: {
-      data: { items: query.has('q') ? items.slice(0, 1) : items },
-      meta: { generated_at: at, sources: [{ name: 'concierge', status: 'ok', checked_at: at }] },
-    } });
-  });
-  await login(page, '/ops');
-  const panel = page.locator('[data-slot="ops-log-console"]');
-  const rows = panel.locator('[data-slot="ops-log-row"]');
-  const input = panel.getByRole('textbox', { name: '로그 검색' });
-  const buttons = panel.getByRole('group', { name: '로그 원천' }).getByRole('button');
-  await expect(rows).toHaveCount(9);
-  await expect(buttons).toHaveCount(5);
-  await page.evaluate(() => document.fonts.ready.then(() => true));
-  for (const width of [320, 414, 768, 1440, 390]) {
-    await page.setViewportSize({ width, height: 850 });
-    const sizes = await buttons.evaluateAll(nodes => nodes.map(el => {
-      const { width, height } = el.getBoundingClientRect();
-      return Math.min(width, height);
+test.describe('공용 로그 터치', () => {
+  test.use({ hasTouch: true });
+  test('공용 로그 검색의 클릭 영역과 스크롤 위치를 유지한다', async ({ page }, info) => {
+    fault(info);
+    // 운영 데이터 양과 무관하게 긴 목록에서 짧은 검색 결과로 전환한다.
+    const at = new Date().toISOString();
+    const items = Array.from({ length: 9 }, (_, i) => ({
+      at, source: 'system', level: 'INFO', app: 'concierge', log_id: String(i),
+      message: i === 0 ? '검색 대상' : '일반 기록',
     }));
-    const box = (await input.boundingBox())!;
-    console.log(`로그 영역 ${width}px 버튼 최소 ${Math.min(...sizes)}px 입력 높이 ${box.height}px`);
-    expect(Math.min(...sizes, box.width, box.height)).toBeGreaterThanOrEqual(24);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await input.click();
-    await expect(input).toBeFocused();
-  }
+    const pending = Promise.withResolvers<void>();
+    await page.route('**/api/v1/admin/ops/logs?*', async route => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.has('q')) await pending.promise;
+      return route.fulfill({ json: {
+        data: { first_cursor: 'start', items: query.has('q') ? items.slice(0, 1) : items },
+        meta: { request_id: 'test', duration_ms: 1, generated_at: at, sources: [{ name: 'concierge', status: 'ok', checked_at: at }] },
+      } });
+    });
+    await login(page, '/ops');
+    const panel = page.locator('[data-slot="ops-log-console"]');
+    const rows = panel.locator('[data-slot="ops-log-row"]');
+    const input = panel.getByRole('textbox', { name: '로그 검색' });
+    const buttons = panel.getByRole('group', { name: '로그 원천' }).getByRole('button');
+    await expect(rows).toHaveCount(9);
+    await expect(buttons).toHaveCount(5);
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    for (const width of [320, 414, 768, 1440, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      await expectLogControls(page);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await input.click();
+      await expect(input).toBeFocused();
+    }
 
-  await page.evaluate(() => window.scrollTo({ top: 100, behavior: 'instant' }));
-  const before = (await input.boundingBox())!;
-  const checkPosition = async () => {
-    expect(await page.evaluate(() => window.scrollY)).toBe(100);
-    expect(await input.boundingBox()).toEqual(before);
-    await input.blur();
-    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
-    await expect(input).toBeFocused();
-  };
-  await input.fill('검색');
-  await expect(rows).toHaveCount(0);
-  await checkPosition();
-  pending.resolve();
-  await expect(rows).toHaveCount(1);
-  await checkPosition();
-  await panel.getByLabel('검색 지우기').click();
-  await expect(rows).toHaveCount(9);
-  await checkPosition();
-  await input.fill('검색');
-  await expect(rows).toHaveCount(1);
-  await panel.getByLabel('필터 초기화').click();
-  await expect(rows).toHaveCount(9);
-  await checkPosition();
+    const checkPosition = await captureLogSearchPosition(page, 100);
+    await input.fill('검색');
+    await expect(rows).toHaveCount(0);
+    await checkPosition();
+    pending.resolve();
+    await expect(rows).toHaveCount(1);
+    await checkPosition();
+    await panel.getByLabel('검색 지우기').click();
+    await expect(rows).toHaveCount(9);
+    await checkPosition();
+    await input.fill('검색');
+    await expect(rows).toHaveCount(1);
+    await panel.getByLabel('필터 초기화').click();
+    await expect(rows).toHaveCount(9);
+    await checkPosition();
+  });
+});
+
+test('공용 API 호출 화면이 좁은 폭에서 열리고 권한 거부 시 기록을 지운다', async ({ page, observations }, info) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  const outbound = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/admin/ops/calls/outbound');
+  await login(page, '/ops?view=calls');
+  expect((await outbound).status()).toBe(200);
+  const explorer = page.locator('[data-slot="ops-call-explorer"]');
+  await expect(explorer).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  fault(info);
+  const path = '/api/v1/admin/ops/capabilities';
+  observations.allowed.add('403:' + path);
+  await page.route('**' + path, route => route.fulfill({ status: 403, json: {} }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(explorer).toHaveCount(0);
+  await expect(page.getByText(/세션 또는 권한을 확인할 수 없습니다/)).toBeVisible();
 });

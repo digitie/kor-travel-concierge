@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
+from kortravelcommon.ops.log_models import OpsConsoleLogs, OpsConsoleTimeline
+from kortravelcommon.ops.log_query import LogQuery, LogQueryEngine, LogSearchLimitError
 from kortravelcommon.ops.models import (
     AlertState,
     LogLevel,
@@ -19,15 +21,12 @@ from kortravelcommon.ops.models import (
     OpsFailureList,
     OpsFailureSignature,
     OpsInboundRequestRecord,
-    OpsLogListData,
     OpsLogRecord,
     OpsMeta,
     OpsOutboundCallsData,
     OpsOutboundTargetStats,
     OpsPageMeta,
     OpsSourceStatus,
-    OpsTimelineData,
-    OpsTimelineItem,
 )
 from kortravelcommon.ops.redaction import redact_text, redact_url, redact_value
 from kortravelcommon.ops.request_id import current_request_id, is_valid_request_id
@@ -59,10 +58,6 @@ LOGS = {
 }
 
 
-class ConsoleLogs(OpsLogListData):
-    first_cursor: str
-
-
 def _log_query(source: str) -> str:
     # 원천마다 열 순서가 달라 합치기 전에 정렬한다.
     return " UNION ALL ".join(
@@ -72,27 +67,35 @@ def _log_query(source: str) -> str:
 
 
 TIMELINE = """
-    SELECT entries.*, (NOT :local_only AND EXISTS (
-        SELECT 1 FROM ops_console.ops_call_log
-        WHERE request_id = :rid AND direction = 'outbound' AND target = 'kor-travel-geo'
-    )) AS called_geo
-    FROM (
-    (SELECT at, 'request' AS kind, request_log_id AS tie, request_id AS ref,
-            concat_ws(' ', method, route, status) AS summary,
-            CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING' ELSE 'INFO' END AS level
-       FROM ops_console.ops_request_log WHERE request_id = :rid ORDER BY at, request_log_id LIMIT 201)
+    SELECT at, 'request' AS kind, request_log_id AS ref,
+           concat_ws(' ', method, route, status) AS summary,
+           CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING' ELSE 'INFO' END AS level,
+           method, route, status, duration_ms
+      FROM ops_console.ops_request_log WHERE request_id = :rid
     UNION ALL
-    (SELECT started_at, 'call', call_id, call_id, concat_ws(' ', method, target, operation, status), NULL
-       FROM ops_console.ops_call_log WHERE request_id = :rid ORDER BY started_at, call_id LIMIT 201)
+    SELECT started_at, 'call', call_id, concat_ws(' ', method, target, operation, status),
+           NULL, NULL, NULL, NULL, NULL
+      FROM ops_console.ops_call_log WHERE request_id = :rid
     UNION ALL
-    (SELECT at, 'log', log_id, log_id, message, level
-       FROM ops_console.ops_log WHERE request_id = :rid ORDER BY at, log_id LIMIT 201)
+    SELECT at, 'log', log_id, left(message, 500), level, NULL, NULL, NULL, NULL
+      FROM ops_console.ops_log WHERE request_id = :rid
     UNION ALL
-    (SELECT created_at, 'action', id::text, action_id::text, concat_ws(' ', action, result), NULL
-       FROM ops_console.ops_action WHERE request_id = :rid ORDER BY created_at, id::text LIMIT 201)
-    ORDER BY at, kind, tie LIMIT 201
-    ) entries ORDER BY at, kind, tie
+    SELECT created_at, 'action', action_id::text, concat_ws(' ', action, result),
+           NULL, NULL, NULL, NULL, NULL
+      FROM ops_console.ops_action WHERE request_id = :rid
 """
+
+
+class ConciergeLogs(LogQueryEngine):
+    # 관리자에게 이미 제공하던 두 열도 공용 가림 규칙을 거친 뒤에만 포함한다.
+    def _record(self, row, app: str) -> OpsLogRecord:
+        record = super()._record(row, app)
+        record.actor = redact_text(row.actor) if row.actor else None
+        record.detail = redact_value(row.detail)
+        return record
+
+
+LOG_ENGINE = ConciergeLogs(rows_sql=_log_query("all"), timeline_sql=TIMELINE, timeline_limit=200)
 
 
 FAILURES = """
@@ -215,16 +218,29 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
             raise HTTPException(status_code=404, detail={"code": "FAILURE_NOT_FOUND"})
         return envelope(_failure_item(result[0]), started)
 
-    @router.get("/logs", response_model=OpsEnvelope[ConsoleLogs])
+    @router.get("/logs", response_model=OpsEnvelope[OpsConsoleLogs])
     async def logs(
         source: LogSource | Literal["all"] = "system",
         min_level: LogLevel = "DEBUG",
         minutes: Annotated[int | None, Query(ge=1, le=1440)] = None,
-        q: Annotated[str, Query(max_length=200)] = "",
+        q: Annotated[str, Query(max_length=200, pattern=r"^[^\x00-\x1f\x7f]*$")] = "",
         page_size: PAGE = 50,
-        cursor: CURSOR = None,
+        cursor: Annotated[str | None, Query(max_length=5120)] = None,
     ):
         started = monotonic()
+        if minutes in (15, 60, 1440):
+            try:
+                data, meta = await LOG_ENGINE.read_logs(engine, APP, codec, LogQuery(
+                    source=source, minutes=minutes, min_level=min_level, q=q, page_size=page_size, cursor=cursor,
+                ))
+            except CursorTampered as exc:
+                raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
+            except LogSearchLimitError as exc:
+                raise HTTPException(status_code=422, detail={"code": "LOG_SEARCH_LIMIT"}) from exc
+            return envelope(data, started, page=OpsPageMeta(**meta), sources=[
+                OpsSourceStatus(name=APP, status="ok", checked_at=datetime.now(UTC)),
+            ])
+        # 기간을 생략하거나 임의 분 단위를 쓰는 기존 REST 소비자는 종전 계약을 유지한다.
         search = q.strip().casefold()
         fingerprint = query_fingerprint("newest", {
             "source": source, "min_level": min_level, "q": search, "minutes": minutes,
@@ -281,7 +297,7 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
                 items.append(OpsLogRecord.model_validate({**record, "app": APP}))
         first = codec.encode(kind="logs", fingerprint=fingerprint, key=[end.isoformat(), None])
         return envelope(
-            ConsoleLogs(items=items, first_cursor=first), started, sources=sources,
+            OpsConsoleLogs(items=items, first_cursor=first), started, sources=sources,
             page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor),
         )
 
@@ -338,29 +354,26 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         row = result[0]
         return envelope(OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}), started)
 
-    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsTimelineData])
+    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsConsoleTimeline])
     async def timeline(request_id: IDENTIFIER, local_only: bool = False):
         started = monotonic()
         if not is_valid_request_id(request_id):
             raise HTTPException(status_code=422, detail="요청 ID 형식이 올바르지 않습니다.")
-        result = await rows(engine, TIMELINE, {"rid": request_id, "local_only": local_only})
-        items = [
-            OpsTimelineItem.model_validate({
-                **{key: value for key, value in row.items() if key not in {"tie", "called_geo"}}, "app": APP, "summary": redact_text(row["summary"])[:500],
-            })
-            for row in result[:200]
-        ]
+        data, truncated = await LOG_ENGINE.read_timeline(engine, APP, request_id)
         checked_at = datetime.now(UTC)
         sources = [OpsSourceStatus(name=APP, status="ok", checked_at=checked_at)]
-        if len(result) > 200:
+        if truncated:
             sources = [OpsSourceStatus(
                 name=APP, status="stale", reason="TIMELINE_TRUNCATED", checked_at=checked_at,
             )]
-        if result and result[0]["called_geo"]:
+        if not local_only and await rows(engine, """
+            SELECT 1 FROM ops_console.ops_call_log WHERE request_id = :rid
+            AND direction = 'outbound' AND target = 'kor-travel-geo' LIMIT 1
+        """, {"rid": request_id}):
             # Geo 서비스 간 조회 계약 활성화 전에도 누락을 완전한 결과로 표시하지 않는다.
             sources.append(OpsSourceStatus(
                 name="geo", status="unavailable", reason="NOT_CONFIGURED", checked_at=checked_at,
             ))
-        return envelope(OpsTimelineData(request_id=request_id, items=items), started, sources=sources)
+        return envelope(data, started, sources=sources)
 
     return router

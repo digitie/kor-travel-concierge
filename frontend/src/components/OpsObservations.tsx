@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  CallExplorer, OpsLogConsole, OpsJsonButton,
+  CallExplorer, createOpsLogAdapter, OpsLogConsole, OpsJsonButton, OpsSessionBoundary,
   type OpsCallRecord, type OpsInboundRequestRecord, type OpsConsoleLogs, type OpsLogQuery,
   type OpsOutboundCallsData, type OpsPageRequest, type OpsConsoleTimeline,
 } from "@kor-travel/ui/ops";
@@ -30,10 +30,25 @@ async function readPage<T>(
   return { items: data.items, nextCursor: meta.page?.next_cursor, sources: meta.sources };
 }
 
+async function verifyAdmin(signal: AbortSignal) {
+  await readOps("/capabilities", signal);
+  return "concierge-admin";
+}
+
+function subscribeLogout(invalidate: () => void) {
+  const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("concierge:logout");
+  channel?.addEventListener("message", invalidate);
+  window.addEventListener("concierge:ops-denied", invalidate);
+  return () => {
+    channel?.close();
+    window.removeEventListener("concierge:ops-denied", invalidate);
+  };
+}
+
 export function OpsObservations({ view, requestId, callId, runId, signature }: {
   view: View; requestId: string; callId: string; runId: string; signature: string;
 }) {
-  return (
+  const content = (
     <div className="space-y-4">
       {view === "logs" && <Link className="underline" href="/ops?view=timeline">요청 타임라인</Link>}
       {view === "timeline" && <Link className="underline" href="/ops">로그로 돌아가기</Link>}
@@ -53,6 +68,12 @@ export function OpsObservations({ view, requestId, callId, runId, signature }: {
       {view === "call" && <CallDetail callId={callId} />}
     </div>
   );
+  if (view !== "logs" && view !== "timeline" && view !== "calls" && view !== "call") return content;
+  return (
+    <OpsSessionBoundary scopeKey="concierge-admin" verify={verifyAdmin} subscribe={subscribeLogout}>
+      {content}
+    </OpsSessionBoundary>
+  );
 }
 
 function loadLogs(query: OpsLogQuery, signal: AbortSignal) {
@@ -63,12 +84,17 @@ function loadLogs(query: OpsLogQuery, signal: AbortSignal) {
   return readOps<OpsConsoleLogs>("/logs?" + params, signal);
 }
 
+const logs = createOpsLogAdapter({
+  loadLogs,
+  loadTimeline: (id, signal) => readOps<OpsConsoleTimeline>(
+    "/timeline/" + encodeURIComponent(id) + "?local_only=true", signal,
+  ),
+}, { requireFirstCursor: true, include: ["actor", "detail"] });
+
 function LogConsole({ requestId }: { requestId: string }) {
   const [detail, setDetail] = useState<OpsConsoleTimeline>();
   const loadTimeline = useCallback(async (id: string, signal: AbortSignal) => {
-    const result = await readOps<OpsConsoleTimeline>(
-      "/timeline/" + encodeURIComponent(id) + "?local_only=true", signal,
-    );
+    const result = await logs.loadTimeline(id, signal);
     if (!signal.aborted && result.data.request_id === id) {
       const current = result.data;
       setDetail(current);
@@ -81,8 +107,10 @@ function LogConsole({ requestId }: { requestId: string }) {
 
   return (
     <>
-      <OpsLogConsole initialRequestId={requestId || undefined} loadLogs={loadLogs}
-        loadTimeline={loadTimeline} requestNote="Concierge에 저장된 요청 표본만 표시합니다. 검색은 페이지당 최대 1만 건을 확인하며 요청 흐름은 처음 200건까지 표시합니다." />
+      <OpsLogConsole initialRequestId={requestId || undefined} loadLogs={logs.loadLogs}
+        loadTimeline={loadTimeline} requestNote="요청은 Concierge에 저장된 표본만 표시합니다."
+        scopeNote="요청 흐름은 처음 200건까지 표시합니다."
+        searchLimitNote="검색 후보가 1만 건을 넘었습니다. 기간이나 원천을 좁혀 주세요." />
       {detail && (
         <nav aria-label="선택한 요청 상세 링크" className="flex flex-wrap gap-3 break-all">
           <Link className="underline" href={requestHref(detail.request_id)}>요청 타임라인 바로가기</Link>
@@ -100,6 +128,7 @@ function CallDetail({ callId }: { callId: string }) {
     queryKey: ["ops", "call", callId],
     queryFn: ({ signal }) => readOps<OpsCallRecord>("/calls/" + encodeURIComponent(callId), signal),
     enabled: Boolean(callId),
+    gcTime: 0,
     retry: false,
   });
   return (
