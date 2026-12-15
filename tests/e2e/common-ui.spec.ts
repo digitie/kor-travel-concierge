@@ -225,6 +225,8 @@ test("viewport 고정은 lg 이상에만 적용하고 모바일 하단 입력은
       await mockApi(page);
       await login(page, "/");
       const main = page.locator("#main-content");
+      // 로그인 직후 URL만 바뀌고 셸이 아직 숨겨져 있을 수 있어 실제 결과 마커를 기다린다.
+      await expect(main.getByRole("button", { name: "2번 키 없는 지도 검증 장소 2 선택", exact: true })).toBeVisible();
       // 실제 셸/CSS에서 지도·목록의 두 22rem 모바일 스택과 하단 입력 높이를 재현한다.
       await main.evaluate(element => {
         const fixture = document.createElement("div");

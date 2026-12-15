@@ -474,7 +474,7 @@ def test_ops_dagster_filters_location_and_validates_cursor(monkeypatch):
             assert json["operationName"] == "KtOpsConciergeRunEvents"
             assert variables["runId"] == own
             payload = {"logsForRun": {"__typename": "EventConnection", "hasMore": False, "events": [
-                {"level": "ERROR", "message": "token=fake-fixture-token", "timestamp": "1010000"},
+                {"runId": own, "level": "ERROR", "message": "token=fake-fixture-token", "timestamp": "1010000"},
             ]}}
         return httpx.Response(200, request=httpx.Request(method, url), json={"data": payload})
 
@@ -643,4 +643,80 @@ async def test_bridge_binds_repository_before_background_poll(monkeypatch):
         assert options["code_locations"] == [settings.KTC_DAGSTER_LOCATION]
         assert options["failure_app_prefixes"] == ("ktc",)
     finally:
+        await runtime.stop()
+
+
+async def test_bridge_defers_unverified_log_and_failure_pages_before_commit(ops_db, monkeypatch):
+    from time import time
+
+    import httpx
+
+    settings = _settings(APP_ENV="production", KTC_OPS_DAGSTER_BRIDGE_ENABLED=True)
+    runtime = ops_api.OpsRuntime(settings)
+    now = time()
+    invalid = {"log-missing", "log-foreign", "tail-missing", "tail-foreign"}
+    runs = {
+        key: {
+            "__typename": "Run", "runId": key, "jobName": "sync", "status": "FAILURE",
+            "repositoryOrigin": {"repositoryLocationName": settings.KTC_DAGSTER_LOCATION,
+                                 "repositoryName": "__repository__"},
+            "startTime": now - 150, "endTime": now, "updateTime": now if key == "valid" else now - 120,
+        }
+        for key in [*sorted(invalid), "valid"]
+    }
+    retry = False
+    after = []
+
+    async def request(_client, method, url, *, json, **kwargs):
+        op, variables = json["operationName"], json["variables"]
+        if op == "KtOpsRunsUpdatedSince":
+            rows = [row for row in runs.values() if row["updateTime"] > variables["filter"]["updatedAfter"]]
+            data = {"runsOrError": {"__typename": "Runs", "results": rows}}
+        else:
+            key = variables["runId"]
+            assert op in {"KtOpsRunEvents", "KtOpsTerminalRun"}
+            assert "MessageEvent { runId" in json["query"]
+            tail = op == "KtOpsTerminalRun"
+            event = {"__typename": "ExecutionStepFailureEvent", "runId": key, "stepKey": "load",
+                     "eventType": "STEP_FAILURE", "timestamp": "1010000", "message": "failed"}
+            events = [event]
+            if not retry and key.startswith("tail-" if tail else "log-"):
+                events.append({} if key.endswith("-missing") else {"runId": "other"})
+            page = {"__typename": "EventConnection", "events": events, "hasMore": False, "cursor": "end"}
+            if tail:
+                data = {"pipelineRunOrError": {**runs[key], "eventConnection": page}}
+            else:
+                after.append((key, variables["afterCursor"]))
+                data = {"logsForRun": page}
+        return httpx.Response(200, request=httpx.Request(method, url), json={"data": data})
+
+    async def assert_recorded(expected):
+        async with ops_db.connect() as conn:
+            for table in ("ops_bridge_run", "ops_run_summary", "ops_failure_occurrence"):
+                ids = await conn.scalars(text(f"SELECT run_id FROM ops_console.{table}"))
+                assert sorted(ids) == sorted(expected)
+            emitted = await conn.scalars(text(
+                "SELECT data->>'run_id' FROM ops_console.ops_event WHERE topic IN ('dagster.run', 'dagster.step')"
+            ))
+            assert sorted(emitted) == sorted(list(expected) * 2)
+
+    # 실제 런타임 배선을 쓰되 백그라운드 루프·외부 전송 없이 두 주기만 직접 구동한다.
+    monkeypatch.setattr("kortravelcommon.http.bounded_request", request)
+    monkeypatch.setattr(ops_api.DagsterBridge, "run", AsyncMock())
+    monkeypatch.setattr(ops_api, "TelegramAlerter", Mock(return_value=Mock(enabled=False)))
+    try:
+        await runtime.start()
+        bridge = runtime._bridge
+        first = await bridge.poll_once()
+        assert first.run_ids == ["valid"] and first.finished == 1
+        await assert_recorded({"valid"})
+        retry = True
+        second = await bridge.poll_once()
+        assert set(second.run_ids) == invalid and second.finished == len(invalid)
+        await assert_recorded(set(runs))
+        for key in invalid:
+            assert after.count((key, None)) == 2
+    finally:
+        if runtime._bridge is not None:
+            await runtime._bridge.step_down()
         await runtime.stop()

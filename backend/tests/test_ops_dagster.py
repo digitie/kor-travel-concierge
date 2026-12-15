@@ -195,10 +195,11 @@ def test_event_filter_preserves_raw_cursor_and_rejects_malformed_pages(monkeypat
         "repositoryOrigin": {"repositoryLocationName": settings.KTC_DAGSTER_LOCATION,
                              "repositoryName": "__repository__"},
     }
-    row = {"timestamp": "1010000", "level": "CRITICAL", "stepKey": "load", "message": "token=fixture-secret"}
+    row = {"runId": run_id, "timestamp": "1010000", "level": "CRITICAL", "stepKey": "load",
+           "message": "token=fixture-secret"}
     first = {
         "__typename": "EventConnection", "hasMore": True, "cursor": "native-next",
-        "events": [{**row, "level": "ERROR"}, {**row, "stepKey": "different"}, {**row, "runId": "other"}],
+        "events": [{**row, "level": "ERROR"}, {**row, "stepKey": "different"}],
     }
     page = first
     after = []
@@ -220,6 +221,13 @@ def test_event_filter_preserves_raw_cursor_and_rejects_malformed_pages(monkeypat
         assert cursor and cursor != "native-next"
         assert client.get(path, params={"cursor": cursor}).status_code == 422
         params["cursor"] = cursor
+        # 등급 필터에 걸리는 행도 페이지 전체의 출처 검증을 통과해야 한다.
+        for scope in ({}, {"runId": None}, {"runId": "other"}):
+            invalid = {"timestamp": "1010001", "level": "INFO", **scope}
+            page = {**first, "cursor": "raw-other", "events": [row, invalid]}
+            failed = client.get(path, params=params)
+            assert failed.status_code == 503
+            assert "next_cursor" not in failed.text and "raw-other" not in failed.text
         for patch in (
             {}, {"cursor": "x" * 2048}, {"cursor": None}, {"cursor": " "}, {"cursor": 1}, {"hasMore": 1}, {"hasMore": None},
             {"hasMore": False, "events": [{}, None]}, {"hasMore": False, "events": {}},

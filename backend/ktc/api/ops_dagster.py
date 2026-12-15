@@ -10,7 +10,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from kortravelcommon.dagster_run_scope import matches_run
+from kortravelcommon.dagster_run_scope import matches_run, matches_run_events
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
 from kortravelcommon.ops.dagster_actions import switch_allowed_actions
@@ -365,18 +365,14 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         floor = max(LEVELS.index(min_level), LEVELS.index("ERROR") if errors_only else 0)
         items = []
         try:
-            # 필터 결과가 비어도 원본 페이지의 진행 여부를 먼저 검증한다.
+            # 다른 실행이 섞였거나 출처가 빠졌으면 필터·커서 발급 전에 페이지 전체를 거부한다.
+            rows = data.get("events")
+            if not matches_run_events(rows, run_id):
+                raise ValueError("실행 이벤트 출처 불일치")
             position = next_event_cursor(
                 after=after, has_more=data.get("hasMore"), cursor=data.get("cursor"),
             )
-            rows = data.get("events")
-            if not isinstance(rows, list):
-                raise TypeError("이벤트 목록 누락")
             for index, event in enumerate(rows):
-                if not isinstance(event, dict):
-                    raise TypeError("이벤트 형식 오류")
-                if event.get("runId", run_id) != run_id:
-                    continue
                 if any(event.get(field) is not None and not isinstance(event[field], str)
                        for field in ("level", "stepKey", "eventType", "message")):
                     raise TypeError("이벤트 필드 오류")
