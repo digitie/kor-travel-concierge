@@ -2,8 +2,9 @@
 
 import {
   createOpsActionStateStore, FailureInbox, FailureSignatureDetail,
-  type FailureInboxFilters, type OpsFailureSignature,
+  type OpsFailureSignature,
 } from "@kor-travel/ui/ops";
+import { useOpsFailurePaging } from "@kor-travel/ui/ops-failure-paging";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
@@ -17,9 +18,8 @@ const runHref = (run: string) => "/ops?view=dagster&run=" + encodeURIComponent(r
 export function OpsFailures({ signature }: { signature: string }) {
   const { scopeKey, capabilities } = useOpsAccess();
   const [actionStore] = useState(createOpsActionStateStore);
-  const [filters, setFilters] = useState<FailureInboxFilters>({});
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [pageSize, setPageSize] = useState(25);
+  const { cursor, ...paging } = useOpsFailurePaging({ initialPageSize: 25 });
+  const { filters, pageSize } = paging;
   const params = new URLSearchParams({ page_size: String(pageSize) });
   if (filters.state) params.set("state", filters.state);
   if (filters.include_canceled) params.set("include_canceled", "true");
@@ -64,9 +64,7 @@ export function OpsFailures({ signature }: { signature: string }) {
   }
   return (
     <FailureInbox {...controls} items={list.data?.data.items.map(visible) ?? null} meta={list.data?.meta}
-      filters={filters} onFiltersChange={(next) => { setFilters(next); setCursor(null); }}
-      hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
-      pageSize={pageSize} onPageSize={(next) => { setPageSize(next); setCursor(null); }}
+      {...paging}
       links={links} loading={list.isLoading} error={list.error?.message} onRetry={() => void list.refetch()} />
   );
 }

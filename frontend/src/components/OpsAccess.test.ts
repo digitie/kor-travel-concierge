@@ -53,6 +53,12 @@ function setup() {
       run_id: "active", job_key: "ktc:overview-run", status: "STARTED", started_at: null, duration_ms: null,
     }] });
     if (path === recentFailures) return snapshot({ items: [server.item] });
+    if (path.startsWith(base + "/failures?")) {
+      return Response.json({
+        data: { items: [] },
+        meta: { page: { next_cursor: path.includes("cursor=") ? null : "next+page" } },
+      });
+    }
     if (path === detail) return server.readStatus === 200 ? snapshot(server.item) : new Response(null, { status: server.readStatus });
     if (path === action && init?.method === "POST") {
       if (server.writeStatus !== 200) return new Response("원문", { status: server.writeStatus });
@@ -74,8 +80,8 @@ function setup() {
       expect(host.textContent).toContain(text);
     });
   }
-  const render = () => act(async () => root.render(createElement(QueryClientProvider, { client },
-    createElement(OpsObservations, { view: "failures", signature, requestId: "", callId: "", runId: "" }))));
+  const render = (selected = signature) => act(async () => root.render(createElement(QueryClientProvider, { client },
+    createElement(OpsObservations, { view: "failures", signature: selected, requestId: "", callId: "", runId: "" }))));
   const click = (name: string) => act(async () => button(name)!.click());
   return { host, root, client, server, requests, button, render, click, waitFor };
 }
@@ -102,6 +108,33 @@ it.each([401, 403])("세션·권한 확인 실패(%s) 후 재시도하기 전에
   ui.server.authStatus = ui.server.accessStatus = 200;
   await ui.click("세션 다시 확인");
   await ui.waitFor(signature);
+});
+
+it("빈 실패 목록도 다음 커서를 따르고 필터와 쪽 크기를 바꾸면 처음부터 조회한다", async () => {
+  await ui.render("");
+  await ui.waitFor("쪽 크기");
+  const list = base + "/failures?page_size=";
+  expect(ui.requests(list + "25")).toHaveLength(1);
+  await ui.click("다음");
+  await ui.waitFor("쪽 크기");
+  expect(ui.requests(list + "25&cursor=next%2Bpage")).toHaveLength(1);
+  expect(ui.button("다음")?.disabled).toBe(true);
+
+  await act(async () => ui.host.querySelector<HTMLElement>('[role="switch"]')!.click());
+  await ui.waitFor("쪽 크기");
+  expect(ui.requests(list + "25&include_canceled=true")).toHaveLength(1);
+  await ui.click("다음");
+  await ui.waitFor("쪽 크기");
+  expect(ui.requests(list + "25&include_canceled=true&cursor=next%2Bpage")).toHaveLength(1);
+
+  const size = ui.host.querySelector<HTMLSelectElement>("nav select")!;
+  await act(async () => {
+    size.value = "50";
+    size.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await ui.waitFor("쪽 크기");
+  expect(ui.requests(list + "50&include_canceled=true")).toHaveLength(1);
+  expect(ui.button("처음")?.disabled).toBe(true);
 });
 
 it("조회 거절 시 요청하지 않고 다시 확인한 뒤에도 읽기 전용이면 동작을 감춘다", async () => {

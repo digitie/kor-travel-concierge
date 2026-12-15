@@ -50,7 +50,10 @@ function byText(text: string) {
 }
 
 // trigger 없이 open state로만 여는 제어형 대화상자(장소 상세·검수 단축키 도움말과 같은 모양).
-function ControlledDialog({ onClosed }: { onClosed?: () => void }) {
+function ControlledDialog({ onClosed, onCloseAutoFocus }: {
+  onClosed?: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   const [open, setOpen] = useState(false);
   return createElement(
     "div",
@@ -68,7 +71,7 @@ function ControlledDialog({ onClosed }: { onClosed?: () => void }) {
       },
       createElement(
         DialogContent,
-        null,
+        { onCloseAutoFocus },
         createElement(DialogTitle, null, "장소 상세"),
         createElement(DialogDescription, null, "검증용 대화상자"),
         createElement("button", { type: "button" }, "안쪽 동작"),
@@ -132,6 +135,16 @@ describe("trigger 없는 제어형 대화상자의 focus 복귀", () => {
 
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("호출자가 닫힘 시 자동 복귀를 취소하면 연 요소에 초점을 강제하지 않는다", async () => {
+    const onCloseAutoFocus = vi.fn((event: Event) => event.preventDefault());
+    await act(async () => root.render(createElement(ControlledDialog, { onCloseAutoFocus })));
+    const opener = byText("상세 열기");
+    await openWith(opener);
+    await press("Escape");
+    expect(onCloseAutoFocus).toHaveBeenCalledOnce();
+    expect(document.activeElement).not.toBe(opener);
   });
 
   it("닫힘과 함께 다른 요소로 옮긴 focus는 빼앗지 않는다", async () => {
