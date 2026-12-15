@@ -18,3 +18,4 @@ export declare function expectInboundCall(page: Page, options: {
 }): Promise<import("playwright-core").Locator>;
 /** 실제 링크 이동 후 URL, 조회한 요청의 타임라인 내용과 가로 넘침을 함께 확인한다. */
 export declare function expectCallTimeline(page: Page, link: import("@playwright/test").Locator, href: string, item: string | RegExp): Promise<void>;
+export * from "./admin-shell-browser-test.js";

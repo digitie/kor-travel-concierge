@@ -3,5 +3,10 @@ Copyright (C) 2026 Youn-sok Choi (digitie)
 SPDX-License-Identifier: GPL-3.0-or-later
 
 자체 작성 UI 패키지는 GNU GPL 버전 3 또는 수령자가 선택한 이후 버전으로 제공한다.
+단, kor-travel-geo에서 이식한 error-recovery.ts에는 GPL-3.0-only가 적용된다(PV-056).
 GPLv3 제7조 추가 허가는 없다. 전문은 동봉 LICENSE에 있으며 외부 의존 고지는
 THIRD_PARTY_NOTICES.md를 따른다. 문의: https://github.com/digitie/kor-travel-common
+
+로그 표본 리더(ops-sample-reader.ts)와 회귀 시험은 kor-travel-map@d9ab353f의
+로그 콘솔에서 이식했다. 원천과 수정본은 모두 GPL-3.0-or-later를 따른다.
+이식 기록은 저장소 PROVENANCE.md의 PV-090, PV-091에 있다.

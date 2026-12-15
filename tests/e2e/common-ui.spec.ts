@@ -1,5 +1,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { expectCallTimeline, expectInboundCall } from "../vendor/common-ui/ops-browser-test";
+import {
+  expectAdminDrawerClosed,
+  expectAdminDrawerLeft,
+  expectAdminShellHeader,
+  expectAdminShellNavigation,
+  expectAdminShellWidth,
+  expectCallTimeline,
+  expectInboundCall,
+} from "../vendor/common-ui/ops-browser-test";
 import { login, mockApi } from "./common-ui-fixtures";
 
 test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적용한다", async ({ page }) => {
@@ -295,10 +303,9 @@ for (const width of [1280, 390]) {
           await h1.evaluate(el => parseFloat(getComputedStyle(el).fontSize)),
         );
       }
-      const box = await header.boundingBox();
-      expect(box?.y).toBe(0);
-      expect(box?.height).toBeLessThanOrEqual(56);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      const box = await expectAdminShellHeader(header);
+      expect(box.y).toBe(0);
+      await expectAdminShellWidth(page, { tolerance: 1 });
     }
     // 로그인 화면에는 셸이 없다.
     await page.goto("/login");
@@ -313,28 +320,25 @@ test("모바일 메뉴는 좌측 drawer로 열리고 Esc·이동으로 닫히며
   const page = await context.newPage();
   await mockApi(page);
   await login(page, "/jobs");
-  await expect(page.locator('[data-slot="admin-shell-rail"]')).toBeHidden();
-  const menuButton = page.locator('[data-slot="admin-shell-menu-button"]');
+  const { menuButton } = await expectAdminShellNavigation(page, "mobile");
   await expect(page.getByRole("button", { name: "메뉴 열기", exact: true })).toBeVisible();
   await expect(menuButton).toHaveAttribute("aria-expanded", "false");
   await menuButton.click();
   const drawer = page.getByRole("dialog", { name: "주요 메뉴" });
   await expect(drawer).toBeVisible();
   await expect(menuButton).toHaveAttribute("aria-expanded", "true");
-  await expect.poll(async () => (await drawer.boundingBox())?.x).toBe(0);
-  expect((await drawer.boundingBox())?.width).toBeLessThanOrEqual(280);
+  await expectAdminDrawerLeft(drawer);
   await expect(drawer.getByRole("link", { name: "작업", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(drawer).toHaveCount(0);
-  await expect(menuButton).toBeFocused();
+  await expectAdminDrawerClosed(drawer, "absent", menuButton);
   // 셸은 레이아웃에서 한 번만 그린다. 이동 뒤에도 같은 DOM 노드인지 표식으로 확인한다.
   await page.locator('[data-slot="admin-shell"]').evaluate(el => { (el as HTMLElement & { __shellMarker?: string }).__shellMarker = "persist"; });
   await page.locator("#main-content").evaluate(el => { (el as HTMLElement & { __mainMarker?: string }).__mainMarker = "persist"; });
   await menuButton.click();
   await drawer.getByRole("link", { name: "수집", exact: true }).click();
   await expect(page).toHaveURL(/\/collect$/);
-  await expect(drawer).toHaveCount(0);
+  await expectAdminDrawerClosed(drawer, "absent");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("수집 파이프라인 - 수집");
   await expect(page.locator("#main-content")).toBeFocused();
   expect(await page.locator('[data-slot="admin-shell"]').evaluate(el => (el as HTMLElement & { __shellMarker?: string }).__shellMarker)).toBe("persist");
@@ -343,7 +347,7 @@ test("모바일 메뉴는 좌측 drawer로 열리고 Esc·이동으로 닫히며
   await menuButton.click();
   await drawer.getByRole("link", { name: "작업", exact: true }).click();
   await expect(page).toHaveURL(/\/jobs$/);
-  await expect(drawer).toHaveCount(0);
+  await expectAdminDrawerClosed(drawer, "absent");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("수집 파이프라인 - 작업");
   await expect(page.locator("#main-content")).toBeFocused();
   expect(await page.locator('[data-slot="admin-shell"]').evaluate(el => (el as HTMLElement & { __shellMarker?: string }).__shellMarker)).toBe("persist");
@@ -352,7 +356,7 @@ test("모바일 메뉴는 좌측 drawer로 열리고 Esc·이동으로 닫히며
   // 이전 경로로 돌아와도 drawer가 다시 열리지 않는다.
   await page.goBack();
   await expect(page).toHaveURL(/\/jobs$/);
-  await expect(drawer).toHaveCount(0);
+  await expectAdminDrawerClosed(drawer, "absent");
   await context.close();
 });
 
@@ -361,9 +365,7 @@ test("데스크톱은 drawer 없이 좌측 rail을 쓴다", async ({ browser }) 
   const page = await context.newPage();
   await mockApi(page);
   await login(page, "/jobs");
-  await expect(page.locator('[data-slot="admin-shell-menu-button"]')).toBeHidden();
-  const rail = page.locator('[data-slot="admin-shell-rail"]');
-  await expect(rail).toBeVisible();
+  const { rail } = await expectAdminShellNavigation(page, "desktop");
   expect((await rail.boundingBox())?.x).toBe(0);
   await expect(rail.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
   // rail을 접은 채 이동해도 셸이 다시 마운트되지 않고 접힘·표식이 유지된다.
