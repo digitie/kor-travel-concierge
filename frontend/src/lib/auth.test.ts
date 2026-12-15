@@ -44,6 +44,32 @@ describe("verifyAdminLogin", () => {
       "invalid",
     );
   });
+  it("기존 발급기의 최소 반복 횟수와 200만 회 초과 설정을 모두 지원한다", async () => {
+    const input = { username: "admin", password: "테스트 공백 유지 " };
+    for (const iterations of [100_000, 2_000_001]) {
+      const hash = await hashAdminPasswordForEnv(input.password, undefined, iterations);
+      expect(await verifyAdminLogin(input, { ...baseEnv, KTC_ADMIN_PASSWORD_HASH: hash })).toBe("ok");
+    }
+  });
+
+  it("반복 횟수가 부족하거나 세션 서명 설정이 약하면 로그인을 허용하지 않는다", async () => {
+    const input = { username: "admin", password: "테스트" };
+    const hash = await hashAdminPasswordForEnv(input.password, undefined, 99_999);
+    const env = { ...baseEnv, KTC_ADMIN_PASSWORD_HASH: hash };
+    expect(await verifyAdminLogin(input, env)).toBe("invalid");
+    expect(await verifyAdminLogin(input, { ...env, KTC_UI_SESSION_SECRET: "short" })).toBe("misconfigured");
+  });
+
+  it("잘못 인코딩된 해시는 오류를 노출하지 않고 거부한다", async () => {
+    const input = { username: "admin", password: "테스트" };
+    const hash = await hashAdminPasswordForEnv(input.password);
+    const parts = hash.split("$");
+    parts[2] = "!";
+    expect(await verifyAdminLogin(input, {
+      ...baseEnv, KTC_ADMIN_PASSWORD_HASH: parts.join("$"),
+    })).toBe("invalid");
+  });
+
   it("해시/세션시크릿 미설정 시 misconfigured", async () => {
     expect(await verifyAdminLogin({ username: "admin", password: "x" }, baseEnv)).toBe(
       "misconfigured",

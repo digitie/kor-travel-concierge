@@ -3,22 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import secrets
-import string
 from dataclasses import dataclass
 from time import monotonic
 from types import MappingProxyType
 from typing import Literal, Mapping, TypeAlias
 
+from kortravelcommon.public_api_keys import generate_public_api_key, hash_public_api_key
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc.models import PublicApiKey, utcnow
 
 PUBLIC_API_KEY_QUERY_PARAM = "key"
-PUBLIC_API_KEY_LENGTH = 32
-PUBLIC_API_KEY_ALPHABET = string.ascii_letters + string.digits
 PublicApiKeyScope: TypeAlias = Literal["read", "admin"]
 PUBLIC_API_KEY_SCOPES: tuple[PublicApiKeyScope, ...] = ("read", "admin")
 
@@ -32,20 +28,6 @@ class _ActiveKeyScopeCacheEntry:
 _active_key_cache: _ActiveKeyScopeCacheEntry | None = None
 _active_key_cache_lock = asyncio.Lock()
 _active_key_cache_generation = 0
-
-
-def generate_public_api_key() -> str:
-    """VWorld와 같은 wire shape의 32자 영문/숫자 key 값을 생성한다."""
-    return "".join(
-        secrets.choice(PUBLIC_API_KEY_ALPHABET) for _ in range(PUBLIC_API_KEY_LENGTH)
-    )
-
-
-def hash_public_api_key(api_key: str) -> str:
-    # 키는 32자 CSPRNG 토큰(~190비트)이라 brute-force가 불가능하므로, 활성 해시 집합에 대한
-    # O(1) 멤버십 검사를 위해 의도적으로 빠른 무염 SHA-256을 사용한다(저엔트로피 패스워드용
-    # 느린 KDF는 불필요). 평문 키는 저장·로깅하지 않는다.
-    return hashlib.sha256(api_key.strip().encode("utf-8")).hexdigest()
 
 
 def public_api_key_scope(
