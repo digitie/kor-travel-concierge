@@ -117,6 +117,35 @@ def test_allowed_origins_normalized():
     assert ops_api.allowed_origins(local) == frozenset({"http://127.0.0.1:12605"})
 
 
+@pytest.mark.parametrize("env", ["local", "test", "e2e", "production"])
+def test_allowed_origins_preserve_local_http_and_exact_ipv6(env):
+    settings = _settings(
+        APP_ENV=env,
+        KT_OPS_LIVE_ALLOWED_ORIGINS=(
+            "http://dev.example.test:80/, https://[2001:0DB8::1]:443/, https://[::1] , "
+            "https://valid.example.test:8443/, https://*.example.test, "
+            "https://invalid.example.test?x, https://invalid.example.test#x"
+        ),
+    )
+    expected = {"https://[2001:0db8::1]", "https://[::1]", "https://valid.example.test:8443"}
+    if env != "production":
+        expected.add("http://dev.example.test")
+    assert ops_api.allowed_origins(settings) == expected
+
+
+def test_malformed_origins_do_not_enable_live():
+    settings = _settings(
+        APP_ENV="production",
+        KT_OPS_LIVE_ALLOWED_ORIGINS=(
+            "https://invalid.example.test:0, https://@invalid.example.test, "
+            "https://invalid.example.test?, https://invalid.example.test#, "
+            "https://invalid.\nexample.test, https://127.1"
+        ),
+    )
+    assert not ops_api.allowed_origins(settings)
+    assert not ops_api.live_enabled(settings)
+
+
 def test_capabilities_requires_admin_proxy_and_lists_live():
     app, _ = _app(_settings())
     with TestClient(app, client=("127.0.0.1", 50000)) as client:

@@ -2,8 +2,7 @@
 
 import type { ComponentProps } from 'react';
 import { AlertDialogContent as CommonAlertDialogContent } from '@kor-travel/ui/alert-dialog';
-
-import { useDialogFocusReturn } from '@/lib/dialog-focus-return';
+import { useDialogFocusReturn } from '@kor-travel/ui/dialog-focus-return';
 
 // 공통 Radix 프리미티브를 기존 경로로 제공한다. star export는 React Doctor only-export-components에
 // 걸려 이름을 명시한다(공통 0.2.6 목록과 같다).
@@ -21,12 +20,12 @@ export {
   AlertDialogTrigger,
 } from '@kor-travel/ui/alert-dialog';
 
-// trigger 없는 제어형 확인창도 닫힌 뒤 연 요소로 focus를 돌려준다(lib/dialog-focus-return).
+// trigger 없는 제어형 확인창도 닫힌 뒤 연 요소로 focus를 돌려준다.
 export function AlertDialogContent({
   onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof CommonAlertDialogContent>) {
-  const focusReturn = useDialogFocusReturn(onOpenAutoFocus, onCloseAutoFocus);
+  const focusReturn = useDialogFocusReturn({ onOpenAutoFocus, onCloseAutoFocus });
   return <CommonAlertDialogContent {...props} {...focusReturn} />;
 }

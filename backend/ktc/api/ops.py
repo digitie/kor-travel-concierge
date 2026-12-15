@@ -46,6 +46,7 @@ from kortravelcommon.ops.live import (
     build_live_router,
 )
 from kortravelcommon.ops.request_id import current_request_id
+from kortravelcommon.origins import normalize_origin
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -92,36 +93,17 @@ def ticket_keys(settings: Settings) -> tuple[bytes, ...]:
     return keys
 
 
-def _normalize_origin(raw: str, *, allow_http: bool) -> str | None:
-    """scheme://host[:비기본 port] 소문자. 경로·query·userinfo·`null`·wildcard는 버린다."""
-    value = raw.strip()
-    if not value or value in ("null", "*") or "*" in value:
-        return None
-    try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
-        return None
-    if parts.scheme not in ("https", "http") or (parts.scheme == "http" and not allow_http):
-        return None
-    if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
-        return None
-    if parts.path not in ("", "/"):
-        return None
-    default = 443 if parts.scheme == "https" else 80
-    host = parts.hostname.lower()
-    if ":" in host:
-        host = f"[{host}]"
-    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
-
-
 def allowed_origins(settings: Settings) -> frozenset[str]:
     allow_http = settings.is_local_env
     kept: set[str] = set()
     for raw in settings.KT_OPS_LIVE_ALLOWED_ORIGINS.split(","):
         if not raw.strip():
             continue
-        origin = _normalize_origin(raw, allow_http=allow_http)
+        origin = normalize_origin(raw, http="allow" if allow_http else "deny")
+        # 요청 Origin은 문자열로 대조한다. IPv6 압축으로 기존과 다른 표기를 허용하지 않는다.
+        if origin and "[" in origin:
+            configured_host = urlsplit(raw.strip(" ")).hostname
+            origin = origin.replace(f"[{urlsplit(origin).hostname}]", f"[{configured_host}]")
         if origin is None:
             _log.warning("운영 콘솔 실시간 채널 허용 origin 하나를 버렸다(형식·scheme 불가)")
         else:

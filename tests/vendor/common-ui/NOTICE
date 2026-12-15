@@ -4,6 +4,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 자체 작성 UI 패키지는 GNU GPL 버전 3 또는 수령자가 선택한 이후 버전으로 제공한다.
 단, kor-travel-geo에서 이식한 error-recovery.ts에는 GPL-3.0-only가 적용된다(PV-056).
+map-presentation.tsx는 Geo의 타일 오류 처리 조건을 포함해 GPL-3.0-or-later AND GPL-3.0-only로 배포한다(PV-122).
 GPLv3 제7조 추가 허가는 없다. 전문은 동봉 LICENSE에 있으며 외부 의존 고지는
 THIRD_PARTY_NOTICES.md를 따른다. 문의: https://github.com/digitie/kor-travel-common
 

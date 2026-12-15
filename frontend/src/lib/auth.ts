@@ -1,3 +1,4 @@
+import { verifyAdminPassword } from "@kor-travel/ui/admin-password";
 import { createLoginPathSanitizer } from "@kor-travel/ui/navigation";
 import type { NextRequest } from "next/server";
 
@@ -11,6 +12,8 @@ const ADMIN_PASSWORD_HASH_ENV = "KTC_ADMIN_PASSWORD_HASH";
 const SESSION_SECRET_ENV = "KTC_UI_SESSION_SECRET";
 const PASSWORD_HASH_ALGORITHM = "pbkdf2_sha256";
 const PASSWORD_HASH_ITERATIONS = 310_000;
+// 반복 횟수는 서버 설정에서만 읽는다. 기존 Web Crypto의 unsigned long 범위를 유지한다.
+const MAX_PASSWORD_ITERATIONS = 0xffff_ffff;
 const SESSION_ALGORITHM = "HMAC";
 const SESSION_AUDIENCE = "kor-travel-concierge-ui";
 const SESSION_VERSION = 2;
@@ -71,7 +74,7 @@ export async function verifyAdminLogin(
   // 사용자명이 불일치하더라도 PBKDF2 검증을 항상 수행한다. 불일치 시 즉시 반환하면
   // 응답 시간이 사용자명 일치 여부에 의존해 username 열거 타이밍 사이드채널이 된다.
   const usernameOk = constantTimeEqual(input.username.trim(), expectedUsername);
-  const passwordOk = await verifyPassword(input.password, passwordHash);
+  const passwordOk = await verifyAdminPassword(input.password, passwordHash, MAX_PASSWORD_ITERATIONS);
   return usernameOk && passwordOk ? "ok" : "invalid";
 }
 
@@ -267,21 +270,6 @@ export function clientIpForSecurity(request: RequestLike, env: Env = process.env
     firstForwardedValue(request.headers.get("x-forwarded-for")) ??
     firstForwardedValue(request.headers.get("x-real-ip"))
   );
-}
-
-async function verifyPassword(password: string, encoded: string): Promise<boolean> {
-  const parts = encoded.split("$");
-  if (parts.length !== 4 || parts[0] !== PASSWORD_HASH_ALGORITHM) {
-    return false;
-  }
-  const iterations = Number(parts[1]);
-  if (!Number.isInteger(iterations) || iterations < 100_000) {
-    return false;
-  }
-  const salt = base64UrlDecode(parts[2]);
-  const expected = base64UrlDecode(parts[3]);
-  const actual = await pbkdf2(password, salt, iterations);
-  return constantTimeEqualBytes(actual, expected);
 }
 
 async function decodeSignedSession(
