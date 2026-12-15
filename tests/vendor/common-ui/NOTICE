@@ -10,3 +10,10 @@ THIRD_PARTY_NOTICES.md를 따른다. 문의: https://github.com/digitie/kor-trav
 로그 표본 리더(ops-sample-reader.ts)와 회귀 시험은 kor-travel-map@d9ab353f의
 로그 콘솔에서 이식했다. 원천과 수정본은 모두 GPL-3.0-or-later를 따른다.
 이식 기록은 저장소 PROVENANCE.md의 PV-090, PV-091에 있다.
+
+관리자 버튼·알림(admin-feedback.tsx)은 kor-travel-weather@ab6a2b21의
+관리자 UI에서 이식했다. 원본과 수정본 모두 GPL-3.0-or-later를 따른다.
+kor-travel-transport@1c52b06a와 대조한 경로와 변경 내역은 PROVENANCE.md PV-117에 있다.
+
+관리자 버튼·알림·주소 갱신과 지도 검색은 Weather와 Transport의 운영 화면에서
+가져왔다. 원천과 수정 내역은 PROVENANCE.md의 PV-117, PV-118 및 파일 머리말에 있다.
