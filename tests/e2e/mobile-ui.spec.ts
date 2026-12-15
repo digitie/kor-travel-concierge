@@ -43,13 +43,216 @@ const metrics = {
   runs: {},
 };
 
+const aiSearch = {
+  model: "default",
+  models: [
+    { id: "default", label: "기본 (기존 AI 엔진)", available: true },
+    { id: "gpt-6-luna", label: "GPT", available: true },
+    { id: "claude-haiku-5-5", label: "Claude", available: false },
+  ],
+  can_edit: false,
+};
+
 async function mockDetailAndStatus(page: Page) {
+  await page.route("**/api/v1/settings/ai-search", route => route.fulfill({ json: aiSearch }));
   await page.route(/\/api\/v1\/destinations\/candidates\/1\/detail$/, route => route.fulfill({ json: candidateDetail }));
   await page.route(/\/api\/v1\/runs\/queue$/, route => route.fulfill({ json: { items: [], running_count: 12_345, pending_count: 67_890, open_attention_count: 4_321, has_more: false, user_job_types: ["harvest"] } }));
-  await page.route(/\/api\/v1\/settings$/, route => route.fulfill({ json: { gemini_engine_version: "gemini-x", gemini_engine_default: "gemini-x", gemini_engine_options: ["gemini-x", "deepseek-y"], ai_preprompt: "", ai_preprompt_default: "", deepseek_api_key_set: false, api_keys: {} } }));
+  await page.route(/\/api\/v1\/settings$/, route => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: { gemini_engine_version: "gemini-x", gemini_engine_default: "gemini-x", gemini_engine_options: ["gemini-x", "deepseek-y"], ai_preprompt: "", ai_preprompt_default: "", deepseek_api_key_set: false, api_keys: {} } }));
   await page.route(/\/api\/v1\/metrics$/, route => route.fulfill({ json: metrics }));
   await page.route(/\/api\/v1\/storage\/rustfs$/, route => route.fulfill({ json: { enabled: true, endpoint: "x", console_url: "x", retention_policy: "x", health: { ok: true, url: "x", status_code: 200, error: null }, assets: [] } }));
 }
+
+test("심층 조사 모델은 소유자만 변경하며 기존 엔진과 작업 큐에 쓰지 않는다", async ({ page }, info) => {
+  const calls = await mockApi(page);
+  await mockDetailAndStatus(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "/settings");
+  const model = page.getByRole("combobox", { name: "AI 검색 모델" });
+  await expect(model).toHaveValue("default");
+  await expect(model).toBeDisabled();
+  const saves: unknown[] = [];
+  await page.route("**/api/v1/settings/ai-search", async route => {
+    const request = route.request();
+    if (request.method() === "PUT") saves.push(request.postDataJSON());
+    await route.fulfill({ json: { ...aiSearch, model: saves.length ? "gpt-6-luna" : "default", can_edit: true } });
+  });
+  await page.reload();
+  await expect(model).toBeEnabled();
+  await expect(model.locator('option[value="claude-haiku-5-5"]')).toBeDisabled();
+  await model.selectOption("gpt-6-luna");
+  await page.getByRole("region", { name: "AI 검색 모델" }).getByRole("button", { name: "저장" }).click();
+  await expect(page.getByText("검색 모델을 저장했습니다.")).toBeVisible();
+  await page.getByRole("region", { name: "AI 검색 모델" }).screenshot({ path: shot(info, "research-model") });
+  expect(saves).toEqual([{ model: "gpt-6-luna" }]);
+  expect(calls.filter(call => !call.startsWith("GET "))).toEqual([]);
+});
+
+test("장소 심층 조사는 직접 요청한 결과를 출처 유무와 관계없이 표시한다", async ({ page }, info) => {
+  const calls = await mockApi(page);
+  const jobs: unknown[] = [];
+  let reads = 0;
+  let details = 0;
+  await page.route("**/api/v1/destinations/7/detail", route => {
+    details++;
+    return route.fulfill({ json: {
+      place: { place_id: 7, name: "검증 장소", detailed_research_content: "이전 조사" },
+      stats: { mention_count: 0, video_count: 0, channel_count: 0 }, source_videos: [],
+    } });
+  });
+  await page.route("**/api/v1/destinations/7/deep-research", async route => {
+    expect(route.request().method()).toBe("POST");
+    jobs.push(route.request().postDataJSON());
+    await route.fulfill({ json: { place_id: 7, state: "pending", job_id: String(jobs.length) } });
+  });
+  await page.route(/\/api\/v1\/runs\/[12]$/, async route => {
+    const id = route.request().url().split("/").pop();
+    const job = { job_id: id, job_type: "deep_research", target_type: "place", target_id: "7" };
+    if (++reads === 1) {
+      await route.fulfill({ json: { ...job, state: "running", result: null } });
+      return;
+    }
+    // 새로고침 후 첫 조회와 기본 재시도가 모두 실패해도 같은 작업만 조회한다.
+    if (reads <= 3) return route.fulfill({ status: 503, json: {} });
+    const result = id === "1"
+      ? { detailed_research_content: "조사 결과 1", citation_urls: ["https://example.invalid/place", "javascript:void(0)"] }
+      : { detailed_research_content: "조사 결과 2", source_notes: ["https://example.invalid/legacy"] };
+    await route.fulfill({ json: { ...job, state: "done", result } });
+  });
+  await login(page, "/place/7");
+  const panel = page.locator('[data-slot="ai-search-panel"]');
+  await expect(panel.getByText("이전 조사")).toBeVisible();
+  expect(jobs).toHaveLength(0);
+  const search = panel.getByRole("button", { name: "심층 조사", exact: true });
+  const queueReads = () => calls.filter(call => call === "GET /api/v1/runs/queue").length;
+  const initial = queueReads();
+  await search.click();
+  await expect(search).toBeDisabled();
+  await expect.poll(queueReads).toBeGreaterThan(initial);
+  await expect.poll(() => reads).toBe(1);
+  await page.reload();
+  await expect.poll(() => reads).toBe(3);
+  await expect(search).toBeDisabled();
+  await expect(panel.getByRole("status")).toContainText("진행 중");
+  const beforeDone = details;
+  await expect(panel.getByText("조사 결과 1")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => details).toBeGreaterThan(beforeDone);
+  expect(jobs).toHaveLength(1);
+  await expect(panel.getByRole("link")).toHaveCount(1);
+  await expect(panel.getByRole("link")).toHaveAttribute("href", "https://example.invalid/place");
+  await panel.screenshot({ path: shot(info, "research-citations") });
+  await search.click();
+  await expect(panel.getByText("조사 결과 2")).toBeVisible();
+  await expect(panel.getByRole("link")).toHaveCount(0);
+  expect(jobs).toEqual([{ max_sources: 8 }, { max_sources: 8 }]);
+});
+
+test("심층 조사 실패·취소·오래된 결과는 적용하지 않고 장소별로 분리한다", async ({ page }) => {
+  await mockApi(page);
+  await page.route(/\/api\/v1\/destinations\/[78]\/detail$/, route => {
+    const id = Number(route.request().url().split("/").at(-2));
+    return route.fulfill({ json: {
+      place: { place_id: id, name: "검증 장소", detailed_research_content: "저장 본문 " + id },
+      stats: { mention_count: 0, video_count: 0, channel_count: 0 }, source_videos: [],
+    } });
+  });
+  let jobs = 0;
+  await page.route("**/api/v1/destinations/7/deep-research", route =>
+    route.fulfill({ json: { place_id: 7, job_id: String(++jobs), state: "pending" } }));
+  await page.route(/\/api\/v1\/runs\/[123]$/, route => {
+    const id = route.request().url().split("/").pop();
+    return route.fulfill({ json: {
+      job_id: id, job_type: "deep_research", target_type: "place", target_id: "7",
+      state: id === "1" ? "failed" : id === "2" ? "cancelled" : "done",
+      result: { stale_input: true, applied: false, detailed_research_content: "폐기 본문" },
+    } });
+  });
+  await login(page, "/place/7");
+  const panel = page.locator('[data-slot="ai-search-panel"]');
+  const button = panel.getByRole("button", { name: "심층 조사" });
+  for (const n of [1, 2, 3]) {
+    await button.click();
+    await expect.poll(() => jobs).toBe(n);
+    await expect(button).toBeEnabled();
+    await expect(panel).toContainText(n === 3 ? "오래되었습니다" : "실패했습니다");
+    await expect(panel).not.toContainText("폐기 본문");
+  }
+  await page.goto("/place/8");
+  await expect(panel).toContainText("저장 본문 8");
+  await expect(panel).not.toContainText("오래되었습니다");
+  expect(jobs).toBe(3);
+});
+
+test("심층 조사 POST 응답 유실 후 새로고침과 명시적 재시도는 같은 요청 키를 사용한다", async ({ page }) => {
+  await mockApi(page);
+  const keys: string[] = [];
+  const runs = new Map<string, string>();
+  await page.route("**/api/v1/destinations/7/detail", route => route.fulfill({ json: {
+    place: { place_id: 7, name: "검증 장소", detailed_research_content: null },
+    stats: { mention_count: 0, video_count: 0, channel_count: 0 }, source_videos: [],
+  } }));
+  await page.route("**/api/v1/destinations/7/deep-research", async route => {
+    const key = route.request().headers()["idempotency-key"];
+    expect(key).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    keys.push(key);
+    if (!runs.has(key)) runs.set(key, String(runs.size + 1));
+    if (keys.length === 1) return route.abort("failed");
+    await route.fulfill({ json: { place_id: 7, job_id: runs.get(key), state: "pending" } });
+  });
+  await page.route(/\/api\/v1\/runs\/[12]$/, route => {
+    const id = route.request().url().split("/").pop();
+    return route.fulfill({ json: {
+      job_id: id, job_type: "deep_research", target_type: "place", target_id: "7",
+      state: "done", result: { detailed_research_content: "복구 결과 " + id },
+    } });
+  });
+  await login(page, "/place/7");
+  const panel = page.locator('[data-slot="ai-search-panel"]');
+  const button = panel.getByRole("button", { name: "심층 조사" });
+  await button.click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await page.reload();
+  await expect(button).toBeEnabled();
+  expect(keys).toHaveLength(1);
+  await button.click();
+  await expect(panel.getByText("복구 결과 1")).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+  expect(runs.size).toBe(1);
+  await button.click();
+  await expect(panel.getByText("복구 결과 2")).toBeVisible();
+  expect(keys[2]).not.toBe(keys[0]);
+  expect(runs.size).toBe(2);
+});
+
+test("심층 조사 작업 삭제(404)는 해당 복구만 해제하고 장소와 큐를 갱신한다", async ({ page }) => {
+  const calls = await mockApi(page);
+  let details = 0;
+  let reads = 0;
+  await page.route("**/api/v1/destinations/7/detail", route => route.fulfill({ json: {
+    place: { place_id: 7, name: "검증 장소", detailed_research_content: ++details === 1 ? "이전 본문" : "저장된 최신 본문" },
+    stats: { mention_count: 0, video_count: 0, channel_count: 0 }, source_videos: [],
+  } }));
+  await page.route("**/api/v1/runs/17", route => {
+    reads++;
+    return route.fulfill({ status: 404, json: { detail: "job not found" } });
+  });
+  await login(page, "/jobs");
+  await page.evaluate(() => {
+    sessionStorage.setItem("ktc.place.research.7", JSON.stringify({ jobId: "17" }));
+    sessionStorage.setItem("ktc.place.research.8", JSON.stringify({ jobId: "18" }));
+  });
+  const queueReads = () => calls.filter(call => call === "GET /api/v1/runs/queue").length;
+  const before = queueReads();
+  await page.goto("/place/7");
+  const panel = page.locator('[data-slot="ai-search-panel"]');
+  await expect(panel.getByText("저장된 최신 본문")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "심층 조사" })).toBeEnabled();
+  await expect.poll(queueReads).toBeGreaterThanOrEqual(before + 2);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ktc.place.research.8")!))).toEqual({ jobId: "18" });
+  await page.reload();
+  await expect(panel.getByRole("button", { name: "심층 조사" })).toBeEnabled();
+  expect(reads).toBe(1);
+  expect(calls.filter(call => call.startsWith("POST "))).toEqual([]);
+});
 
 type FocusStyle = { border: string; borderColor: string; shadow: string; outlineStyle: string; outlineWidth: string; outlineOffset: string; outlineColor: string; focusColor: string; brandColor: string; focusVisible: boolean };
 async function focusStyle(target: Locator): Promise<FocusStyle> {

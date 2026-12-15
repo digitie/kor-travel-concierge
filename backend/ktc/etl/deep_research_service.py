@@ -1,7 +1,7 @@
-"""장소 단위 Gemini Deep Research 실행 서비스.
+"""장소 단위 Deep Research 실행 서비스.
 
 `trigger_deep_research`가 만든 `deep_research` 작업을 scheduler가 실제로 처리할 수
-있도록, 장소 상세 조사 프롬프트 구성, Gemini 호출, 결과 파싱, DB 반영을 한 곳에
+있도록, 장소 상세 조사 프롬프트 구성, 게이트웨이 호출, 결과 파싱, DB 반영을 한 곳에
 모은다. 테스트에서는 `llm`을 주입해 외부 API 없이 검증한다.
 """
 
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc.etl import llm_client
 from ktc.models import TravelPlace
-from ktc.services import feature_export_service, settings_service
+from ktc.services import ai_search_service, feature_export_service, settings_service
 
 # llm 시그니처: (prompt) -> JSON 문자열 (동기 또는 awaitable — production은
 # 게이트웨이 경유 async, 테스트 fake는 동기 지원).
@@ -71,8 +71,9 @@ def build_prompt(
     *,
     prompt: str | None,
     max_sources: int,
+    web_search: bool = False,
 ) -> str:
-    """장소 상세 조사를 위한 Gemini 프롬프트를 구성한다."""
+    """장소 상세 조사를 위한 프롬프트를 구성한다."""
     context = {
         "name": place.name,
         "category": place.category,
@@ -83,10 +84,13 @@ def build_prompt(
         "description": place.description,
         "gemini_enriched_description": place.gemini_enriched_description,
     }
+    instructions = (
+        "웹 검색으로 확인한 내용만 쓰고 불확실한 내용은 본문에 명시하라. "
+        if web_search else "근거가 불확실한 내용은 source_notes에 주의점으로 남겨라. "
+    )
     return (
         "다음 여행지 정보를 바탕으로 사용자가 여행 계획에 바로 활용할 수 있는 "
-        "심층 소개를 한국어로 작성하라. 과장된 단정은 피하고, 근거가 불확실한 "
-        "내용은 source_notes에 주의점으로 남겨라. "
+        f"심층 소개를 한국어로 작성하라. 과장된 단정은 피하고, {instructions}"
         "반드시 주어진 JSON Schema에 맞는 JSON만 출력하라.\n\n"
         f"[장소 정보]\n{json.dumps(context, ensure_ascii=False)}\n\n"
         f"[사용자 추가 지시]\n{_compact(prompt) or '추가 지시 없음'}\n\n"
@@ -146,6 +150,7 @@ async def research_place(
     *,
     prompt: str | None = None,
     max_sources: int = 8,
+    search_model: str = "default",
     llm: LlmCallable | None = None,
     status_reporter: StatusReporter | None = None,
 ) -> dict[str, Any]:
@@ -166,8 +171,13 @@ async def research_place(
         f"{place.name} Deep Research 프롬프트를 구성했습니다.",
         0.25,
     )
-    runtime = await settings_service.get_llm_runtime(session)
-    resolved_llm = llm or make_llm(runtime)
+    web_search = search_model != ai_search_service.DEFAULT
+    if web_search:
+        if search_model != await ai_search_service.selected(session):
+            raise DeepResearchError("심층 조사 모델 설정이 변경되었습니다.")
+    else:
+        runtime = await settings_service.get_llm_runtime(session)
+        resolved_llm = llm or make_llm(runtime)
     # 호출자가 넘긴 ORM instance가 같은 session identity map에서 오래됐을 수 있으므로,
     # prompt/revision snapshot은 DB 최신 행을 populate_existing으로 다시 읽어 만든다.
     snapshot_place = (
@@ -186,6 +196,7 @@ async def research_place(
         snapshot_place,
         prompt=prompt,
         max_sources=max_sources,
+        web_search=web_search,
     )
 
     # snapshot SELECT가 연 transaction/connection을 외부 LLM 대기 전에 반환한다.
@@ -193,12 +204,24 @@ async def research_place(
 
     await _report(
         status_reporter,
-        f"Gemini에서 {snapshot_name} 상세 조사를 실행 중입니다.",
+        f"{snapshot_name} 상세 조사를 실행 중입니다.",
         0.45,
     )
     # thread 격리·rate limiter 예약은 게이트웨이(`llm_client`)가 처리한다(T-161).
-    raw_result = await llm_client.maybe_await(resolved_llm(request_prompt))
-    result = parse_deep_research(raw_result)
+    if web_search:
+        try:
+            found = await llm_client.search_place(
+                model=search_model, prompt=request_prompt, max_sources=max_sources
+            )
+        except llm_client.LlmRequestError as exc:
+            raise DeepResearchError(str(exc)) from None
+        result = DeepResearchResult(
+            detailed_research_content=found.detailed_research_content,
+            gemini_enriched_description=found.gemini_enriched_description,
+        )
+    else:
+        raw_result = await llm_client.maybe_await(resolved_llm(request_prompt))
+        result = parse_deep_research(raw_result)
 
     # dirty sync와 같은 export -> place 잠금 순서를 사용한다. 최신 revision이나 prompt
     # 입력이 하나라도 달라졌으면, 사람/다른 worker의 결과를 stale AI가 덮지 않는다.
@@ -217,10 +240,12 @@ async def research_place(
     stale_input = (
         current_place is None
         or current_revision != snapshot_revision
+        or (web_search and search_model != await ai_search_service.selected(session))
         or build_prompt(
             current_place,
             prompt=prompt,
             max_sources=max_sources,
+            web_search=web_search,
         )
         != request_prompt
     )
@@ -281,4 +306,6 @@ async def research_place(
         "detailed_research_content": result.detailed_research_content,
         "gemini_enriched_description": result.gemini_enriched_description,
         "source_notes": result.source_notes,
+        # 기존 엔진의 자유 텍스트는 인용 링크로 취급하지 않는다.
+        "citation_urls": list(found.source_notes) if web_search else [],
     }

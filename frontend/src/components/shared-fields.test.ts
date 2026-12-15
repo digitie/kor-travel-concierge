@@ -21,6 +21,10 @@ async function render(Component: ComponentType, coarse = false) {
   vi.stubGlobal("matchMedia", () => ({
     matches: coarse, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    model: "default", can_edit: false,
+    models: [{ id: "default", label: "기존 엔진", available: true }],
+  })));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["categories"], []);
   client.setQueryData(["public-api-keys"], []);

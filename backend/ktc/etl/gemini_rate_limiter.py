@@ -1,11 +1,11 @@
-"""Gemini API 키 전역 rate limiter (DB 단일 행, admission 카운팅).
+"""LLM 공급자별 rate limiter (DB 행 단위 admission 카운팅).
 
 API·scheduler 두 프로세스가 같은 Gemini 키를 공유하므로, 분당 요청(RPM)·분당 토큰(TPM)·
 일일 요청(RPD, PT 자정 리셋)을 DB 단일 행에 `FOR UPDATE`로 기록해 강제한다. row lock은
 quota 숫자를 갱신하는 짧은 트랜잭션 동안만 유지된다 — **network 호출을 직렬화하지 않고
 admission(입장 허가)만 카운팅한다**. 한도 초과 시 분 윈도우가 풀릴 때까지 대기(RPM/TPM)하고,
-일일 한도면 `GeminiQuotaExceeded`를 던져 작업을 보류시킨다. DeepSeek 등 비-Gemini 콜은
-별도 쿼터라 대상이 아니다.
+일일 한도면 `GeminiQuotaExceeded`를 던진다. 심층 조사 웹 검색은 같은 제한값을 적용하되
+공급자별 행을 사용해 Gemini 카운터를 차감하지 않는다. DeepSeek는 기존대로 제외한다.
 
 사용: LLM 게이트웨이(`llm_client.generate`)가 Gemini 호출 직전에 `await acquire(...)`로
 슬롯을 예약한다(T-161). 모든 Gemini 호출(POI 배치·자막 교정·keyword 확장·검수 의견·
@@ -61,13 +61,13 @@ def estimate_tokens(*parts: str) -> int:
     return chars // 2 + 2048
 
 
-async def _ensure_row() -> None:
+async def _ensure_row(state_id: int) -> None:
     async with async_session_factory() as session:
         async with session.begin():
             await session.execute(
                 pg_insert(GeminiRateState)
                 .values(
-                    id=_RATE_STATE_ID,
+                    id=state_id,
                     minute_window_start=datetime.now(timezone.utc),
                     minute_count=0,
                     minute_tokens=0,
@@ -82,7 +82,9 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
-async def acquire(*, estimated_tokens: int, max_wait_seconds: float | None = None) -> None:
+async def acquire(
+    *, estimated_tokens: int, max_wait_seconds: float | None = None, state_id: int = _RATE_STATE_ID
+) -> None:
     """Gemini 콜 1건 전에 호출한다.
 
     RPM/TPM 초과면 분 윈도우가 풀릴 때까지 대기, RPD 초과면 `GeminiQuotaExceeded`.
@@ -105,7 +107,7 @@ async def acquire(*, estimated_tokens: int, max_wait_seconds: float | None = Non
             "설정 GEMINI_RATE_TPM이 요청 추정(멀티모달 고정 가산 포함)보다 작다. "
             "티어 확인 후 GEMINI_RATE_TPM을 조정하거나 입력을 줄여라."
         )
-    await _ensure_row()
+    await _ensure_row(state_id)
     waited_seconds = 0.0
     for _ in range(_MAX_WAIT_LOOPS):
         wait_seconds = 0.0
@@ -114,7 +116,7 @@ async def acquire(*, estimated_tokens: int, max_wait_seconds: float | None = Non
                 state = (
                     await session.execute(
                         select(GeminiRateState)
-                        .where(GeminiRateState.id == _RATE_STATE_ID)
+                        .where(GeminiRateState.id == state_id)
                         .with_for_update()
                     )
                 ).scalar_one()

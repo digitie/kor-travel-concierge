@@ -11,6 +11,7 @@ import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
+import { AiSearchSettings } from "@kor-travel/ui/ai-search";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRoundIcon, Loader2Icon, SaveIcon } from "lucide-react";
@@ -34,9 +35,11 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import {
   createPublicApiKey,
+  getAiSearchSettings,
   getRuntimeSettings,
   listPublicApiKeys,
   revokePublicApiKey,
+  updateAiSearchSettings,
   updateRuntimeSettings,
 } from "@/lib/api";
 
@@ -99,6 +102,7 @@ export function SettingsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runtime-settings"] });
+      queryClient.invalidateQueries({ queryKey: AI_SEARCH_KEY });
       resetEdits();
     },
   });
@@ -155,6 +159,8 @@ export function SettingsPanel() {
         setKeyEdits={setKeyEdits}
       />
 
+      <PlaceResearchSettings />
+
       <PublicApiKeySettings
         publicKeyLabel={publicKeyLabel}
         setPublicKeyLabel={setPublicKeyLabel}
@@ -167,6 +173,35 @@ export function SettingsPanel() {
         revokeKeyMutation={revokeKeyMutation}
       />
     </div>
+  );
+}
+
+const AI_SEARCH_KEY = ["ai-search-settings"] as const;
+
+function PlaceResearchSettings() {
+  const queryClient = useQueryClient();
+  const { data, isError } = useQuery({
+    queryKey: AI_SEARCH_KEY,
+    queryFn: getAiSearchSettings,
+    staleTime: 0,
+  });
+
+  if (isError) {
+    return <p role="alert">심층 조사 설정을 불러오지 못했습니다.</p>;
+  }
+  if (!data) return <p>심층 조사 설정을 불러오는 중입니다.</p>;
+
+  return (
+    <AiSearchSettings
+      value={{ model: data.model }}
+      models={data.models}
+      canEdit={data.can_edit}
+      onSave={async (config) => {
+        const saved = await updateAiSearchSettings(config);
+        await queryClient.cancelQueries({ queryKey: AI_SEARCH_KEY });
+        queryClient.setQueryData(AI_SEARCH_KEY, saved);
+      }}
+    />
   );
 }
 

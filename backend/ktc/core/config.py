@@ -187,6 +187,9 @@ class Settings(BaseSettings):
     # --- LLM: DeepSeek V4 (OpenAI 호환) ---
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
+    # 장소 심층 조사 전용. DB·일반 설정 API로 읽거나 수정하지 않는다.
+    KTC_OPENAI_API_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
+    KTC_ANTHROPIC_API_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
 
     # --- AI 사전 프롬프트(모든 프롬프트 앞에 prepend). 비우면 AI_PREPROMPT_DEFAULT 사용 ---
     AI_PREPROMPT: str = ""

@@ -53,6 +53,7 @@ from ktc.models import (
     utcnow,
 )
 from ktc.services import (
+    ai_search_service,
     crawl_run_service,
     feature_export_service,
     place_service,
@@ -540,6 +541,12 @@ async def deep_research_handler(session: AsyncSession, run: CrawlRun) -> dict[st
             progress=progress,
         )
 
+    search_model = payload.get("search_model", ai_search_service.DEFAULT)
+    if search_model != ai_search_service.DEFAULT:
+        if run.source != RunSource.WEB or search_model not in ("gpt-6-luna", "claude-haiku-5-5"):
+            raise ValueError("허용되지 않은 심층 조사 모델 요청입니다")
+        await ai_search_service.reserve_dispatch(session, run, search_model)
+
     # 정책 주석(T-161): RPD 소진(GeminiQuotaExceeded)이면 이 run은 terminal failed로
     # 남는다 — poi_batch의 quota_deferred(보류)와 비대칭. 보류 통일은 후속 검토.
     return await deep_research_service.research_place(
@@ -547,6 +554,7 @@ async def deep_research_handler(session: AsyncSession, run: CrawlRun) -> dict[st
         place,
         prompt=payload.get("prompt") if isinstance(payload.get("prompt"), str) else None,
         max_sources=_max_sources_from_payload(payload),
+        search_model=search_model,
         status_reporter=report_status,
     )
 

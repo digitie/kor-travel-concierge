@@ -459,6 +459,8 @@ async def test_run_once_executes_deep_research_default_handler(
     assert refreshed.state == RunState.DONE
     assert refreshed.progress == 1.0
     assert "researched" in refreshed.result_json
+    assert json.loads(refreshed.result_json)["source_notes"] == ["테스트용 Gemini 응답"]
+    assert json.loads(refreshed.result_json)["citation_urls"] == []
     async with session_factory() as verify_session:
         refreshed_place = await verify_session.get(TravelPlace, place.place_id)
         assert "산복도로 풍경" in refreshed_place.detailed_research_content
