@@ -30,6 +30,7 @@ import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -43,7 +44,7 @@ from kortravelcommon.ops.calllog import (
 from kortravelcommon.ops.events import LedgerConfig, ledger_upgrade_sql, purge_ledger
 from kortravelcommon.ops.failure_store import failure_store_upgrade_sql
 from kortravelcommon.ops.log_handler import OpsLogHandler, ops_log_writer
-from kortravelcommon.ops.purge import purge_older_than
+from kortravelcommon.ops.purge import purge_older_than, run_purge_jobs, wait_and_purge
 from kortravelcommon.ops.request_log import request_log_writer
 from kortravelcommon.ops.store import call_log_writer, store_upgrade_sql
 from prometheus_client import Counter
@@ -450,43 +451,38 @@ async def purge_once(
 
     원장(24시간 재개 창)이 먼저다. seq 기준(watermark 먼저 commit → 나눠 삭제).
     """
-    totals: dict[str, int] = {}
-    failed: list[str] = []
-    try:
-        _, totals["ops_event"] = await purge_ledger(
+    async def ledger() -> int:
+        _, deleted = await purge_ledger(
             engine, SCHEMA, keep=LEDGER_KEEP, batch=batch, budget_seconds=budget_seconds
         )
-    except Exception:  # noqa: BLE001 - 다음 표로 계속
-        failed.append("ops_event")
+        return deleted
+
+    jobs: list[tuple[str, Callable[[], Awaitable[int]]]] = []
     for table, (column, keep) in RETENTION.items():
-        try:
-            if table == "ops_action":
-                totals[table] = await _purge_done_actions(engine, keep, batch)
-            else:
-                totals[table] = await purge_older_than(
-                    engine, f"{SCHEMA}.{table}", column, keep, batch=batch,
-                    budget_seconds=budget_seconds,
-                )
-        except Exception:  # noqa: BLE001 - 다음 표로 계속
-            failed.append(table)
+        if table == "ops_action":
+            # 만료된 진행 행도 보존하고 완료된 행만 한 배치 지운다.
+            jobs.append((table, partial(_purge_done_actions, engine, keep, batch)))
+        else:
+            jobs.append((table, partial(
+                purge_older_than, engine, f"{SCHEMA}.{table}", column, keep,
+                batch=batch, budget_seconds=budget_seconds,
+            )))
+    totals, failed = await run_purge_jobs(("ops_event", ledger), jobs)
     if failed:
         _log.warning("ops console 보존 삭제 일부 실패: %s", ",".join(failed))
     return totals
 
 
 async def _purge_loop(engine: AsyncEngine, stop: asyncio.Event, interval: float) -> None:
-    # 첫 삭제는 기동 직후가 아니라 한 주기 뒤(배포 직후 부하를 피한다).
-    while not stop.is_set():
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), timeout=interval)
-        if stop.is_set():
-            return
-        try:
-            totals = await purge_once(engine)
-            if any(totals.values()):
-                _log.info("ops console 보존 삭제 %s", totals)
-        except Exception as exc:  # noqa: BLE001 - 보존 삭제 실패가 API를 멈추지 않는다
-            _log.warning("ops console 보존 삭제 실패(%s)", type(exc).__name__)
+    async def cycle() -> None:
+        totals = await purge_once(engine)
+        if any(totals.values()):
+            _log.info("ops console 보존 삭제 %s", totals)
+
+    def on_error(exc: Exception) -> None:
+        _log.warning("ops console 보존 삭제 실패(%s)", type(exc).__name__)
+
+    await wait_and_purge(stop, interval, cycle, on_error)
 
 
 # --- 수명 ------------------------------------------------------------------------------------

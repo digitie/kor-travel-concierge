@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import logging
 import os
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -299,7 +301,6 @@ def test_submit_call_skips_when_no_sink_opened(monkeypatch):
 
 
 async def test_stop_writers_is_bounded_when_db_hangs(monkeypatch):
-    import asyncio
 
     async def hang(records):
         await asyncio.sleep(3600)
@@ -419,3 +420,34 @@ async def test_purge_keeps_in_progress_actions(ops_engine):
             await conn.execute(text(f"SELECT state FROM {ops_console.SCHEMA}.ops_action"))
         ).scalars().all()
     assert left == ["in_progress"]
+
+
+async def test_purge_preserves_partial_failure_and_done_only_batch(monkeypatch):
+    engine = Mock()
+    ledger = AsyncMock(side_effect=RuntimeError)
+    older = AsyncMock(return_value=1)
+    done = AsyncMock(return_value=7)
+    monkeypatch.setattr(ops_console, "purge_ledger", ledger)
+    monkeypatch.setattr(ops_console, "purge_older_than", older)
+    monkeypatch.setattr(ops_console, "_purge_done_actions", done)
+    totals = await ops_console.purge_once(engine, batch=7, budget_seconds=3)
+    ledger.assert_awaited_once_with(engine, ops_console.SCHEMA, keep=timedelta(hours=24), batch=7, budget_seconds=3)
+    done.assert_awaited_once_with(engine, timedelta(days=400), 7)
+    assert totals == {**dict.fromkeys(ops_console.RETENTION, 1), "ops_action": 7}
+    assert [call.args[1] for call in older.await_args_list] == [
+        f"{ops_console.SCHEMA}.{table}" for table in ops_console.RETENTION if table != "ops_action"
+    ]
+    assert all(call.kwargs == {"batch": 7, "budget_seconds": 3} for call in older.await_args_list)
+    ledger.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await ops_console.purge_once(engine)
+    assert done.await_count == 1
+
+
+async def test_stop_before_first_purge(monkeypatch):
+    purge = AsyncMock()
+    monkeypatch.setattr(ops_console, "purge_once", purge)
+    stop = asyncio.Event()
+    asyncio.get_running_loop().call_soon(stop.set)
+    await asyncio.wait_for(ops_console._purge_loop(Mock(), stop, 60), timeout=1)
+    purge.assert_not_awaited()

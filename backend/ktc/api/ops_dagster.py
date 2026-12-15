@@ -10,9 +10,11 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from kortravelcommon.dagster_run_scope import matches_run
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
 from kortravelcommon.ops.dagster_actions import switch_allowed_actions
+from kortravelcommon.ops.dagster_events import matches_event, next_event_cursor
 from kortravelcommon.ops.models import (
     LogLevel,
     OpsCatalogJob,
@@ -91,7 +93,7 @@ _OPERATIONS = {
         query KtOpsConciergeRunEvents($runId: ID!, $cursor: String, $limit: Int!) {
           logsForRun(runId: $runId, afterCursor: $cursor, limit: $limit) {
             __typename ... on EventConnection { cursor hasMore
-              events { ... on MessageEvent { message timestamp level stepKey eventType } }
+              events { ... on MessageEvent { runId message timestamp level stepKey eventType } }
             }
           }
         }
@@ -167,9 +169,8 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise HTTPException(status_code=503, detail=_FAILURE) from exc
 
-    def owned(node):
-        origin = node.get("repositoryOrigin") or {}
-        return origin.get("repositoryLocationName") == location and origin.get("repositoryName") == REPOSITORY
+    def owned(node, expected_run_id=None):
+        return matches_run(node, location=location, repository=REPOSITORY, expected_run_id=expected_run_id)
 
     async def repository():
         repo = await gql("KtOpsConciergeRepository", {"selector": selector}, "repositoryOrError", "Repository")
@@ -178,11 +179,15 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         return repo
 
     async def run_nodes(filters, cursor, limit):
-        return (await gql(
+        result = await gql(
             "KtOpsConciergeRuns",
             {"filter": {**filters, "tags": [repository_tag]}, "cursor": cursor, "limit": limit},
             "runsOrError", "Runs",
-        ))["results"]
+        )
+        rows = result.get("results")
+        if not isinstance(rows, list):
+            raise HTTPException(status_code=503, detail=_FAILURE)
+        return rows
 
     async def run_node(run_id):
         try:
@@ -192,7 +197,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         node = await gql("KtOpsConciergeRun", {"runId": run_id}, "runOrError")
         if node.get("__typename") == "PythonError":
             raise HTTPException(status_code=503, detail=_FAILURE)
-        if node.get("__typename") != "Run" or node.get("runId") != run_id or not owned(node):
+        if node.get("__typename") != "Run" or not owned(node, run_id):
             raise HTTPException(status_code=404, detail="실행을 찾을 수 없습니다.")
         return node
 
@@ -300,8 +305,13 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         fp = query_fingerprint("dagster-native", filters)
         after = decode(cursor, "dagster-runs", fp)
         nodes = await run_nodes(filters, after, page_size + 1)
-        next_cursor = codec.encode(kind="dagster-runs", fingerprint=fp, key=nodes[page_size - 1]["runId"]) \
-            if len(nodes) > page_size else None
+        next_cursor = None
+        if len(nodes) > page_size:
+            boundary = nodes[page_size - 1]
+            last = boundary.get("runId") if isinstance(boundary, dict) else None
+            if not isinstance(last, str) or not last.strip() or last == after:
+                raise HTTPException(status_code=503, detail=_FAILURE)
+            next_cursor = codec.encode(kind="dagster-runs", fingerprint=fp, key=last)
         return envelope({"items": [list_item(node) for node in nodes[:page_size] if owned(node)]},
                         started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
 
@@ -354,19 +364,50 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                          "logsForRun", "EventConnection")
         floor = max(LEVELS.index(min_level), LEVELS.index("ERROR") if errors_only else 0)
         items = []
-        for i, event in enumerate(data["events"]):
-            level = str(event.get("level", "INFO")).upper()
-            level = level if level in LEVELS else "INFO"
-            key = event.get("stepKey")
-            if not event.get("timestamp") or LEVELS.index(level) < floor or (step_key and key != step_key):
-                continue
-            items.append(OpsRunEvent(
-                log_id=f"{run_id}:{event['timestamp']}:{after or ''}:{i}",
-                at=instant(float(event["timestamp"]) / 1000), level=level, step_key=key,
-                event=event.get("eventType") or "LOG_MESSAGE", message=redact_text(event.get("message") or "")[:2048],
-            ))
-        next_cursor = codec.encode(kind="dagster-events", fingerprint=fp, key=data["cursor"]) \
-            if data.get("hasMore") and data.get("cursor") else None
+        try:
+            # 필터 결과가 비어도 원본 페이지의 진행 여부를 먼저 검증한다.
+            position = next_event_cursor(
+                after=after, has_more=data.get("hasMore"), cursor=data.get("cursor"),
+            )
+            rows = data.get("events")
+            if not isinstance(rows, list):
+                raise TypeError("이벤트 목록 누락")
+            for index, event in enumerate(rows):
+                if not isinstance(event, dict):
+                    raise TypeError("이벤트 형식 오류")
+                if event.get("runId", run_id) != run_id:
+                    continue
+                if any(event.get(field) is not None and not isinstance(event[field], str)
+                       for field in ("level", "stepKey", "eventType", "message")):
+                    raise TypeError("이벤트 필드 오류")
+                level = (event.get("level") or "INFO").upper()
+                level = level if level in LEVELS else "INFO"
+                key = event.get("stepKey")
+                if not matches_event(
+                    level=level, allowed_levels=LEVELS[floor:], step=key,
+                    steps=(step_key,) if step_key else (),
+                ):
+                    continue
+                ts = event.get("timestamp")
+                if ts is None or ts == "":
+                    continue
+                if type(ts) not in (str, int, float):
+                    raise TypeError("이벤트 시각 오류")
+                at = datetime.fromtimestamp(float(ts) / 1000, UTC)
+                items.append(OpsRunEvent(
+                    log_id=f"{run_id}:{ts}:{after or ''}:{index}",
+                    at=at, level=level, step_key=key,
+                    event=event.get("eventType") or "LOG_MESSAGE",
+                    message=redact_text(event.get("message") or "")[:2048],
+                ))
+        except (TypeError, ValueError, OverflowError, OSError) as exc:
+            raise HTTPException(status_code=503, detail=_FAILURE) from exc
+        next_cursor = (
+            codec.encode(kind="dagster-events", fingerprint=fp, key=position)
+            if position is not None else None
+        )
+        if next_cursor is not None and len(next_cursor) > 2048:
+            raise HTTPException(status_code=503, detail=_FAILURE)
         return envelope({"items": items}, started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
 
     @router.get("/schedules")

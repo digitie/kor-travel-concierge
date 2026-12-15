@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import uvicorn
@@ -608,3 +609,38 @@ async def test_resource_database_excludes_sql_and_untrusted_application_names(en
     finally:
         async with engine.begin() as conn:
             await conn.exec_driver_sql("DROP SCHEMA ops_monitor CASCADE")
+
+
+def test_capabilities_recheck_role_revocation_without_hiding_aggregates():
+    settings = _settings()
+    app, _ = _app(settings)
+    path = "/api/v1/admin/ops/capabilities"
+    with TestClient(app, client=("127.0.0.1", 50000), headers=_admin_headers()) as client:
+        roles = settings.KTC_OPS_USER_ROLES
+        roles["admin"] = ["viewer", "metrics_reader", "failure_operator"]
+        data = client.get(path).json()["data"]
+        assert "resources" in data["capabilities"] and "logs" not in data["capabilities"]
+        assert data["actions"] and all(a.startswith("failure.") for a in data["actions"])
+        roles["admin"] = ["viewer"]
+        data = client.get(path).json()["data"]
+        assert data["capabilities"] == ["calls", "dagster", "failures", "live"]
+        assert not {"log.tail", "action"}.intersection(data["topics"])
+        assert "x.concierge.crawl_run" in data["topics"] and data["actions"] == []
+        roles.pop("admin")
+        assert client.get(path).status_code == 403
+
+
+async def test_bridge_binds_repository_before_background_poll(monkeypatch):
+    settings = _settings(APP_ENV="production", KTC_OPS_DAGSTER_BRIDGE_ENABLED=True)
+    runtime = ops_api.OpsRuntime(settings)
+    factory = Mock(return_value=Mock(run=AsyncMock()))
+    monkeypatch.setattr(ops_api, "DagsterBridge", factory)
+    monkeypatch.setattr(ops_api, "TelegramAlerter", Mock(return_value=Mock(enabled=False)))
+    try:
+        await runtime.start()
+        options = factory.call_args.kwargs
+        assert options["repositories"] == {settings.KTC_DAGSTER_LOCATION: "__repository__"}
+        assert options["code_locations"] == [settings.KTC_DAGSTER_LOCATION]
+        assert options["failure_app_prefixes"] == ("ktc",)
+    finally:
+        await runtime.stop()

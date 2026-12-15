@@ -30,6 +30,7 @@ from ktc.core import ops_console
 from ktc.core.config import Settings
 
 REPOSITORY = "__repository__"
+ACTION_TARGETS = {**DAGSTER_TARGETS, **FAILURE_TARGETS}
 
 
 def controls(settings: Settings) -> DagsterActions:
@@ -78,6 +79,6 @@ def build_actions_router(engine: AsyncEngine, client: httpx.AsyncClient, setting
         return await dagster.observe(graphql, record)
 
     return build_action_router(
-        store, authenticate=action_access, targets={**DAGSTER_TARGETS, **FAILURE_TARGETS},
+        store, authenticate=action_access, targets=ACTION_TARGETS,
         execute=execute, validate=_validate, observe=observe, retryable=frozenset({"run.reexecute"}),
     )
