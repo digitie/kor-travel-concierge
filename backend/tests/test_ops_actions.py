@@ -186,7 +186,10 @@ def test_ack_permission_params_and_status(monkeypatch, ledger):
         for hours in (0, 169, True, "24"):
             body = {**ACK, "action": "failure.mute", "reason": "잠시 경보 중지", "params": {"hours": hours}}
             assert client.post(path, json=body).json()["code"] == "BAD_PARAMS"
-        assert client.post(path, json={**ACK, "params": {"memo": "x" * 501}}).status_code == 422
+        for memo in ("x" * 501, None):
+            assert client.post(path, json={**ACK, "params": {"memo": memo}}).status_code == 422
+        alias = {**ACK, "target": {"kind": "failure", "id": "sig"}}
+        assert client.post(path, json=alias).status_code == 422
         ledger.begin.assert_not_awaited()
         accepted = client.post(path, json={**ACK, "params": {"memo": "확인"}})
         assert accepted.status_code == 200

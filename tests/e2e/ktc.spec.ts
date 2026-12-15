@@ -664,7 +664,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
         response.url().endsWith('/deep-research') &&
         response.request().method() === 'POST',
     );
-    await dialog.getByRole('button', { name: /Deep Research/ }).click();
+    await dialog.getByRole('button', { name: '심층 조사', exact: true }).click();
     expect((await deepResearchResponse).ok()).toBeTruthy();
     await expect
       .poll(async () => {

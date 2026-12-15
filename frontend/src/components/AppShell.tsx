@@ -1,12 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 kor-travel-concierge contributors
 "use client";
 
 import { session, subscribeRemoteLogout } from "@/lib/ops-read";
-import { AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
+import { AdminBrandLink, AdminLogoutButton, AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
 import { AppMenu, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIcon, ClipboardCheckIcon, DownloadCloudIcon, ListChecksIcon,
-  LogOutIcon, MapIcon, PlugIcon, SettingsIcon, type LucideIcon,
+  MapIcon, PlugIcon, SettingsIcon, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -95,21 +97,9 @@ function MenuLink(props: AppMenuLinkProps) {
   );
 }
 
-function ShellBrand({ collapsed }: AdminShellSlotState) {
-  return (
-    <Link
-      aria-label="Travel Concierge Admin UI"
-      className="min-w-0 truncate rounded-control text-sm font-semibold tracking-tight text-[var(--shell-rail-text)] no-underline hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-      href="/"
-    >
-      {collapsed ? "tca" : "Travel Concierge"}
-    </Link>
-  );
-}
-
 function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { logout: () => Promise<void> }) {
   return (
-    <div className={cn("flex flex-col gap-2 p-2", collapsed && "items-center")}>
+    <div className={cn("flex flex-col gap-2", collapsed ? "items-center" : "p-2")}>
       {/* 작업 큐 observer는 rail에 하나만 둔다. drawer는 기존 메뉴로 작업 화면에 접근한다. */}
       {!collapsed && !inDrawer ? (
         <JobStatusLink
@@ -119,20 +109,11 @@ function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { lo
       ) : null}
       {/* 운영 콘솔 실시간 연결 상태(T-221). 실시간 채널이 꺼져 있으면 그리지 않는다. */}
       {!collapsed ? <OpsLiveIndicator className="px-1 text-[var(--shell-rail-muted)]" /> : null}
-      <Button
-        aria-label="로그아웃"
-        className={cn(
-          "h-control-sm w-full justify-start border-0 px-3 text-xs font-medium text-[var(--shell-rail-muted)] hover:bg-white/10 hover:text-white",
-          collapsed && "size-control justify-center px-0",
-        )}
-        type="button"
-        title={collapsed ? "로그아웃" : undefined}
-        variant="ghost"
-        onClick={logout}
-      >
-        <LogOutIcon aria-hidden="true" />
-        {!collapsed ? <span>로그아웃</span> : null}
-      </Button>
+      <AdminLogoutButton
+        collapsed={collapsed}
+        onLogout={logout}
+        className="text-[var(--shell-rail-muted)] hover:bg-white/10 hover:text-white active:bg-white/15 focus-visible:outline-white"
+      />
     </div>
   );
 }
@@ -203,7 +184,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     <AdminShell
       area={ops.group?.label ?? activeGroup?.label ?? "운영"}
       title={ops.title ?? route.title}
-      brand={(slot) => <ShellBrand {...slot} />}
+      brand={({ collapsed }) => (
+        <AdminBrandLink
+          linkComponent={Link}
+          href="/"
+          brand="Travel Concierge"
+          compact="tca"
+          collapsed={collapsed}
+          ariaLabel="Travel Concierge Admin UI"
+          className="text-[var(--shell-rail-text)] hover:bg-white/10 active:bg-white/15 focus-visible:outline-white"
+        />
+      )}
       railFooter={(slot) => <ShellFooter {...slot} logout={logout} />}
       navigationKey={ops.id ?? pathname}
       collapsedStorageKey={SIDEBAR_COLLAPSED_KEY}

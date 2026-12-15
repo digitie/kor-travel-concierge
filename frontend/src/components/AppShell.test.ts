@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 kor-travel-concierge contributors
 
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, type AnchorHTMLAttributes } from "react";
@@ -110,7 +112,13 @@ describe("Common AdminShell 이관", () => {
     await render();
     const expand = document.querySelector('button[aria-label="좌측 메뉴 펼치기"]');
     expect(expand?.getAttribute("aria-expanded")).toBe("false");
+    const brand = host.querySelector('[data-slot="admin-brand-link"]');
+    expect(brand?.textContent).toBe("tca");
+    expect(brand?.getAttribute("href")).toBe("/");
+    expect(brand?.getAttribute("aria-label")).toBe("tca — Travel Concierge Admin UI");
+    expect(host.querySelector('[data-slot="admin-logout-button"]')?.getAttribute("title")).toBe("로그아웃");
     await click(expand);
+    expect(host.querySelector('[data-slot="admin-brand-link"]')?.textContent).toBe("Travel Concierge");
     expect(localStorage.getItem(storageKey)).toBe("0");
     expect(document.querySelector('button[aria-label="좌측 메뉴 접기"]')?.getAttribute("aria-expanded")).toBe("true");
   });
@@ -124,6 +132,8 @@ describe("Common AdminShell 이관", () => {
     expect(dialog?.contains(document.activeElement)).toBe(true);
     expect(document.querySelectorAll('[data-testid="job-observer"]')).toHaveLength(1);
     expect(dialog?.querySelector('a[href="/review"]')).not.toBeNull();
+    expect(dialog?.querySelector('[data-slot="admin-brand-link"]')?.textContent).toBe("Travel Concierge");
+    expect(dialog?.querySelector('[data-slot="admin-logout-button"]')?.textContent).toBe("로그아웃");
     state.pathname = "/settings";
     await render("설정 본문");
     expect(document.querySelector('[role="dialog"]')).toBeNull();

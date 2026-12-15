@@ -1,3 +1,9 @@
+import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
+import {
+  parseAiSearchSettings,
+  type AiSearchSettingsResponse,
+} from "@kor-travel/ui/ai-search-settings";
+
 // 브라우저는 항상 same-origin Next BFF(`/api/v1/*` Route Handler)로 요청한다.
 // Route Handler가 서버 사이드에서 백엔드로 프록시하며 인증 코드(`X-API-Key`)를
 // 주입하므로 브라우저 번들에는 API 키를 노출하지 않는다(ADR-24).
@@ -1192,6 +1198,27 @@ export async function getRustfsStatus(): Promise<RustfsStatus> {
   return requestJson<RustfsStatus>("/api/v1/storage/rustfs");
 }
 
+async function requestAiSearchSettings(
+  init?: RequestInit,
+): Promise<AiSearchSettingsResponse> {
+  const data = parseAiSearchSettings(
+    await requestJson<unknown>("/api/v1/settings/ai-search", init),
+  );
+  if (!data) throw new MalformedResponseError("심층 조사 설정");
+  return data;
+}
+
+export function getAiSearchSettings() {
+  return requestAiSearchSettings();
+}
+
+export function updateAiSearchSettings({ model }: AiSearchConfig) {
+  return requestAiSearchSettings({
+    method: "PUT",
+    body: JSON.stringify({ model }),
+  });
+}
+
 export async function getRuntimeSettings(): Promise<RuntimeSettings> {
   return requestJson<RuntimeSettings>("/api/v1/settings");
 }
@@ -1275,16 +1302,19 @@ export async function matchCategory(
   return data.match;
 }
 
-export async function triggerDeepResearch(
-  placeId: number,
-): Promise<{ job_id: string; state: string; place_id: number }> {
-  return requestJson<{ job_id: string; state: string; place_id: number }>(
+export async function triggerDeepResearch(placeId: number, requestId: string) {
+  const job = await requestJson<{ job_id: string; state: string; place_id: number }>(
     `/api/v1/destinations/${placeId}/deep-research`,
     {
       method: "POST",
+      headers: { "Idempotency-Key": requestId },
       body: JSON.stringify({ max_sources: 8 }),
     },
   );
+  if (job?.place_id !== placeId || typeof job.job_id !== "string" || !/^[1-9]\d*$/.test(job.job_id)) {
+    throw new MalformedResponseError("심층 조사 작업");
+  }
+  return job;
 }
 
 // 반복 수집(source_target) 목록/삭제 + 작업 중지/재시작.

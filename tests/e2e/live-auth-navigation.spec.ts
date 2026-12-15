@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 kor-travel-concierge contributors
 import { test, expect, login, fault, allowed, noOverflow } from './live-ui-fixtures';
 
 for (const path of ['/ops/overview', '/ops?view=dagster', '/review', '/settings', '/jobs/987654321']) {
@@ -12,6 +14,12 @@ for (const path of ['/ops/overview', '/ops?view=dagster', '/review', '/settings'
 test('빈 자격은 HTML 검증으로 요청을 보내지 않고 키보드로 입력할 수 있다', async ({ page }) => {
   let submissions = 0; page.on('request', r => { if (new URL(r.url()).pathname === '/api/auth/login') submissions++; });
   await page.goto('/login');
+  const main = page.getByRole('main');
+  await expect(main).toHaveCount(1);
+  await expect(main).toHaveAttribute('data-kt-surface');
+  await expect(main.getByRole('heading', { name: '관리자 로그인' })).toBeVisible();
+  await expect(main.getByText('Travel Concierge', { exact: true })).toBeVisible();
+  await expect(main.getByTestId('concierge-common-login').getByLabel('아이디', { exact: true })).toHaveValue('admin');
   await page.getByLabel('아이디', { exact: true }).fill('');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
   expect(submissions).toBe(0);
@@ -26,16 +34,24 @@ test('잘못된 비밀번호 오류를 알리고 입력 수정 후 정상 로그
   await page.getByLabel('아이디', { exact: true }).fill(process.env.E2E_ADMIN_USERNAME!);
   await page.getByLabel('비밀번호', { exact: true }).fill('invalid-e2e-password');
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  await expect(page.locator('[data-slot=login-error]')).toContainText('아이디 또는 비밀번호');
-  await page.getByLabel('비밀번호', { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);
+  await expect(page.locator('[data-slot=login-error]')).toHaveText('아이디 또는 비밀번호가 올바르지 않습니다.');
+  const password = page.getByLabel('비밀번호', { exact: true });
+  await expect(password).toHaveValue('');
+  await expect(password).toHaveAttribute('aria-invalid', 'true');
+  await expect(password).toBeFocused();
+  await password.fill(process.env.E2E_ADMIN_PASSWORD!);
   await expect(page.locator('[data-slot=login-error]')).toHaveText('');
+  const historyLength = await page.evaluate(() => window.history.length);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
-  await expect(page).toHaveURL(/\/jobs\?attention=open$/);
+  await page.waitForURL(/\/jobs\?attention=open$/);
+  expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
   await expect(page.getByRole('button', { name: '확인 필요만', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 for (const [code, status, message] of [
-  ['RATE_LIMITED', 429, '잠시 제한'], ['AUTH_MISCONFIGURED', 503, '준비되지'],
-  ['INVALID_ORIGIN', 403, '요청 출처'], ['UNKNOWN', 500, '로그인하지 못했습니다.'],
+  ['RATE_LIMITED', 429, '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.'],
+  ['AUTH_MISCONFIGURED', 503, '로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'],
+  ['INVALID_ORIGIN', 403, '허용되지 않은 요청입니다. 로그인 화면을 새로고침하세요.'],
+  ['UNKNOWN', 500, '로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.'],
 ] as const) {
   test(`로그인 오류 종류를 안내하고 다시 제출해 복구한다 ${code}`, async ({ page, observations }, info) => {
     fault(info); allowed(observations, '/api/auth/login', status);
@@ -44,7 +60,7 @@ for (const [code, status, message] of [
     await page.getByLabel('아이디', { exact: true }).fill(process.env.E2E_ADMIN_USERNAME!);
     await page.getByLabel('비밀번호', { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);
     await page.getByRole('button', { name: '로그인', exact: true }).click();
-    await expect(page.locator('[data-slot=login-error]')).toContainText(message);
+    await expect(page.locator('[data-slot=login-error]')).toHaveText(message);
     await page.unroute('**/api/auth/login');
     await page.getByLabel('비밀번호', { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);
     const restored = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/login');
@@ -62,7 +78,8 @@ test('로그인 네트워크 실패와 중복 제출을 처리한다', async ({ 
   await submit.click();
   await expect(page.getByTestId('concierge-common-login')).toHaveAttribute('aria-busy', 'true');
   await page.locator('[data-slot=login-submit]').dispatchEvent('click');
-  await expect(page.locator('[data-slot=login-error]')).toContainText('네트워크 오류'); expect(count).toBe(1);
+  await expect(page.locator('[data-slot=login-error]')).toHaveText('로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+  expect(count).toBe(1);
 });
 for (const next of ['https://example.invalid/attack', '//example.invalid/attack', 'javascript:alert(1)']) {
   test(`로그인 뒤 외부 목적지로 이동하지 않는다 ${next.split(':')[0]}`, async ({ page }) => {

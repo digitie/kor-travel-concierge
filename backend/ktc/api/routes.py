@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.core import ops_console
-from ktc.core.config import get_settings
+from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import (
     require_admin_proxy,
@@ -64,6 +64,7 @@ from ktc.models import (
     YoutubeVideoAnalysisRun,
 )
 from ktc.services import (
+    ai_search_service,
     audit_service,
     crawl_run_service,
     feature_export_service,
@@ -335,6 +336,10 @@ def _candidate_conflict(
         status_code=409,
         detail={"code": code, "message": message, **context},
     )
+
+
+class AiSearchUpdate(BaseModel, extra="forbid"):
+    model: Literal["default", "gpt-6-luna", "claude-haiku-5-5"]
 
 
 class DeepResearchRequest(BaseModel):
@@ -1301,7 +1306,10 @@ async def delete_run(
 
 @router.post("/runs/{job_id}/restart")
 async def restart_run(
-    job_id: int, session: AsyncSession = Depends(get_session)
+    job_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     """terminal 작업을 같은 입력으로 다시 enqueue한다(T-162, 로드맵 PR-34).
 
@@ -1313,7 +1321,13 @@ async def restart_run(
     """
     try:
         run, created = await crawl_run_service.create_restart_run(
-            session, job_id, source=RunSource.WEB.value, commit=False
+            session,
+            job_id,
+            source=RunSource.WEB.value,
+            commit=False,
+            search_owner=ai_search_service.is_owner(
+                resolve_admin_proxy_actor(request, settings), settings
+            ),
         )
         if run is None:
             _record_run_action("restart", "not_found")
@@ -1327,6 +1341,9 @@ async def restart_run(
                 target_id=str(run.id),
                 payload={"source_job_id": job_id, "restart_of_run_id": job_id},
             )
+    except PermissionError as exc:
+        await session.rollback()
+        raise HTTPException(403, detail="심층 조사 재시작 권한이 없습니다.") from exc
     except ValueError as exc:
         await session.rollback()
         _record_run_action("restart", "conflict")
@@ -1941,35 +1958,53 @@ async def correct_destination(
     return {"status": "updated", "place": _place_payload(place)}
 
 
+def _research_token(request: Request, *, required: bool) -> UUID | None:
+    headers = request.headers.getlist("Idempotency-Key")
+    if not headers and not required:
+        return None
+    if len(headers) == 1 and len(headers[0]) == 36:
+        try:
+            token = UUID(headers[0])
+        except ValueError:
+            pass
+        else:
+            if token.int and str(token) == headers[0].lower():
+                return token
+    raise HTTPException(422, detail="심층 조사 요청 식별자는 UUID 한 개여야 합니다.")
+
+
 @router.post("/destinations/{place_id}/deep-research")
 async def trigger_deep_research(
     place_id: int,
     payload: DeepResearchRequest,
+    request: Request,
+    settings: Settings = Depends(get_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """장소 기준 Deep Research 작업을 생성한다."""
     place = await place_service.get_place(session, place_id)
     if place is None:
         raise HTTPException(status_code=404, detail="place not found")
-    run = await crawl_run_service.create_run(
-        session,
-        job_type="deep_research",
-        source=RunSource.WEB,
-        target_type="place",
-        target_id=str(place_id),
-        payload=payload.model_dump(),
-        # 장소 상세에서 사용자가 직접 트리거 — 대화형 레인(T-163).
-        lane=LANE_INTERACTIVE,
-        commit=False,
-    )
-    await audit_service.record(
-        session,
-        actor_type="web",
-        action="deep_research.create",
-        target_type="crawl_run",
-        target_id=str(run.id),
-        payload=payload.model_dump(),
-    )
+    # DB/static 키와 MCP는 기존 엔진만 쓴다. 모델은 요청 본문에서 받지 않는다.
+    job = payload.model_dump()
+    token = None
+    actor = resolve_admin_proxy_actor(request, settings)
+    if actor is not None:
+        model = await ai_search_service.selected(session)
+        if model != ai_search_service.DEFAULT:
+            if not ai_search_service.is_owner(actor, settings):
+                raise HTTPException(403, detail="심층 조사 실행 권한이 없습니다.")
+            if not llm_client.search_key(model, settings):
+                raise HTTPException(409, detail="사용할 수 없는 심층 조사 모델입니다.")
+            job["search_model"] = model
+        if ai_search_service.is_owner(actor, settings):
+            token = _research_token(request, required="search_model" in job)
+    try:
+        run = await ai_search_service.enqueue(
+            session, place_id=place_id, job=job, actor=actor, token=token
+        )
+    except ValueError as exc:
+        raise HTTPException(409, detail="심층 조사 요청이 기존 작업과 충돌합니다.") from exc
     return {"job_id": str(run.id), "state": run.state, "place_id": place_id}
 
 
@@ -3540,6 +3575,35 @@ async def revoke_public_api_key(
 
 
 # --- 설정 ---
+
+
+@router.get("/settings/ai-search")
+async def get_ai_search_settings(
+    actor: str = Depends(require_admin_proxy),
+    settings: Settings = Depends(get_settings),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    return {
+        "model": await ai_search_service.selected(session),
+        "models": ai_search_service.options(settings),
+        "can_edit": ai_search_service.is_owner(actor, settings),
+    }
+
+
+@router.put("/settings/ai-search")
+async def update_ai_search_settings(
+    payload: AiSearchUpdate,
+    actor: str = Depends(require_admin_proxy),
+    settings: Settings = Depends(get_settings),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    if not ai_search_service.is_owner(actor, settings):
+        raise HTTPException(403, detail="심층 조사 설정을 변경할 권한이 없습니다.")
+    models = ai_search_service.options(settings)
+    if not any(item["id"] == payload.model and item["available"] for item in models):
+        raise HTTPException(409, detail="사용할 수 없는 심층 조사 모델입니다.")
+    await ai_search_service.save(session, model=payload.model, actor=actor)
+    return {"model": payload.model, "models": models, "can_edit": True}
 
 
 @router.get("/settings")

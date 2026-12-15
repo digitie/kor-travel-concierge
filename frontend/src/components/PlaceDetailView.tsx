@@ -4,18 +4,15 @@ import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 
 import type {
   CandidateTranscript,
+  CrawlRunSummary,
   PlaceDetail,
   PlaceDetailVideo,
 } from "@/lib/api";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ExternalLinkIcon,
-  FlaskConicalIcon,
-  Loader2Icon,
-  Trash2Icon,
-} from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { AiSearchPanel } from "@kor-travel/ui/ai-search";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExternalLinkIcon, Loader2Icon, Trash2Icon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DetailSection } from "@/components/detail";
 import { Metric } from "@/components/panels";
@@ -23,12 +20,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  ApiRequestError,
   deletePlace,
   getPlaceDetail,
+  getRun,
   getVideoTranscript,
+  listRunQueue,
+  RUN_QUEUE_OBSERVER_OPTIONS,
   RUN_QUEUE_QUERY_KEY,
   triggerDeepResearch,
 } from "@/lib/api";
+import { usePersistedState } from "@/lib/use-persisted-state";
 import { keyedItems } from "@/lib/keyed-items";
 import {
   approximateTranscriptEvidenceScrollTop,
@@ -91,13 +93,6 @@ export function PlaceDetailView({
       onDeleted?.();
     },
   });
-  const deepResearchMutation = useMutation({
-    mutationFn: () => triggerDeepResearch(placeId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: RUN_QUEUE_QUERY_KEY });
-    },
-  });
-
   // 자막 DOM이 붙거나 본문이 교체된 다음 근거 위치로 이동한다. 늦은 프레임은 해제한다.
   const attachTranscript = useCallback(
     (element: HTMLPreElement | null) => {
@@ -168,13 +163,11 @@ export function PlaceDetailView({
           </p>
         </DetailSection>
       ) : null}
-      {p.detailed_research_content ? (
-        <DetailSection divided title="심층 조사">
-          <p className="line-clamp-6 text-xs whitespace-pre-wrap text-muted-foreground">
-            {p.detailed_research_content}
-          </p>
-        </DetailSection>
-      ) : null}
+      <PlaceResearch
+        key={placeId}
+        placeId={placeId}
+        content={p.detailed_research_content}
+      />
 
       <PlaceVideoList detail={detail} setExpandedVideoId={setExpandedVideoId} />
 
@@ -191,12 +184,111 @@ export function PlaceDetailView({
       ) : null}
 
       <PlaceLifecycleActions
-        deepResearchMutation={deepResearchMutation}
         confirmDelete={confirmDelete}
         deleteMutation={deleteMutation}
         setConfirmDelete={setConfirmDelete}
       />
     </div>
+  );
+}
+
+function researchStatus(run: CrawlRunSummary | null | undefined) {
+  if (run === null) return "stale";
+  if (run?.state === "failed" || run?.state === "cancelled") return "error";
+  if (run?.state !== "done") return "pending";
+  const result = run.result;
+  if (result?.stale_input || result?.status === "stale_input" || result?.applied === false) {
+    return "stale";
+  }
+  return "done";
+}
+
+function PlaceResearch({
+  placeId,
+  content,
+}: {
+  placeId: number;
+  content: string | null;
+}) {
+  const queryClient = useQueryClient();
+  // 응답 유실 시 같은 요청 키로 복구한다. 접수 뒤에는 작업 ID만 보관한다.
+  const [resume, setResume] = usePersistedState<{
+    requestId?: string;
+    jobId?: string;
+  } | null>("ktc.place.research." + placeId, null);
+  const [requested, setRequested] = useState(resume?.jobId);
+  const queue = useQuery({
+    queryKey: RUN_QUEUE_QUERY_KEY,
+    queryFn: listRunQueue,
+    ...RUN_QUEUE_OBSERVER_OPTIONS,
+  });
+  const queued = queue.data?.items.find(
+    item => item.job_type === "deep_research" && item.target_type === "place" &&
+      item.target_id === String(placeId),
+  );
+  const jobId = resume?.jobId ?? requested ?? queued?.job_id;
+  // 삭제된 작업(404)만 복구를 끝내고, 일시적인 조회 오류는 같은 ID의 GET만 반복한다.
+  const run = useQuery({
+    queryKey: ["place-research", placeId, jobId],
+    queryFn: typeof jobId === "string" && /^[1-9]\d*$/.test(jobId)
+      ? async () => {
+          let job: CrawlRunSummary;
+          try {
+            job = await getRun(jobId);
+          } catch (error) {
+            if (error instanceof ApiRequestError && error.status === 404) return null;
+            throw error;
+          }
+          if (
+            job.job_id !== jobId || job.job_type !== "deep_research" ||
+            job.target_type !== "place" || job.target_id !== String(placeId)
+          ) {
+            throw new Error("요청한 장소의 심층 조사 작업이 아닙니다.");
+          }
+          return job;
+        }
+      : skipToken,
+    refetchInterval: ({ state }) =>
+      state.error || researchStatus(state.data) === "pending" ? 8_000 : false,
+  });
+  const status = jobId ? researchStatus(run.data) : undefined;
+  const result = status === "done" ? run.data?.result : null;
+  const text = result?.detailed_research_content;
+  const citations = result?.citation_urls;
+
+  useEffect(() => {
+    if (!jobId || !status || status === "pending") return;
+    setResume(previous => previous?.jobId === jobId ? null : previous);
+    if (status === "done" || status === "stale") {
+      void queryClient.invalidateQueries({ queryKey: ["place-detail", placeId] });
+    }
+    void queryClient.invalidateQueries({ queryKey: RUN_QUEUE_QUERY_KEY });
+  }, [jobId, status, setResume, queryClient, placeId]);
+
+  return (
+    <AiSearchPanel
+      status={status}
+      content={typeof text === "string" ? text : content}
+      sources={Array.isArray(citations) ? citations : undefined}
+      disabled={status === "pending" || queue.isPending || queue.isError || !!queued}
+      onSearch={async () => {
+        const requestId = resume?.requestId ?? crypto.randomUUID();
+        setRequested(undefined);
+        setResume({ requestId });
+        try {
+          const job = await triggerDeepResearch(placeId, requestId);
+          setRequested(job.job_id);
+          setResume({ jobId: job.job_id });
+        } catch (error) {
+          if (error instanceof ApiRequestError && [400, 403, 404, 409, 422].includes(error.status)) {
+            setResume(null);
+          }
+          throw error;
+        } finally {
+          void queryClient.invalidateQueries({ queryKey: RUN_QUEUE_QUERY_KEY });
+        }
+      }}
+    />
   );
 }
 
@@ -463,17 +555,10 @@ function PlaceOverview({
 }
 
 function PlaceLifecycleActions({
-  deepResearchMutation,
   confirmDelete,
   deleteMutation,
   setConfirmDelete,
 }: {
-  deepResearchMutation: UseMutationResult<
-    { job_id: string; state: string; place_id: number },
-    Error,
-    void,
-    unknown
-  >;
   confirmDelete: boolean;
   deleteMutation: UseMutationResult<
     { deleted: boolean; place_id: number; reverted_candidates: number },
@@ -485,29 +570,6 @@ function PlaceLifecycleActions({
 }) {
   return (
     <div className="flex flex-col gap-2 border-t pt-3">
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={deepResearchMutation.isPending}
-        onClick={() => deepResearchMutation.mutate()}
-      >
-        {deepResearchMutation.isPending ? (
-          <Loader2Icon data-icon="inline-start" className="animate-spin" />
-        ) : (
-          <FlaskConicalIcon data-icon="inline-start" />
-        )}
-        Deep Research
-      </Button>
-      {deepResearchMutation.error ? (
-        <p className="text-xs text-destructive">
-          {deepResearchMutation.error.message}
-        </p>
-      ) : deepResearchMutation.isSuccess ? (
-        <p className="text-xs text-muted-foreground">
-          Deep Research 작업을 시작했습니다. 완료되면 심층 조사에 반영됩니다.
-        </p>
-      ) : null}
       {confirmDelete ? (
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium text-destructive">

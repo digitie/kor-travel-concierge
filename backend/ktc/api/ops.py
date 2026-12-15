@@ -34,6 +34,7 @@ from kortravelcommon.ops.alert_delivery import (
     claim_alerts,
     finish_alert,
 )
+from kortravelcommon.ops.capabilities import build_ops_capabilities
 from kortravelcommon.ops.dagster_bridge import BridgeRun, DagsterBridge, DagsterGraphQL
 from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.failure_processor import DeliveryResult, process_alerts
@@ -43,15 +44,13 @@ from kortravelcommon.ops.live import (
     LiveHub,
     app_topic,
     build_live_router,
-    can_read_audit,
 )
 from kortravelcommon.ops.request_id import current_request_id
-from kortravelcommon.ops.resource_router import can_read_resources
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from ktc.api.ops_access import Viewer, ops_principal, ticket_scopes
-from ktc.api.ops_actions import build_actions_router
+from ktc.api.ops_actions import ACTION_TARGETS, REPOSITORY, build_actions_router
 from ktc.api.ops_dagster import build_dagster_router
 from ktc.api.ops_reads import build_reads_router
 from ktc.api.ops_resources import build_resources_router
@@ -188,16 +187,6 @@ class OpsRuntime:
         self._http: httpx.AsyncClient | None = None
         self.dagster_http = httpx.AsyncClient(timeout=10, trust_env=False)
 
-    def capabilities(self, scopes: frozenset[str]) -> list[str]:
-        return [
-            *(["logs"] if can_read_audit(scopes) else []), "calls", "dagster", "failures",
-            *(["resources"] if can_read_resources(scopes) else []),
-            *(["live"] if self.live else []),
-        ]
-
-    def topics(self, scopes: frozenset[str]) -> list[str]:
-        return [spec.name for spec in TOPICS if spec.permits(scopes)] if self.live else []
-
     async def start(self) -> None:
         if not self.bridge_enabled:
             return
@@ -222,6 +211,7 @@ class OpsRuntime:
             cfg=ops_console.LEDGER,
             graphql=DagsterGraphQL(self._http, base + "/graphql"),
             code_locations=[self.settings.KTC_DAGSTER_LOCATION],
+            repositories={self.settings.KTC_DAGSTER_LOCATION: REPOSITORY},
             on_run_finished=self._record_run_finished,
             failure_app_prefixes=("ktc",),
             hub=self.hub,
@@ -232,6 +222,8 @@ class OpsRuntime:
             self._alert_task = asyncio.create_task(self._deliver_alerts(self._alerter), name="ktc-ops-alerts")
 
     async def _record_run_finished(self, conn: AsyncConnection, run: BridgeRun) -> None:
+        if run.location != self.settings.KTC_DAGSTER_LOCATION:
+            return
         details = run.terminal_details
         await record_run_finished(
             conn, ops_console.LEDGER, run,
@@ -299,12 +291,13 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         return JSONResponse(
             {
-                "data": {
-                    "ops_contract": 1,
-                    "capabilities": runtime.capabilities(access.scopes),
-                    "topics": runtime.topics(access.scopes),
-                    "actions": sorted(access.actions),
-                },
+                "data": build_ops_capabilities(
+                    access,
+                    capabilities=("logs", "calls", "dagster", "failures", "resources", "live"),
+                    topics=TOPICS,
+                    actions=sorted(ACTION_TARGETS),
+                    live_enabled=runtime.live,
+                ).model_dump(),
                 "meta": {**meta, "duration_ms": int((time.monotonic() - started) * 1000)},
             },
             headers={"Cache-Control": "no-store"},

@@ -6,7 +6,6 @@ provider 디스패치 + 사전 프롬프트 + quota reservation + per-call 옵�
 
 from __future__ import annotations
 
-import json
 import logging
 
 import pytest
@@ -366,7 +365,8 @@ def _patch_rate_limiter_state(monkeypatch, *, rpm: int, rpd: int, tpm: int):
         day_count=0,
     )
 
-    async def noop_ensure_row():
+    async def noop_ensure_row(state_id):
+        assert state_id == 1
         return None
 
     monkeypatch.setattr(gemini_rate_limiter, "_ensure_row", noop_ensure_row)

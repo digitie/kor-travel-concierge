@@ -49,7 +49,9 @@ from concurrent.futures import CancelledError as ThreadCancelledError
 from dataclasses import dataclass
 from typing import Any
 
-from ktc.core.config import get_settings, is_deepseek_model
+from kortravelcommon import ai_search
+
+from ktc.core.config import Settings, get_settings, is_deepseek_model
 from ktc.etl import deepseek_client, gemini_client, gemini_rate_limiter
 
 logger = logging.getLogger(__name__)
@@ -535,6 +537,48 @@ async def generate(
         usage=usage,
         estimated_tokens=estimated_tokens,
     )
+
+
+# Gemini의 기존 행(1)과 웹 검색용 공급자별 카운터를 분리한다.
+_SEARCH_PROVIDERS = {
+    "gpt-6-luna": ("openai", 2, "KTC_OPENAI_API_KEY"),
+    "claude-haiku-5-5": ("anthropic", 3, "KTC_ANTHROPIC_API_KEY"),
+}
+
+
+def search_key(model: str, settings: Settings) -> str:
+    provider = _SEARCH_PROVIDERS.get(model)
+    return getattr(settings, provider[2]).get_secret_value().strip() if provider else ""
+
+
+async def search_place(*, model: str, prompt: str, max_sources: int) -> ai_search.SearchResult:
+    """사용자가 요청한 웹 검색 한 번만 예약한다. 실패 시 대체 호출이나 재시도를 하지 않는다."""
+    key = search_key(model, get_settings())
+    if not key:
+        raise LlmRequestError("심층 조사 모델 설정을 확인하세요.")
+    provider, state_id, _ = _SEARCH_PROVIDERS[model]
+    estimated = gemini_rate_limiter.estimate_tokens(prompt)
+    started = time.monotonic()
+    outcome = "error"
+    try:
+        await gemini_rate_limiter.acquire(
+            estimated_tokens=estimated, max_wait_seconds=0, state_id=state_id
+        )
+        result = await ai_search.search(
+            model=model, api_key=key, prompt=prompt, max_sources=max_sources
+        )
+        outcome = "ok"
+        return result
+    except (GeminiQuotaExceeded, GeminiQuotaBusy):
+        outcome = "quota_busy"
+        raise LlmRequestError("심층 조사 요청 한도를 초과했습니다.") from None
+    except ai_search.SearchError:
+        raise LlmRequestError("심층 조사 검색을 완료하지 못했습니다.") from None
+    finally:
+        _log_usage(
+            provider=provider, model=model, outcome=outcome,
+            elapsed_seconds=time.monotonic() - started, usage=None, estimated_tokens=estimated,
+        )
 
 
 async def complete_json(

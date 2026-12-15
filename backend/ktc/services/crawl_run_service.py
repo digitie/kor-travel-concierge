@@ -825,6 +825,7 @@ async def create_restart_run(
     *,
     source: str,
     commit: bool = True,
+    search_owner: bool = False,
 ) -> tuple[CrawlRun | None, bool]:
     """terminal 상태 원본 run을 같은 입력으로 재시작한다(T-162, G6).
 
@@ -848,6 +849,13 @@ async def create_restart_run(
     if origin.state not in TERMINAL_RUN_STATES:
         raise ValueError("terminal 상태(done/failed/cancelled)의 작업만 재시작할 수 있습니다")
 
+    payload = json.loads(origin.payload_json) if origin.payload_json else None
+    if origin.job_type == "deep_research" and (payload or {}).get("search_model"):
+        if not search_owner:
+            raise PermissionError("심층 조사 재시작 권한이 없습니다")
+        # 일반 재시작에는 장소별 중복 요청 방지 키가 없다.
+        raise ValueError("유료 심층 조사는 장소 화면에서 다시 요청하세요")
+
     existing = (
         await session.execute(
             select(CrawlRun)
@@ -865,7 +873,6 @@ async def create_restart_run(
             await session.commit()
         return existing, False
 
-    payload = json.loads(origin.payload_json) if origin.payload_json else None
     run = await create_run(
         session,
         job_type=origin.job_type,
