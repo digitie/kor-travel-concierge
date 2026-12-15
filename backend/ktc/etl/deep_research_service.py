@@ -12,7 +12,8 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from kortravelcommon.opening_hours import decode_hours
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,17 +33,66 @@ class DeepResearchError(RuntimeError):
 
 
 class DeepResearchResult(BaseModel):
-    """Gemini Deep Research 구조화 결과."""
+    """장소 심층 조사 결과. 영업시간은 조사 작업의 결과에만 담는다."""
 
     detailed_research_content: str = ""
     gemini_enriched_description: str | None = None
     source_notes: list[str] = Field(default_factory=list)
+    opening_hours: dict[str, Any] | None = None
+
+    @field_validator("opening_hours", mode="before")
+    @classmethod
+    def _optional_hours(cls, value: object) -> dict[str, Any] | None:
+        # 선택 필드의 형식 오류로 조사 본문을 잃거나 재호출하지 않는다.
+        if not value:
+            return None
+        try:
+            return decode_hours(value).model_dump(mode="json", exclude_unset=True)
+        except ValidationError:
+            return None
+
+
+# Gemini responseSchema는 참조를 풀어 전달한다. 실제 형식 검사는 공통 모듈이 맡는다.
+_TIME_SCHEMA = {
+    "type": "object",
+    "properties": {"day": {"type": "integer"}, "time": {"type": "string"}},
+    "required": ["day", "time"],
+}
+_PERIODS_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {"open": _TIME_SCHEMA, "close": _TIME_SCHEMA},
+        "required": ["open"],
+    },
+}
+_OPENING_HOURS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "timezone": {"type": "string"},
+        "periods": _PERIODS_SCHEMA,
+        "partial": {"type": "boolean"},
+        "special_days": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string"},
+                    "is_closed": {"type": "boolean"},
+                    "periods": _PERIODS_SCHEMA,
+                },
+                "required": ["date"],
+            },
+        },
+    },
+}
 
 
 RESPONSE_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "detailed_research_content": {"type": "string"},
+        "opening_hours": _OPENING_HOURS_SCHEMA,
         "gemini_enriched_description": {"type": "string"},
         "source_notes": {
             "type": "array",
@@ -91,6 +141,16 @@ def build_prompt(
     return (
         "다음 여행지 정보를 바탕으로 사용자가 여행 계획에 바로 활용할 수 있는 "
         f"심층 소개를 한국어로 작성하라. 과장된 단정은 피하고, {instructions}"
+        "기존 소개는 detailed_research_content에 쓰고 영업시간을 알 수 있으면 "
+        "별도 opening_hours 객체에 timezone과 periods 배열을 담아라. "
+        "각 구간의 open과 close에는 현지 요일 day(일요일 0~토요일 6)와 시각 time(HHMM)을 쓴다. "
+        "자정을 넘겨도 구간을 나누지 말고 실제 종료 요일을 적어라. "
+        '예를 들어 금요일 20시부터 토요일 02시까지는 {"open":{"day":5,"time":"2000"},'
+        '"close":{"day":6,"time":"0200"}} 한 구간이다. '
+        "24시간 연중무휴만 일요일 0000 개점에 close를 생략한다. "
+        "일부만 알면 partial을 true로 두고, 날짜별 예외는 special_days 배열에 "
+        "date(YYYY-MM-DD)와 is_closed 또는 대체 periods를 담아라. "
+        "영업시간을 모르면 opening_hours를 생략하고 소개는 그대로 작성하라. "
         "반드시 주어진 JSON Schema에 맞는 JSON만 출력하라.\n\n"
         f"[장소 정보]\n{json.dumps(context, ensure_ascii=False)}\n\n"
         f"[사용자 추가 지시]\n{_compact(prompt) or '추가 지시 없음'}\n\n"
@@ -306,6 +366,7 @@ async def research_place(
         "detailed_research_content": result.detailed_research_content,
         "gemini_enriched_description": result.gemini_enriched_description,
         "source_notes": result.source_notes,
+        **({"opening_hours": result.opening_hours} if result.opening_hours else {}),
         # 기존 엔진의 자유 텍스트는 인용 링크로 취급하지 않는다.
         "citation_urls": list(found.source_notes) if web_search else [],
     }
