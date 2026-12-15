@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from kortravelcommon.opening_hours import decode_hours
+from kortravelcommon.opening_hours import OpeningHours
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,11 +44,16 @@ class DeepResearchResult(BaseModel):
     @classmethod
     def _optional_hours(cls, value: object) -> dict[str, Any] | None:
         # 선택 필드의 형식 오류로 조사 본문을 잃거나 재호출하지 않는다.
-        if not value:
+        if not isinstance(value, dict) or not value.get("timezone"):
+            return None
+        if not (value.get("periods") or value.get("special_days")):
+            return None
+        if value.keys() - _OPENING_HOURS_SCHEMA["properties"].keys():
             return None
         try:
-            return decode_hours(value).model_dump(mode="json", exclude_unset=True)
-        except ValidationError:
+            hours = OpeningHours.model_validate(value)
+            return hours.model_dump(mode="json", exclude_unset=True)
+        except (ValueError, OverflowError):
             return None
 
 
@@ -68,6 +73,7 @@ _PERIODS_SCHEMA = {
 }
 _OPENING_HOURS_SCHEMA = {
     "type": "object",
+    "required": ["timezone"],
     "properties": {
         "timezone": {"type": "string"},
         "periods": _PERIODS_SCHEMA,
@@ -141,16 +147,16 @@ def build_prompt(
     return (
         "다음 여행지 정보를 바탕으로 사용자가 여행 계획에 바로 활용할 수 있는 "
         f"심층 소개를 한국어로 작성하라. 과장된 단정은 피하고, {instructions}"
-        "기존 소개는 detailed_research_content에 쓰고 영업시간을 알 수 있으면 "
-        "별도 opening_hours 객체에 timezone과 periods 배열을 담아라. "
-        "각 구간의 open과 close에는 현지 요일 day(일요일 0~토요일 6)와 시각 time(HHMM)을 쓴다. "
+        "조사 본문은 detailed_research_content에 작성하고 영업시간을 알 수 있으면 "
+        "별도 opening_hours 객체에 장소의 IANA 시간대 timezone과 periods 배열을 담아라. "
+        "각 구간의 open과 close에는 현지 요일 day(일요일 0~토요일 6)와 네 자리 시각 문자열 time(HHMM)을 쓴다. "
         "자정을 넘겨도 구간을 나누지 말고 실제 종료 요일을 적어라. "
         '예를 들어 금요일 20시부터 토요일 02시까지는 {"open":{"day":5,"time":"2000"},'
         '"close":{"day":6,"time":"0200"}} 한 구간이다. '
         "24시간 연중무휴만 일요일 0000 개점에 close를 생략한다. "
         "일부만 알면 partial을 true로 두고, 날짜별 예외는 special_days 배열에 "
         "date(YYYY-MM-DD)와 is_closed 또는 대체 periods를 담아라. "
-        "영업시간을 모르면 opening_hours를 생략하고 소개는 그대로 작성하라. "
+        "예시를 장소 정보로 사용하지 마라. 영업시간을 모르면 opening_hours를 생략하고 본문은 작성하라. "
         "반드시 주어진 JSON Schema에 맞는 JSON만 출력하라.\n\n"
         f"[장소 정보]\n{json.dumps(context, ensure_ascii=False)}\n\n"
         f"[사용자 추가 지시]\n{_compact(prompt) or '추가 지시 없음'}\n\n"
@@ -278,6 +284,7 @@ async def research_place(
         result = DeepResearchResult(
             detailed_research_content=found.detailed_research_content,
             gemini_enriched_description=found.gemini_enriched_description,
+            opening_hours=found.opening_hours,
         )
     else:
         raw_result = await llm_client.maybe_await(resolved_llm(request_prompt))

@@ -4,8 +4,8 @@
 
 import asyncio
 import json
-from uuid import uuid4
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -143,14 +143,20 @@ async def test_job_model_and_restart_cannot_be_injected(client, session, place):
         (CLAUDE, ("https://example.org/place",), 3),
     ],
 )
+@pytest.mark.parametrize("hours_case", ["absent", "missing_time", "complete"])
 async def test_result_visible_in_existing_run_even_without_citations(
-    client, session, session_factory, place, monkeypatch, model, sources, state_id
+    client, session, session_factory, place, monkeypatch, model, sources, state_id, hours_case
 ):
     from pydantic import SecretStr
 
     settings = llm_client.get_settings()
     monkeypatch.setattr(settings, "KTC_ANTHROPIC_API_KEY", SecretStr("fixture-anthropic"))
-    assert (await client.put(PATH, headers=OWNER, json={"model": model})).status_code == 200
+    saved = await client.put(PATH, headers=OWNER, json={"model": model})
+    assert saved.status_code == 200
+    assert saved.json()["model"] == model
+    assert {m["id"] for m in saved.json()["models"] if m["available"]} == {
+        "default", GPT, CLAUDE,
+    }
     job = await client.post(
         f"/api/v1/destinations/{place.place_id}/deep-research",
         headers={**OWNER, "Idempotency-Key": str(uuid4())},
@@ -158,6 +164,16 @@ async def test_result_visible_in_existing_run_even_without_citations(
     )
     run = await session.get(CrawlRun, int(job.json()["job_id"]))
 
+    hours = {
+        "timezone": "Asia/Seoul",
+        "partial": True,
+        "periods": [
+            {"open": {"day": 5, "time": "2000"}, "close": {"day": 6, "time": "0200"}}
+        ],
+        "special_days": [{"date": "2026-12-25", "is_closed": True}],
+    }
+    if hours_case == "missing_time":
+        del hours["periods"][0]["close"]["time"]
     calls = []
 
     async def fetch(**kwargs):
@@ -165,9 +181,13 @@ async def test_result_visible_in_existing_run_even_without_citations(
         assert kwargs["model"] == model
         assert kwargs["api_key"] == ("fixture-openai" if model == GPT else "fixture-anthropic")
         assert place.name in kwargs["prompt"]
+        assert "opening_hours" in kwargs["prompt"]
+        assert "special_days" in kwargs["prompt"]
+        assert "detailed_research_content" in kwargs["prompt"]
         return json.dumps(
             {
                 "detailed_research_content": "직접 표시할 설명",
+                **({"opening_hours": hours} if hours_case != "absent" else {}),
                 "source_notes": ["https://fake.example"],
             }
         ), sources
@@ -182,6 +202,10 @@ async def test_result_visible_in_existing_run_even_without_citations(
     response = await client.get(f"/api/v1/runs/{run.id}", headers=OWNER)
     outcome = response.json()["result"]
     assert outcome["applied"] is True
+    if hours_case == "complete":
+        assert outcome["opening_hours"] == hours
+    else:
+        assert "opening_hours" not in outcome
     assert (
         outcome["detailed_research_content"]
         == place.detailed_research_content
@@ -209,11 +233,20 @@ async def test_no_fallback_and_stale_result_discarded(
             row = await other.get(TravelPlace, place.place_id)
             row.description = "사람이 수정"
             await other.commit()
-        return "이전 입력 결과", ()
+        return json.dumps(
+            {
+                "detailed_research_content": "이전 입력 결과",
+                "opening_hours": {
+                    "timezone": "Asia/Seoul",
+                    "periods": [{"open": {"day": 0, "time": "0000"}}],
+                },
+            }
+        ), ()
 
     monkeypatch.setattr(providers, "fetch", fetch)
     result = await research.research_place(session, place, search_model=GPT)
     assert result["status"] == "stale_input" and result["applied"] is False
+    assert "opening_hours" not in result
     await session.refresh(place)
     assert place.description == "사람이 수정" and not place.detailed_research_content
     llm_client.complete_json.assert_not_awaited()

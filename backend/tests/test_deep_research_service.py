@@ -49,10 +49,23 @@ def test_research_keeps_overnight_period_for_common_business_day(close, carry):
     assert saturday["status"] == "open"
     assert saturday["carry_until"] == carry
     assert (saturday["text"] == "휴무") is (carry is not None)
+    end = datetime.fromisoformat(f"2026-12-19T{close[:2]}:{close[2:]}:00+09:00")
+    assert today_summary(schedule, end)["status"] == "closed"
 
 
 @pytest.mark.parametrize(
-    "hours", [None, "시간 미상", {"periods": [{"open": {"day": 8}}]}]
+    "hours",
+    [
+        None,
+        "시간 미상",
+        {"periods": [{"open": {"day": 0, "time": "0000"}}]},
+        {"timezone": "Asia/Seoul", "periods": [{"open": {"day": 0}}]},
+        {
+            "timezone": "Asia/Seoul",
+            "periods": [{"open": {"day": 0, "time": "0000"}}],
+            "open_now": True,
+        },
+    ],
 )
 def test_optional_hours_never_replace_research_text(hours):
     content = "  기존 한국어 조사 본문\n둘째 줄"
@@ -67,7 +80,7 @@ async def test_default_engine_requests_optional_hours_without_extra_call(monkeyp
     schema = deep_research_service.RESPONSE_JSON_SCHEMA
     assert schema["required"] == ["detailed_research_content"]
     props = schema["properties"]["opening_hours"]["properties"]
-    assert {"periods", "special_days", "timezone", "partial"} <= props.keys()
+    assert {"periods", "special_days", "timezone", "partial"} == props.keys()
     assert props["periods"]["items"]["required"] == ["open"]
     assert "close" in props["periods"]["items"]["properties"]
     assert "periods" in props["special_days"]["items"]["properties"]
@@ -161,7 +174,10 @@ async def test_deep_research_marks_all_co_matched_candidates_dirty(session):
                 "detailed_research_content": "최신 동선과 방문 팁을 담은 상세 조사",
                 "gemini_enriched_description": "최신 심층 조사 설명",
                 "source_notes": ["테스트 근거"],
-                "opening_hours": {"periods": [{"open": {"day": 0, "time": "0000"}}]},
+                "opening_hours": {
+                    "timezone": "Asia/Seoul",
+                    "periods": [{"open": {"day": 0, "time": "0000"}}],
+                },
             },
             ensure_ascii=False,
         )
@@ -178,7 +194,8 @@ async def test_deep_research_marks_all_co_matched_candidates_dirty(session):
     assert result["applied"] is True
     assert result["changed"] is True
     assert result["opening_hours"] == {
-        "periods": [{"open": {"day": 0, "time": "0000"}}]
+        "timezone": "Asia/Seoul",
+        "periods": [{"open": {"day": 0, "time": "0000"}}],
     }
     assert place.detailed_research_content == "최신 동선과 방문 팁을 담은 상세 조사"
     dirty_ids = set(
@@ -240,7 +257,10 @@ async def test_deep_research_discards_stale_result_after_human_correction(
                 "detailed_research_content": "사람 보정 전에 생성한 stale 상세 조사",
                 "gemini_enriched_description": "사람 보정을 덮으면 안 되는 AI 설명",
                 "source_notes": [],
-                "opening_hours": {"periods": [{"open": {"day": 0, "time": "0000"}}]},
+                "opening_hours": {
+                    "timezone": "Asia/Seoul",
+                    "periods": [{"open": {"day": 0, "time": "0000"}}],
+                },
             },
             ensure_ascii=False,
         )
