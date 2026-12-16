@@ -498,10 +498,14 @@ test("데스크톱 밀도는 유지한다 1440", async ({ browser }) => {
   const page = await context.newPage();
   await mockApi(page);
   await login(page, "/collect");
-  const input = await page.locator("input#harvest-target").boundingBox();
-  expect(input!.height).toBeLessThan(40);
-  const link = await page.locator('[data-slot="admin-shell-rail"] [data-slot="app-menu-link"]').first().boundingBox();
-  expect(Math.round(link!.height)).toBe(40);
+  // URL이 바뀐 뒤에도 수집 화면이 그려지는 중일 수 있다. 보이는 요소만 찾아 높이는 한 번씩 판정한다.
+  const visibleHeight = (target: Locator) =>
+    target.filter({ visible: true }).evaluate(el => el.getBoundingClientRect().height);
+  const inputHeight = await visibleHeight(page.locator("input#harvest-target"));
+  expect(inputHeight).toBeGreaterThan(0);
+  expect(inputHeight).toBeLessThan(40);
+  const link = page.locator('[data-slot="admin-shell-rail"] [data-slot="app-menu-link"]').first();
+  expect(Math.round(await visibleHeight(link))).toBe(40);
   await context.close();
 });
 
