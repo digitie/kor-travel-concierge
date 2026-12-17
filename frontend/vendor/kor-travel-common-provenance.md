@@ -1,3 +1,15 @@
+# Common 1.5.0 프런트 전환 · Python 1.7.0
+
+- 프런트 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (GitHub 릴리스 `ui-v1.5.0`·`tokens-v1.5.0`·`toast-v1.5.0`, 제작 실행 50096754889)
+- 카탈로그 및 프런트 CI 정책 36d305bfbc091f011ca37a8d2de949c47095c438
+- Python 1.7.0(`py-v1.7.0`) · 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (`kortravelcommon.settings`·`admin_roles` 추가, 가림 규칙 확장)
+- 원장 상태 라벨 CANDIDATE_NOT_RELEASED는 카탈로그 정본 그대로다. `prepare_frontend_release.py`로 받은 제작본의 `SHA256SUMS`·`SRI`와 카탈로그를 `update_frontend_artifacts.py`로 대조해 반영했다.
+- kor-travel-tokens-1.5.0.tgz sha512-X9RYEzcWQ4YcHXzeWwneMkYIzG5luhENd7tQMXm9rAssuV2F4yd+dmWq3Erh1+8O84L552a4tKksOFhDnCgBFA==
+- kor-travel-ui-1.5.0.tgz sha512-I6CASyA+dkSP9zDKztrHHk7XVTuGrfPj3Vxhu/BzhEpZv63nFomG+fS+0d7lixeL0XazDJZXLevnvWTl3KO6ZQ==
+- kor-travel-toast-1.5.0.tgz sha512-EpRA2ACrCjT6RhcHBEOXucguF9P2fh4W4Ca+SadPCsaFSAweD/yhgDEjJ1v3EtyWX2LPLGms30G/X/dmznkutw==
+
+## 이전 적용 기록
+
 # Common 1.4.0 프런트 전환 · Python 1.6.0
 
 - 프런트 제작 커밋 da4e37ac580bafdf89514d05074ffb501c4d8f6b (GitHub 릴리스 `ui-v1.4.0`·`tokens-v1.4.0`·`toast-v1.4.0`)

@@ -46,6 +46,7 @@ export async function mockApi(page: Page) {
     else if (pathname.endsWith("/transcript")) data = { text: "공통 확장행 자막입니다.", source: "test", segments: [] };
     else if (pathname === "/api/v1/destinations/reprocess") data = { enqueued_jobs: 1, videos: 1, job_ids: ["reprocess-test"], start_stage: "transcript" };
     else if (pathname === "/api/v1/place-search") data = { query: new URL(request.url()).searchParams.get("q") ?? "", searched_at: "2026-11-11T00:00:00Z", google: [], kakao: [], naver: [], errors: {} };
+    else if (pathname === "/api/v1/admin/me") data = { actor: "test-operator", roles: ["viewer", "operator", "admin"] };
     else if (pathname === "/api/v1/destinations") data = envelope(places);
     else if (/\/destinations\/\d+\/detail$/.test(pathname)) {
       await route.fulfill({ status: 503, json: { detail: "격리 검증의 장소 상세 오류" } });

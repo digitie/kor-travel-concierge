@@ -504,8 +504,9 @@ test("데스크톱 밀도는 유지한다 1440", async ({ browser }) => {
   const inputHeight = await visibleHeight(page.locator("input#harvest-target"));
   expect(inputHeight).toBeGreaterThan(0);
   expect(inputHeight).toBeLessThan(40);
+  // rail 메뉴 링크는 공용 brand rail 기본 높이(min-h-11, 44px)를 따른다. 앱의 40px 재정의는 지웠다(ADR-55, Common AC-7).
   const link = page.locator('[data-slot="admin-shell-rail"] [data-slot="app-menu-link"]').first();
-  expect(Math.round(await visibleHeight(link))).toBe(40);
+  expect(Math.round(await visibleHeight(link))).toBe(44);
   await context.close();
 });
 

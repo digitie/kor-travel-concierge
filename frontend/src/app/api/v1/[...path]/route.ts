@@ -7,6 +7,7 @@
 // 인증 환경에서 정상 동작한다.
 import { type NextRequest } from "next/server";
 
+import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
 import { adminUsernameFromEnv, requestSessionStatus } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -33,6 +34,8 @@ const SKIP_HEADERS = new Set([
   "x-api-key",
   "x-ktc-actor",
   "x-ktc-admin-proxy-secret",
+  // 세션 역할은 이 서버가 환경 설정에서 정한다. 브라우저가 보낸 값은 버린다.
+  "x-ktc-roles",
   // 백엔드는 이 BFF가 보낸 요청 ID를 믿는다(운영 콘솔 요청 타임라인, T-221) — 브라우저 값은 버리고 여기서 발급한다.
   "x-request-id",
 ]);
@@ -44,6 +47,10 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   }
   if (session !== "valid") {
     return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
+  }
+  // 로그인 기록은 로그인·로그아웃 route가 서버에서만 남긴다. 브라우저는 읽기만 한다.
+  if (path.join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
+    return Response.json({ error: "FORBIDDEN" }, { status: 403 });
   }
   const suffix = path.map(encodeURIComponent).join("/");
   const target = `${BACKEND_ORIGIN}/api/v1/${suffix}${request.nextUrl.search}`;
@@ -61,6 +68,8 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   if (ADMIN_PROXY_SECRET) {
     headers.set("X-KTC-Actor", adminUsernameFromEnv());
     headers.set("X-KTC-Admin-Proxy-Secret", ADMIN_PROXY_SECRET);
+    // 세션 역할. 백엔드가 조회 viewer·운영 operator·설정과 삭제 admin으로 가른다(ADR-024).
+    headers.set(ADMIN_ROLES_HEADER, sessionRolesHeader());
   }
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
