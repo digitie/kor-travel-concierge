@@ -3,8 +3,10 @@
 "use client";
 
 import { session, subscribeRemoteLogout } from "@/lib/ops-read";
+import { AdminIdentity, ADMIN_ROLE, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
+import { buildAdminMenu } from "@kor-travel/ui/admin-menu";
 import { AdminBrandLink, AdminLogoutButton, AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
-import { AppMenu, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
+import { AppMenu, type AppMenuGroup, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIcon, ClipboardCheckIcon, DownloadCloudIcon, ListChecksIcon,
@@ -18,6 +20,7 @@ import { MenuAccessContext, useMenuAccess } from "@/lib/ops-menu-access";
 import { JobStatusLink } from "@/components/JobStatusLink";
 import { OpsLiveIndicator } from "@/components/OpsLive";
 import { Button } from "@/components/ui/button";
+import { useAdminIdentity } from "@/lib/admin-identity";
 import { adminRouteLayout, pickActiveNavHref } from "@/lib/nav";
 import { currentOpsPage, opsGroups } from "@/lib/ops-menu";
 import { cn } from "@/lib/utils";
@@ -28,92 +31,64 @@ type NavItem = {
   icon: LucideIcon;
 };
 
-type NavGroup = {
-  label: string;
-  items: readonly NavItem[];
-};
+// 공용 관리자 메뉴 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템, 공용 AC-1)를
+// Concierge의 실제 route에 맞춘다. 존재하지 않는 route는 추가하지 않는다.
+const HOME: NavItem = { href: "/", label: "결과", icon: MapIcon };
+const REVIEW: NavItem = { href: "/review", label: "검수", icon: ClipboardCheckIcon };
+const PIPELINE: readonly NavItem[] = [
+  { href: "/collect", label: "수집", icon: DownloadCloudIcon },
+  { href: "/jobs", label: "작업", icon: ListChecksIcon },
+];
+// 시스템 그룹의 표준 이름(설정·API 점검)은 buildAdminMenu가 채운다. 상태는 표준 밖 항목이라 맨 끝에 둔다.
+const SETTINGS: NavItem = { href: "/settings", label: "설정", icon: SettingsIcon };
+const API_CHECK: NavItem = { href: "/api-test", label: "API 점검", icon: PlugIcon };
+const STATUS: NavItem = { href: "/status", label: "상태", icon: ActivityIcon };
+const HOME_AREA = "개요";
+const PIPELINE_LABEL = "수집 파이프라인";
 
-// 최신 kor-travel-map admin의 그룹형 IA를 현재 Concierge의 실제 route에 맞춰 적용한다.
-// 존재하지 않는 map route는 추가하지 않고, 기존 기능은 모두 같은 목적지로 유지한다.
-const navGroups: readonly NavGroup[] = [
-  {
-    label: "개요",
-    items: [{ href: "/", label: "결과", icon: MapIcon }],
-  },
-  {
-    label: "수집 파이프라인",
-    items: [
-      { href: "/collect", label: "수집", icon: DownloadCloudIcon },
-      { href: "/jobs", label: "작업", icon: ListChecksIcon },
-    ],
-  },
-  {
-    label: "검수",
-    items: [{ href: "/review", label: "검수", icon: ClipboardCheckIcon }],
-  },
-  {
-    label: "시스템",
-    items: [
-      { href: "/settings", label: "설정", icon: SettingsIcon },
-      { href: "/status", label: "상태", icon: ActivityIcon },
-      { href: "/api-test", label: "API 테스트", icon: PlugIcon },
-    ],
-  },
-] as const;
-
-function buildMenu(groups: ReturnType<typeof opsGroups>) {
-  const pipeline = groups.find(group => group.id === "ops-pipeline");
-  return [
-    ...navGroups.map(group => ({
-      id: group.label,
-      label: group.label,
-      items: [
-        ...(group.label === pipeline?.label ? pipeline.items : []),
-        ...group.items.map(item => ({
-          id: item.href, href: item.href, label: item.label, exact: item.href === "/",
-          icon: <item.icon className="size-4" />,
-        })),
-      ],
-    })),
-    ...groups.filter(group => group !== pipeline),
-  ];
+function menuItem(item: NavItem) {
+  return {
+    id: item.href, href: item.href, label: item.label, exact: item.href === "/",
+    icon: <item.icon className="size-4" />,
+  };
 }
 
-const navItems = navGroups.flatMap((group) => group.items);
+function buildMenu(groups: ReturnType<typeof opsGroups>): AppMenuGroup[] {
+  const pipeline = groups.find(group => group.id === "ops-pipeline");
+  // 수집·작업은 운영 권한과 무관하게 늘 보인다. 운영 파이프라인 항목이 없으면 같은 그룹만 만든다.
+  const merged: AppMenuGroup = {
+    id: "ops-pipeline",
+    label: pipeline?.label ?? PIPELINE_LABEL,
+    items: [...(pipeline?.items ?? []), ...PIPELINE.map(menuItem)],
+  };
+  return buildAdminMenu({
+    home: [menuItem(HOME)],
+    domains: [{ id: "review", label: REVIEW.label, items: [menuItem(REVIEW)] }],
+    ops: [merged, ...groups.filter(group => group !== pipeline)],
+    system: { settings: menuItem(SETTINGS), apiCheck: menuItem(API_CHECK), extra: [menuItem(STATUS)] },
+  });
+}
+
+const navItems = [HOME, REVIEW, ...PIPELINE, SETTINGS, API_CHECK, STATUS];
 const SIDEBAR_COLLAPSED_KEY = "kor-travel-concierge:sidebar-collapsed";
 const MAIN_CONTENT_ID = "main-content";
 
-const railRowClass =
-  "relative flex h-control-sm shrink-0 items-center gap-2.5 rounded-control px-3 text-xs font-medium whitespace-nowrap text-[var(--shell-rail-muted)] no-underline transition-[color,background-color] duration-fast ease-out hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:bg-white/15";
-const railRowActiveClass =
-  "bg-white text-[var(--shell-rail)] hover:bg-white hover:text-[var(--shell-rail)] before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-brand";
-
 function MenuLink(props: AppMenuLinkProps) {
-  return (
-    <Link
-      {...props}
-      className={cn(props.className, railRowClass, props["aria-current"] === "page" && railRowActiveClass)}
-    />
-  );
+  return <Link {...props} />;
 }
 
 function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { logout: () => Promise<void> }) {
+  const identity = useAdminIdentity();
+  // 역할을 확인하기 전에는 과도기 표시(관리자)를 쓴다. 실제 권한 판단은 백엔드가 한다.
+  const roles = identity.data ? adminIdentityRoles(identity.data.roles) : [ADMIN_ROLE];
   return (
     <div className={cn("flex flex-col gap-2", collapsed ? "items-center" : "p-2")}>
       {/* 작업 큐 observer는 rail에 하나만 둔다. drawer는 기존 메뉴로 작업 화면에 접근한다. */}
-      {!collapsed && !inDrawer ? (
-        <JobStatusLink
-          className="border-white/15 bg-transparent text-[var(--shell-rail-muted)] hover:border-white/25 hover:bg-white/10 hover:text-white"
-          variant="menu"
-        />
-      ) : null}
+      {!collapsed && !inDrawer ? <JobStatusLink variant="menu" /> : null}
       {/* 운영 콘솔 실시간 연결 상태(T-221). 실시간 채널이 꺼져 있으면 그리지 않는다. */}
-      {!collapsed ? <OpsLiveIndicator className="px-1 text-[var(--shell-rail-muted)]" /> : null}
-      <AdminLogoutButton
-        collapsed={collapsed}
-        onLogout={logout}
-        className="text-[var(--shell-rail-muted)] hover:bg-white/10 hover:text-white active:bg-white/15 focus-visible:outline-white"
-      />
+      {!collapsed ? <OpsLiveIndicator className="px-1 text-kt-text-secondary" /> : null}
+      <AdminIdentity name={identity.data?.actor} roles={roles} collapsed={collapsed} testId="concierge-admin-identity" />
+      <AdminLogoutButton collapsed={collapsed} onLogout={logout} />
     </div>
   );
 }
@@ -135,7 +110,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const menuGroups = useMemo(() => buildMenu(groups), [groups]);
   const ops = currentOpsPage(pathname + "?" + search.toString(), groups);
   const activeHref = pickActiveNavHref(pathname === "/ops/x/jobs" ? "/jobs" : pathname, navItems.map((item) => item.href));
-  const activeGroup = navGroups.find((group) => group.items.some((item) => item.href === activeHref));
+  const activeGroup = menuGroups.find((group) => group.items.some((item) => item.id === activeHref));
+  const activeArea = activeGroup?.id === "home" ? HOME_AREA : activeGroup?.label;
   const route = adminRouteLayout(pathname);
 
   function finishLogout(source: "local" | "remote") {
@@ -182,7 +158,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <AdminShell
-      area={ops.group?.label ?? activeGroup?.label ?? "운영"}
+      area={ops.group?.label ?? activeArea ?? "운영"}
       title={ops.title ?? route.title}
       brand={({ collapsed }) => (
         <AdminBrandLink
@@ -192,7 +168,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           compact="tca"
           collapsed={collapsed}
           ariaLabel="Travel Concierge Admin UI"
-          className="text-[var(--shell-rail-text)] hover:bg-white/10 active:bg-white/15 focus-visible:outline-white"
         />
       )}
       railFooter={(slot) => <ShellFooter {...slot} logout={logout} />}
@@ -201,8 +176,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       mainId={MAIN_CONTENT_ID}
       labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기", menu: "주요 메뉴" }}
       className={cn("concierge-admin-shell", route.viewportLocked && "concierge-viewport-locked")}
-      railClassName="concierge-common-rail"
-      drawerClassName="concierge-common-drawer"
+      railTone="brand"
       mainClassName={route.viewportLocked ? "flex min-h-0 flex-1 flex-col p-0" : "px-4 py-5 lg:px-6 lg:py-6"}
       menu={
         <div className="concierge-common-menu">

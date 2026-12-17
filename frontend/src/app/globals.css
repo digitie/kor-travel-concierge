@@ -239,10 +239,6 @@
     --brand-foreground: var(--ktc-brand-foreground);
     --brand-ink: var(--ktc-brand-ink);
     --brand-hover: var(--ktc-brand-hover);
-    --shell-rail: var(--ktc-shell-rail);
-    --shell-rail-soft: var(--ktc-shell-rail-soft);
-    --shell-rail-text: var(--ktc-shell-rail-text);
-    --shell-rail-muted: var(--ktc-shell-rail-muted);
     --text-strong: var(--ktc-text-strong);
     --text-primary: var(--ktc-text-primary);
     --text-secondary: var(--ktc-text-secondary);
@@ -297,14 +293,6 @@
     --border: var(--line);
     --input: var(--control-line);
     --ring: var(--focus);
-    --sidebar: var(--shell-rail);
-    --sidebar-foreground: var(--shell-rail-text);
-    --sidebar-primary: var(--brand);
-    --sidebar-primary-foreground: var(--brand-foreground);
-    --sidebar-accent: var(--shell-rail-soft);
-    --sidebar-accent-foreground: var(--shell-rail-text);
-    --sidebar-border: color-mix(in srgb, var(--shell-rail-text) 16%, transparent);
-    --sidebar-ring: var(--brand);
   }
 
   body {
@@ -392,17 +380,11 @@
 }
 
 
-/* 공용 메뉴의 IA/aria를 재사용하며 기존 rail과 접힘 동작을 유지한다.
-   메뉴 링크는 공통 min-h-11(44px)을 따르고, 데스크톱(md 이상) rail만 기존 40px 밀도로 줄인다. */
-.concierge-common-menu [data-slot="app-menu-group-label"] { color: var(--shell-rail-muted); }
-@media (width >= 48rem) {
-  .concierge-common-menu [data-slot="app-menu-link"] { min-height: 2.5rem; }
-}
-
-/* 공통 컴포넌트(outline-kt-focus)의 포커스 색. 셸 밖으로 portal되는 대화상자·popover도 같은 색을 쓰도록
-   :root에 둔다. @kor-travel/tokens의 :root 정의가 layer 밖이라 이것도 layer 밖이어야 이긴다(값만, 상태 규칙 아님).
-   rail·drawer는 아래 셸 규칙이 흰색으로 덮는다. */
-:root { --kt-focus: var(--ktc-focus); }
+/* 공통 컴포넌트(outline-kt-focus)의 포커스 색과 브랜드 색. 셸 밖으로 portal되는 대화상자·popover·drawer도
+   같은 값을 쓰도록 :root에 둔다. @kor-travel/tokens의 :root 정의가 layer 밖이라 이것도 layer 밖이어야 이긴다.
+   공용 brand rail(`railTone="brand"`)은 --kt-brand의 색상(hue)에서 어두운 면을 만들므로 Concierge 보라를 넘긴다.
+   rail·drawer 안의 kt- 토큰은 공용 셸이 rail 값으로 다시 정의한다(앱이 직접 덮지 않는다, 공용 AC-7). */
+:root { --kt-focus: var(--ktc-focus); --kt-brand: var(--ktc-brand); }
 
 /* Common 셸의 구조/상호작용을 재사용하고 기존 Concierge 색상 토큰만 연결한다. */
 .concierge-admin-shell {
@@ -414,17 +396,6 @@
   --kt-border: var(--ktc-line);
   --kt-focus: var(--ktc-focus);
 }
-.concierge-common-rail,
-.concierge-common-drawer {
-  --kt-surface-card: var(--shell-rail);
-  --kt-surface-subtle: var(--shell-rail-soft);
-  --kt-text-primary: var(--shell-rail-text);
-  --kt-text-secondary: var(--shell-rail-muted);
-  --kt-icon: var(--shell-rail-muted);
-  --kt-border: color-mix(in srgb, var(--shell-rail-text) 16%, transparent);
-  --kt-focus: white;
-}
-
 /* 기존 문서 스크롤은 모바일에 유지하고 lg 이상에서만 본문 높이를 고정한다. */
 @media (min-width: 1024px) {
   .concierge-viewport-locked {

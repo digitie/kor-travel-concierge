@@ -128,7 +128,7 @@ test('본문 건너뛰기와 사이드바 접기 상태가 새로고침 뒤 유�
 });
 const pages = [
   ['/', '결과'], ['/collect', '수집'], ['/jobs', '작업'], ['/review', '검수'],
-  ['/settings', '설정'], ['/status', '상태'], ['/ops', '로그·요청 타임라인'], ['/api-test', 'API 테스트'],
+  ['/settings', '설정'], ['/status', '상태'], ['/ops', '로그·요청 타임라인'], ['/api-test', 'API 점검'],
 ] as const;
 for (const width of [320, 390, 768, 1440]) {
   test(`전체 메뉴의 반응형 UI와 현재 경로를 확인한다 ${width}`, async ({ page }, info) => {
@@ -160,12 +160,12 @@ test('모바일 좌측 drawer에서 링크를 활성화하면 닫히고 본문�
   await page.setViewportSize({width:390,height:844});await login(page,'/jobs');
   await page.getByRole('button',{name:'메뉴 열기',exact:true}).click();
   const drawer=page.getByRole('dialog',{name:'주요 메뉴'});
-  const link=drawer.getByRole('link',{name:'API 테스트',exact:true});
+  const link=drawer.getByRole('link',{name:'API 점검',exact:true});
   await link.focus();await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/api-test$/);await expect(drawer).toHaveCount(0);
   await expect(page.locator('#main-content')).toBeFocused();
   await page.getByRole('button',{name:'메뉴 열기',exact:true}).click();
-  await expect(drawer.getByRole('link',{name:'API 테스트',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(drawer.getByRole('link',{name:'API 점검',exact:true})).toHaveAttribute('aria-current','page');
 });
 
 test('모바일 메뉴를 닫자마자 데스크톱으로 전환해도 운영 본문에 접근할 수 있다', async ({ page }) => {
