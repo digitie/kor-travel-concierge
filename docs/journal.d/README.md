@@ -3,7 +3,7 @@
 ## 작업을 이어받을 때
 
 [재개 문서](../resume.md)에서 마지막 정리 시점의 상태를 확인한다.
-`python3 scripts/assemble_fragments.py --print journal`로 아직 합치지 않은 기록을 읽고,
+`python3 ../kor-travel-common/tools/fragments.py print journal`로 아직 합치지 않은 기록을 읽고,
 세 건보다 적으면 [기존 일지](../journal.md) 상단까지 읽는다.
 미커밋 조각이 먼저 나오고 그 뒤로 현재 브랜치에 병합된 순서의 역순으로 나온다.
 같은 작업의 더 최근 기록에 `- 다음:`이 있으면 그 내용을 우선한다.
@@ -18,8 +18,8 @@
   전환 전에 연 PR은 기존 일지에 추가한 부분만 자기 조각으로 옮긴다.
 - `docs/resume.md`는 접기 PR과 소유자의 우선순위 변경 때만 갱신한다.
   백로그 상태가 바뀔 때만 [작업 목록](../tasks.md)의 해당 항목을 수정한다.
-- `python3 scripts/assemble_fragments.py --check`로 형식을 확인한다.
-  커밋 뒤 `--check --base origin/main`으로 PR 변경 범위까지 검사한다.
+- `python3 ../kor-travel-common/tools/fragments.py check`로 형식을 확인한다.
+  커밋 뒤 `policy --base origin/main`으로 PR 변경 범위까지 검사한다.
 
 ```markdown
 ## 2026-12-13 — 작업 제목
@@ -32,8 +32,8 @@
 
 1. 전체 이력이 있는 저장소에서 `git fetch origin main` 후
    `git switch -c codex/fold-journal-YYYYMMDD origin/main`으로 전용 브랜치를 만든다.
-2. `python3 scripts/assemble_fragments.py --print journal`로 순서와 후속 작업을 확인한다.
-3. 깨끗한 상태에서 `python3 scripts/assemble_fragments.py --apply`를 실행한다.
+2. `python3 ../kor-travel-common/tools/fragments.py print journal`로 순서와 후속 작업을 확인한다.
+3. 깨끗한 상태에서 `python3 ../kor-travel-common/tools/fragments.py apply`를 실행한다.
    조각을 일지 앞에 합치고 해당 파일만 지운다. 이 안내는 남는다.
 4. 후속 작업을 검토해 재개 문서의 현재 상태와 다음 한 작업을 갱신한다.
    일지, 삭제한 조각, 재개 문서만 커밋한다. 접기 자체의 조각은 만들지 않는다.

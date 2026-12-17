@@ -13,7 +13,7 @@ from ktc.services import crawl_run_service as service
 from sqlalchemy.exc import OperationalError
 
 from dagster import DagsterInstance, DagsterRunStatus, Failure, build_sensor_context
-from scheduler import worker
+from ktc.jobs import execution
 
 
 def db_error(code):
@@ -197,7 +197,7 @@ async def test_deterministic_claim_error_fails_row_once(
     session.add(SchedulerControl(id=1, backend="dagster", generation=1))
     await session.commit()
     row = await service.create_run(session, job_type="harvest", source="web")
-    monkeypatch.setattr(worker, "_worker_memory_mb", lambda: 0)
+    monkeypatch.setattr(execution, "worker_memory_mb", lambda: 0)
 
     async def broken_claim(*args, **kwargs):
         raise db_error("42703")
@@ -226,7 +226,7 @@ async def test_transient_claim_error_keeps_row_pending(
     session.add(SchedulerControl(id=1, backend="dagster", generation=1))
     await session.commit()
     row = await service.create_run(session, job_type="harvest", source="web")
-    monkeypatch.setattr(worker, "_worker_memory_mb", lambda: 0)
+    monkeypatch.setattr(execution, "worker_memory_mb", lambda: 0)
 
     async def busy_claim(*args, **kwargs):
         raise db_error("55P03")
@@ -255,7 +255,7 @@ async def test_unclassified_claim_error_is_not_treated_as_deterministic(
     session.add(SchedulerControl(id=1, backend="dagster", generation=1))
     await session.commit()
     row = await service.create_run(session, job_type="harvest", source="web")
-    monkeypatch.setattr(worker, "_worker_memory_mb", lambda: 0)
+    monkeypatch.setattr(execution, "worker_memory_mb", lambda: 0)
 
     async def dns_blip(*args, **kwargs):
         raise socket.gaierror(-3, "Temporary failure in name resolution")
@@ -380,3 +380,20 @@ def test_geo_transient_http_classification():
     )
     assert not is_transient_http_error(bad)
     assert not is_transient_http_error(ValueError("geo 버전 응답 형식 오류"))
+
+
+async def test_memory_high_water_fails_before_claim_without_touching_database(monkeypatch):
+    # claim 전에 판정한다. DB를 열었다면 object()는 session factory로 호출할 수 없어 다른 오류가 난다.
+    monkeypatch.setattr(execution, "worker_memory_mb", lambda: 1_000_000)
+    with pytest.raises(Failure, match="메모리 high-water") as caught:
+        await rt.execute_claimed(
+            object(),
+            row_id=1,
+            lane="batch",
+            retry=0,
+            attempt=0,
+            generation=1,
+            native_id="native-mem",
+            instance=None,
+        )
+    assert caught.value.allow_retries is False

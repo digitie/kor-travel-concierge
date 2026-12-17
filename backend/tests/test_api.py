@@ -656,7 +656,7 @@ async def test_stop_pending_and_running_response_contract(client, session):
     from sqlalchemy import select
 
     from ktc.models import AuditLog, CrawlRun, RunState
-    from ktc.services import crawl_run_service
+    from tests.crawl_harness import claim_pending
 
     pending_response = await client.post(
         "/api/v1/harvest", json={"query": "대기 취소", "max_videos": 1}
@@ -670,7 +670,7 @@ async def test_stop_pending_and_running_response_contract(client, session):
         "/api/v1/harvest", json={"query": "실행 중지", "max_videos": 1}
     )
     running_id = int(running_response.json()["job_id"])
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
     assert claimed.id == running_id
 
     running_stop = await client.post(f"/api/v1/runs/{running_id}/stop")

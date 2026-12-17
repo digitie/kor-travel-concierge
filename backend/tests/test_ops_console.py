@@ -17,6 +17,7 @@ import httpx
 import pytest
 import requests
 from httpx import ASGITransport, AsyncClient
+from kortravelcommon.ops.calllog import AsyncCallLogTransport
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -169,7 +170,7 @@ def test_http_client_disabled_is_plain(monkeypatch, collector):
         ops_console, "get_settings", lambda: _settings(KTC_OPS_TELEMETRY_ENABLED=False)
     )
     client = ops_console.http_client(timeout=5)
-    assert not isinstance(client._transport, ops_console.CallLogTransport)
+    assert not isinstance(client._transport, AsyncCallLogTransport)
 
 
 def test_http_client_moves_transport_kwargs(monkeypatch, collector):
@@ -177,7 +178,7 @@ def test_http_client_moves_transport_kwargs(monkeypatch, collector):
     client = ops_console.http_client(
         timeout=5, limits=httpx.Limits(max_connections=1, max_keepalive_connections=1)
     )
-    assert isinstance(client._transport, ops_console.CallLogTransport)
+    assert isinstance(client._transport, AsyncCallLogTransport)
     assert isinstance(client._transport._inner, httpx.AsyncHTTPTransport)
 
 
@@ -287,7 +288,7 @@ def test_http_client_wraps_proxy_mounts(monkeypatch, collector):
     client = ops_console.http_client(timeout=5)
     assert client._mounts, "환경 proxy mount가 그대로 있어야 한다"
     assert all(
-        t is None or isinstance(t, ops_console.CallLogTransport) for t in client._mounts.values()
+        t is None or isinstance(t, AsyncCallLogTransport) for t in client._mounts.values()
     )
 
 

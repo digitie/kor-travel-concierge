@@ -1,7 +1,7 @@
 """애플리케이션 설정 로더.
 
 `.env.example`에 정의된 모든 환경 변수를 단일 `Settings` 객체로 모아서
-백엔드 API, ETL, MCP, scheduler가 동일한 이름으로 참조하도록 한다.
+백엔드 API, ETL, MCP, Dagster code location이 동일한 이름으로 참조하도록 한다.
 (`docs/tasks.md` T-003: `.env.example`과 실제 실행 코드의 환경 변수 이름 동기화)
 
 API 키 등 민감 값은 절대 로그에 평문으로 남기지 않는다. `masked()` 헬퍼로
@@ -204,7 +204,7 @@ class Settings(BaseSettings):
     LLM_TRANSCRIPT_CORRECTION_TIMEOUT_SECONDS: int = 240
 
     # --- Gemini API 키 전역 rate limit (gemini-2.5-flash 기준 가정값). DeepSeek는 별도 쿼터라
-    # 이 한도에 잡히지 않는다. 키 전역(API+scheduler) 공유를 위해 DB 카운터로 강제한다(순차). ---
+    # 이 한도에 잡히지 않는다. 키 전역(API+Dagster 실행자) 공유를 위해 DB 카운터로 강제한다(순차). ---
     GEMINI_RATE_RPM: int = 10  # 분당 요청 수
     GEMINI_RATE_RPD: int = 1500  # 일일 요청 수(PT 자정 리셋)
     GEMINI_RATE_TPM: int = 250_000  # 분당 토큰 수(입력+출력 추정)
@@ -324,12 +324,11 @@ class Settings(BaseSettings):
     MCP_PORT: int = 12402
     MCP_STREAMABLE_HTTP_PATH: str = "/mcp"
 
-    # --- 4. 스케줄러 및 동시성 ---
+    # --- 4. 스케줄러(Dagster 실행자) 및 동시성 ---
+    # false면 Dagster sensor(발화·유지보수)가 run을 띄우지 않는다(kill switch).
     SCHEDULER_ENABLED: bool = True
-    # 컨테이너 2GiB 한도 이전에 신규 claim을 보류하고 진행 중 작업을 정리한다.
+    # 컨테이너 2GiB 한도 이전에 신규 claim을 보류한다(Dagster run은 Failure로 끝나고 발화 예산을 쓴다).
     SCHEDULER_MEMORY_HIGH_WATER_MB: int = Field(default=1536, ge=128)
-    # Docker stop 180초 안에 진행 중 LLM HTTP(기본 최대 120초) 정리 시간을 확보한다.
-    SCHEDULER_SHUTDOWN_GRACE_SECONDS: int = Field(default=20, ge=0, le=60)
     # 모델 전사는 별도 프로세스에서 메모리·실행 시간을 제한한다.
     WHISPER_MAX_MEMORY_MB: int = Field(default=1024, ge=128)
     WHISPER_TIMEOUT_SECONDS: int = Field(default=1800, ge=1)
@@ -337,13 +336,9 @@ class Settings(BaseSettings):
     # 자막 캡션 병렬 fetch(T-172) semaphore 크기. yt-dlp 동시 다연발로 인한 YouTube IP
     # 스로틀/봇 탐지 위험을 낮추기 위해 3으로 둔다(whisper는 별도 동시성 1 고정).
     CRAWL_MAX_CONCURRENT_VIDEOS: int = 3
-    SCHEDULER_POLL_INTERVAL_SECONDS: int = 5
     SCHEDULER_HEARTBEAT_INTERVAL_SECONDS: int = 30
     SCHEDULER_STALE_THRESHOLD_SECONDS: int = 300
     SCHEDULER_MAX_RETRIES: int = 3
-    SCHEDULER_JOBSTORE_ENABLED: bool = True
-    SCHEDULER_JOBSTORE_URL: str = ""
-    SCHEDULER_JOBSTORE_TABLE: str = "apscheduler_jobs"
     SOURCE_SCAN_ENABLED: bool = True
     SOURCE_SCAN_INTERVAL_SECONDS: int = 300
     SOURCE_SCAN_BATCH_SIZE: int = 20

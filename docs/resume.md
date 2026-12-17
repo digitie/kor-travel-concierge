@@ -1,7 +1,7 @@
 # 작업 재개
 
 2026-12-13 기준이다. 이후 변경은 [일지 읽는 법](journal.d/README.md)에 따라
-`python3 scripts/assemble_fragments.py --print journal`의 최신 기록과 `- 다음:`을 먼저 대조한다.
+`python3 ../kor-travel-common/tools/fragments.py print journal`의 최신 기록과 `- 다음:`을 먼저 대조한다.
 
 ## 현재 상태
 

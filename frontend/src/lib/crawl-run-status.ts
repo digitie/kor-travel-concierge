@@ -28,7 +28,11 @@ export const crawlRunStatusRegistry = createOpsStatusRegistry({
   },
   log_level: { SUCCESS: { label: "성공", tone: "success" } },
   // 저장소 health 검사가 실패로 답한 경우(장애). 응답이 없을 때의 "확인 불가"와 구분한다.
-  source: { down: { label: "오류", tone: "destructive" } },
+  // 설정으로 끈 저장소(RUSTFS_ENABLED=false)는 검사하지 않으므로 장애가 아니라 "꺼짐"이다(Common `delivery.disabled`와 같은 표기).
+  source: {
+    down: { label: "오류", tone: "destructive" },
+    disabled: { label: "꺼짐", tone: "neutral" },
+  },
 });
 
 const RUN_STATE_KEYS: Readonly<Record<string, string>> = {
@@ -72,11 +76,25 @@ export function crawlLogLevel(level: string): OpsStatusEntry {
   return crawlRunStatusRegistry.get("log_level", level.trim().toUpperCase());
 }
 
-/** RustFS health → `source` 값. 검사 실패(ok=false)는 장애, 응답 자체가 없으면 확인 불가다. */
-export function storageHealthStatus(
-  health: { ok: boolean } | null | undefined,
-): OpsStatusEntry {
-  const key = !health ? "unavailable" : health.ok ? "ok" : "down";
+/** RustFS 상태 응답(`/storage/rustfs`·지표 `storage`) 중 판정에 쓰는 부분. */
+export type StorageHealthInput = {
+  enabled?: boolean | null;
+  health?: { ok: boolean } | null;
+};
+
+/**
+ * RustFS 상태 → `source` 값. 설정으로 끈 저장소는 꺼짐, 검사 실패(ok=false)는 장애,
+ * 응답 자체가 없으면 확인 불가다. 백엔드는 꺼진 저장소에도 `health.ok=false`를 주므로 `enabled`를 먼저 본다.
+ */
+export function storageHealthStatus(storage: StorageHealthInput | null | undefined): OpsStatusEntry {
+  const key =
+    storage?.enabled === false
+      ? "disabled"
+      : !storage?.health
+        ? "unavailable"
+        : storage.health.ok
+          ? "ok"
+          : "down";
   return crawlRunStatusRegistry.get("source", key);
 }
 

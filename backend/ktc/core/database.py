@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
+from kortravelcommon.pg_advisory import xact_advisory_lock
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -46,9 +47,7 @@ async def ensure_candidate_place_revision_triggers(
     DB는 `create_all`로 테이블을 만들기 때문에, 그 뒤 이 helper를 실행해야 실제 실행과
     테스트에서도 모든 candidate/place UPDATE가 DB 소유 revision을 정확히 1 올린다.
     """
-    await connection.exec_driver_sql(
-        f"SELECT pg_advisory_xact_lock({DATABASE_BOOTSTRAP_ADVISORY_LOCK_ID})"
-    )
+    await xact_advisory_lock(connection, DATABASE_BOOTSTRAP_ADVISORY_LOCK_ID)
     candidate_revision_exists = bool(
         (
             await connection.exec_driver_sql(
@@ -163,9 +162,7 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         # backend와 MCP가 같은 빈 local DB에서 동시에 기동해 create_all/trigger DDL을
         # 경합하지 않도록 bootstrap 전체를 transaction advisory lock으로 직렬화한다.
-        await conn.exec_driver_sql(
-            f"SELECT pg_advisory_xact_lock({DATABASE_BOOTSTRAP_ADVISORY_LOCK_ID})"
-        )
+        await xact_advisory_lock(conn, DATABASE_BOOTSTRAP_ADVISORY_LOCK_ID)
         await ensure_postgis_extension(conn)
         if settings.is_local_env:
             await conn.run_sync(Base.metadata.create_all)

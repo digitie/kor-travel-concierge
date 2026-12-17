@@ -27,7 +27,9 @@ metadata UNKNOWN에서는 owner를 보존하며 cursor는 다음 행으로 진�
    shared metadata schema는 Manager의 정식 storage migrate one-shot으로 준비한다.
 3. Manager의 `conc` 기본 target은 code server를 포함한다. code image와 공유 instance/workspace를 함께 반영한다.
    옛 APScheduler 실행 서비스(`kor-travel-concierge-scheduler`, `legacy-scheduler` profile)는 2026-11-02
-   Manager #578에서 compose·registry에서 지웠다 — 운영에는 Dagster 밖의 실행자가 없다.
+   Manager #578에서 compose·registry에서 지웠다 — 운영에는 Dagster 밖의 실행자가 없다. 앱 코드(`scheduler/`,
+   `ktc.cli scheduler`)도 2026-12-17에 지웠다. 그 뒤 이미지로 배포하기 전에는 owner 없는 running 행이 0건인지 확인한다
+   (`docs/tasks.md` T-340 — Dagster 회수는 `orchestrator_run_id IS NOT NULL` 행만 다룬다).
 4. Dagster code server의 shared instance 환경에서 CLI를 실행한다(API/MCP target에는 SDK가 없다).
    `python -m ktc.cli scheduler-backend`로 현재 backend/generation을 확인한다.
    같은 설정으로 `python -m ktc.cli scheduler-backend --activate dagster --expected-generation <현재 세대>`를 실행한다.
@@ -90,7 +92,7 @@ pidfd Python wrapper가 없는 Linux 빌드에서는 libc wrapper를 사용하�
 
 ## 재현 검증
 
-개발 회귀 환경은 backend/etl/scheduler 및 `dagster/requirements.txt`를 함께 설치한다. API/MCP 배포 target에는 Dagster SDK를 설치하지 않는다.
+개발 회귀 환경은 backend/etl/mcp 및 `dagster/requirements.txt`를 함께 설치한다(옛 `scheduler/requirements.txt`는 2026-12-17 퇴역으로 없다). API/MCP 배포 target에는 Dagster SDK를 설치하지 않는다.
 
 - `PYTHONPATH=backend:. KTC_TEST_PG_DSN=<격리 PostGIS DSN> python -m pytest backend/tests`.
 - `frontend`에서 `npm ci`, `npm run type-check`, `npm run lint`, `npm test`, `npm run build`.

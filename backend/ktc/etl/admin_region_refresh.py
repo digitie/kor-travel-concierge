@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 
 import httpx
+from kortravelcommon.provider_errors import is_transient
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -53,12 +54,9 @@ class RefreshError(RuntimeError):
 
 
 def is_transient_http_error(error: BaseException) -> bool:
-    if isinstance(error, httpx.TransportError):
-        return True
-    if isinstance(error, httpx.HTTPStatusError):
-        status = error.response.status_code
-        return status == 429 or status >= 500
-    return False
+    """Common provider 실패 판정(`provider_errors.is_transient`): 408·425·429·500·502·503·504와
+    httpx 전송 예외·timeout만 일시 오류다(501·505 등 목록 밖 5xx는 다시 해도 같다)."""
+    return is_transient(error)
 
 
 def stale_condition(token: str):

@@ -7,10 +7,11 @@ import type {
 } from "@tanstack/react-query";
 
 import { FilterBar, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
+import { RefreshButton } from "@kor-travel/ui/refresh-button";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ListChecksIcon, RefreshCwIcon } from "lucide-react";
+import { ListChecksIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -122,10 +123,7 @@ export function JobsDashboard() {
         <p className="text-[13px] text-text-secondary">
           진행 중·대기 작업과 종료된 작업 이력을 한 곳에서 관리합니다.
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={refresh}>
-          <RefreshCwIcon data-icon="inline-start" />
-          새로고침
-        </Button>
+        <RefreshButton onClick={refresh} />
       </div>
 
       {feedback ? <RunActionFeedbackNotice feedback={feedback} /> : null}

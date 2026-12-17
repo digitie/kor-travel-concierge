@@ -1,0 +1,87 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const auth = vi.hoisted(() => ({
+  requestSessionStatus: vi.fn(async () => "valid"),
+  adminUsernameFromEnv: () => "unit-admin",
+}));
+vi.mock("@/lib/auth", () => auth);
+
+import { GET, POST } from "./route";
+
+const backend = "http://backend.example.test:8000";
+const context = (path: string[]) => ({ params: Promise.resolve({ path }) });
+
+beforeEach(() => {
+  vi.stubEnv("BACKEND_ORIGIN", backend);
+  vi.stubEnv("BACKEND_API_KEY", "unit-api-key");
+  vi.stubEnv("KTC_ADMIN_PROXY_SECRET", "unit-proxy-secret");
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it("내부 /api/v1/ 경로로 보내고 브라우저 요청 ID·위조 헤더 대신 서버 값을 붙인다", async () => {
+  const send = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>()
+    .mockResolvedValue(new Response("{}", { status: 200, headers: { "content-type": "application/json", "x-request-id": "srv" } }));
+  vi.stubGlobal("fetch", send);
+  const browserId = "browser-supplied-request-id";
+  const response = await GET(new NextRequest("http://localhost/api/v1/destinations/7?limit=2", {
+    headers: {
+      "X-Request-ID": browserId, "X-KTC-Actor": "forged", "X-KTC-Admin-Proxy-Secret": "forged",
+      "X-API-Key": "forged", Cookie: "ktc_ui_session=unit", Accept: "application/json",
+    },
+  }), context(["destinations", "7"]));
+  expect(response.status).toBe(200);
+  const [url, init] = send.mock.calls[0]!;
+  expect(String(url)).toBe(`${backend}/api/v1/destinations/7?limit=2`);
+  const headers = new Headers(init.headers);
+  expect(headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  expect(headers.get("x-request-id")).not.toBe(browserId);
+  expect(headers.get("x-ktc-actor")).toBe("unit-admin");
+  expect(headers.get("x-ktc-admin-proxy-secret")).toBe("unit-proxy-secret");
+  expect(headers.get("x-api-key")).toBe("unit-api-key");
+  expect(headers.has("cookie")).toBe(false);
+  expect(headers.get("accept")).toBe("application/json");
+  expect(init.redirect).toBe("manual");
+});
+
+it("프록시 비밀이 없으면 행위자 헤더를 붙이지 않는다", async () => {
+  vi.stubEnv("KTC_ADMIN_PROXY_SECRET", "");
+  vi.stubEnv("BACKEND_API_KEY", "");
+  const send = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  await GET(new NextRequest("http://localhost/api/v1/settings"), context(["settings"]));
+  const headers = new Headers(send.mock.calls[0]![1].headers);
+  expect(headers.has("x-ktc-actor")).toBe(false);
+  expect(headers.has("x-ktc-admin-proxy-secret")).toBe(false);
+  expect(headers.has("x-api-key")).toBe(false);
+});
+
+it("Dagster 원본 링크(Link)와 생성 응답 Location을 브라우저 경로로 전달한다", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", {
+    status: 201,
+    headers: { link: '<https://dagster.example.test/runs/1>; rel="alternate"', location: `${backend}/api/v1/runs/9`, "set-cookie": "x=1" },
+  })));
+  const response = await POST(new NextRequest("http://localhost/api/v1/runs", { method: "POST", body: "{}" }), context(["runs"]));
+  expect(response.status).toBe(201);
+  expect(response.headers.get("link")).toBe('<https://dagster.example.test/runs/1>; rel="alternate"');
+  expect(response.headers.get("location")).toBe("/api/v1/runs/9");
+  expect(response.headers.get("set-cookie")).toBeNull();
+});
+
+it("경로 탈출 segment는 내부 API로 보내지 않는다", async () => {
+  const send = vi.fn(); vi.stubGlobal("fetch", send);
+  const response = await GET(new NextRequest("http://localhost/api/v1/x"), context(["..", "admin"]));
+  expect(response.status).toBe(400);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("브라우저가 끊은 요청은 499로 흡수한다", async () => {
+  const controller = new AbortController();
+  vi.stubGlobal("fetch", vi.fn((_url: URL, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+  })));
+  const pending = GET(new NextRequest("http://localhost/api/v1/search", { signal: controller.signal }), context(["search"]));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  controller.abort();
+  expect((await pending).status).toBe(499);
+});

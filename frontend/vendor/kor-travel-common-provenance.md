@@ -1,3 +1,16 @@
+# Common 임시 통합 브랜치 pin (commonize 2단계, 릴리스 아님)
+
+- **임시 pin이다.** common 릴리스가 나오면 릴리스 커밋·버전으로 다시 pin한다.
+- 통합 커밋 8b0797fe765762623ac8b14041634a75d29638a1 (`claude/commonize-integration`, 기준 origin/main f3342f84d6a68a74c3b7f043539b74d2a221caf6)
+- 합친 common PR: #228 #229 #231 #232 #235 #236 #239 #243 #249
+- 버전 문자열은 발행된 1.4.0과 같고 integrity(sha512)로만 구분된다. 설치할 때 npm cache가 옛 1.4.0을 쓰지 않게 새 `--cache`를 쓴다.
+- 중앙 원장(`frontend-artifacts.json`)은 아직 발행된 1.4.0 integrity를 가리키므로 프런트 정책 CI의 원장 대조는 이 pin에서 불일치가 예상된다.
+- kor-travel-tokens-1.4.0.tgz SHA-256 fdc68b6a080479cd86452cf66c945d6f4a8250a1be07956a01f284ee446f409c
+- kor-travel-ui-1.4.0.tgz SHA-256 6491caef1dc8f724ec876fd66a12be645c94f1f3104f0cf8f1411a1d4a4763ce
+- kor-travel-toast-1.4.0.tgz SHA-256 8701d17c85939c6b2cc7e3719983b765a5d6b7f71bf0e2e410e854e1d1c6fcfe
+
+## 이전 적용 기록
+
 # Common 1.4.0 프런트 전환 · Python 1.6.0
 
 - 프런트 제작 커밋 da4e37ac580bafdf89514d05074ffb501c4d8f6b (GitHub 릴리스 `ui-v1.4.0`·`tokens-v1.4.0`·`toast-v1.4.0`)

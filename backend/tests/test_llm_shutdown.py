@@ -27,7 +27,7 @@ async def test_cancel_stops_http_retry_and_joins_thread(
             assert release.wait(5)
         return SimpleNamespace(status_code=503, json=lambda: {})
 
-    monkeypatch.setattr(client.requests, "post", post)
+    monkeypatch.setattr(gemini_client.requests, "post", post)
     kwargs = dict(
         api_key="test-placeholder",
         model="test",

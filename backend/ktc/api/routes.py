@@ -2,7 +2,7 @@
 
 `docs/architecture.md` 3.1의 웹 UX 계약을 노출한다. 장시간 작업은 직접 수행하지
 않고 `crawl_runs` 작업만 생성한 뒤 `job_id`를 즉시 반환한다(ADR-13).
-실제 ETL 실행은 scheduler 단일 실행자가 담당한다.
+실제 ETL 실행은 Dagster code location(`ktc.dagster.definitions`)이 claim해 담당한다.
 """
 
 from __future__ import annotations
@@ -548,7 +548,7 @@ async def trigger_poi_batch(
     """미처리(discovered) 영상을 묶음(≤10) POI 작업으로 등록한다(수동, job 단위).
 
     POI 추출은 묶음 단위라 개별 영상이 아닌 job 단위로만 실행한다. 각 묶음이 하나의
-    `poi_batch` 작업이 되어 scheduler가 순차 처리한다(자막 교정→배치 추출→지오코딩).
+    `poi_batch` 작업이 되어 Dagster 실행자가 순차 처리한다(자막 교정→배치 추출→지오코딩).
     """
     rows = await session.execute(
         select(YoutubeVideo.video_id)

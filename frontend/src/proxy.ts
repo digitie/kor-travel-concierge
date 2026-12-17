@@ -9,8 +9,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // 세션 판정은 `@kor-travel/ui/admin-session`(lib/auth.ts 설정)이 한다. 설정 누락(misconfigured)과 상태 저장소
+  // 장애(unavailable)는 로그인 이동 없이 503으로 재시도하게 한다(쿠키를 지우지 않는다).
   const session = await requestSessionStatus(request);
-  if (session === "unavailable") {
+  if (session === "unavailable" || session === "misconfigured") {
     return NextResponse.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { "Retry-After": "1" } });
   }
   if (session === "valid") {

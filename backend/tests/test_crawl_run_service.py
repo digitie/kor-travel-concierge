@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -15,9 +14,9 @@ from ktc.models import (
     CrawlRun,
     RunAttention,
     RunState,
-    utcnow,
 )
 from ktc.services import crawl_run_service as svc
+from tests.crawl_harness import claim_pending
 
 
 async def test_create_and_get_run(session):
@@ -41,46 +40,6 @@ async def test_create_and_get_run(session):
     assert fetched.target_id == "제주도 맛집"
 
 
-async def test_claim_next_pending_fifo(session):
-    first = await svc.create_run(session, job_type="harvest", source="web")
-    second = await svc.create_run(session, job_type="harvest", source="mcp")
-
-    claimed = await svc.claim_next_pending(session)
-    assert claimed is not None
-    assert claimed.id == first.id
-    assert claimed.state == RunState.RUNNING
-    assert claimed.started_at is not None
-    assert claimed.heartbeat_at is not None
-    assert claimed.current_message == "작업 실행자가 작업을 시작했습니다."
-
-    # 두 번째 claim은 아직 pending인 second를 가져온다.
-    claimed2 = await svc.claim_next_pending(session)
-    assert claimed2 is not None
-    assert claimed2.id == second.id
-
-
-async def test_claim_returns_none_when_empty(session):
-    assert await svc.claim_next_pending(session) is None
-
-
-async def test_claim_next_pending_allows_single_parallel_claim(session_factory):
-    async with session_factory() as session:
-        run = await svc.create_run(session, job_type="harvest", source="web")
-
-    async def claim_one():
-        async with session_factory() as claim_session:
-            return await svc.claim_next_pending(claim_session)
-
-    first, second = await asyncio.gather(claim_one(), claim_one())
-
-    claimed = [item for item in (first, second) if item is not None]
-    assert len(claimed) == 1
-    assert claimed[0].id == run.id
-    async with session_factory() as verify_session:
-        refreshed = await svc.get_run(verify_session, run.id)
-        assert refreshed.state == RunState.RUNNING
-
-
 async def test_stop_run_and_pending_claim_are_atomic(session_factory):
     async with session_factory() as session:
         run = await svc.create_run(session, job_type="harvest", source="web")
@@ -91,7 +50,7 @@ async def test_stop_run_and_pending_claim_are_atomic(session_factory):
 
     async def claim_one():
         async with session_factory() as claim_session:
-            return await svc.claim_next_pending(claim_session)
+            return await claim_pending(claim_session)
 
     stopped, claimed = await asyncio.gather(stop_one(), claim_one())
 
@@ -114,7 +73,7 @@ async def test_stop_run_and_pending_claim_are_atomic(session_factory):
 async def test_stop_running_response_snapshot_survives_worker_completion(session_factory):
     async with session_factory() as session:
         run = await svc.create_run(session, job_type="harvest", source="web")
-        await svc.claim_next_pending(session)
+        await claim_pending(session)
         transition = await svc.stop_run(session, run.id)
 
     assert transition is not None
@@ -197,7 +156,7 @@ async def test_delete_run_rejects_payload_dependent_child(session):
 
 async def test_heartbeat_and_done(session):
     run = await svc.create_run(session, job_type="harvest", source="web")
-    await svc.claim_next_pending(session)
+    await claim_pending(session)
 
     await svc.heartbeat(session, run.id, progress=0.5)
     refreshed = await svc.get_run(session, run.id)
@@ -231,39 +190,6 @@ async def test_mark_failed(session):
     assert failed.state == RunState.FAILED
     assert failed.last_error == "boom"
     assert "작업이 실패했습니다" in failed.current_message
-
-
-async def test_requeue_stale_requeues_when_retries_left(session):
-    run = await svc.create_run(session, job_type="harvest", source="web")
-    await svc.claim_next_pending(session)
-    # heartbeat를 과거로 강제 이동
-    run_db = await svc.get_run(session, run.id)
-    run_db.heartbeat_at = utcnow() - timedelta(seconds=600)
-    await session.commit()
-
-    count = await svc.requeue_stale(session, threshold_seconds=300)
-    assert count == 1
-    requeued = await svc.get_run(session, run.id)
-    assert requeued.state == RunState.PENDING
-    assert requeued.retry_count == 1
-    assert requeued.started_at is None
-    assert requeued.heartbeat_at is None
-    assert "재시도 대기열" in requeued.current_message
-
-
-async def test_requeue_stale_isolates_when_retries_exhausted(session):
-    run = await svc.create_run(session, job_type="harvest", source="web")
-    await svc.claim_next_pending(session)
-    run_db = await svc.get_run(session, run.id)
-    run_db.retry_count = 3
-    run_db.heartbeat_at = utcnow() - timedelta(seconds=600)
-    await session.commit()
-
-    count = await svc.requeue_stale(session, threshold_seconds=300, max_retries=3)
-    assert count == 1
-    failed = await svc.get_run(session, run.id)
-    assert failed.state == RunState.FAILED
-    assert "max retries" in (failed.last_error or "")
 
 
 async def test_list_runs_filter_by_state(session):
@@ -502,20 +428,6 @@ async def test_mark_failed_opens_attention(session):
     assert failed.attention == RunAttention.OPEN
 
 
-async def test_requeue_stale_isolation_opens_attention(session):
-    run = await svc.create_run(session, job_type="harvest", source="web")
-    await svc.claim_next_pending(session)
-    run_db = await svc.get_run(session, run.id)
-    run_db.retry_count = 3
-    run_db.heartbeat_at = utcnow() - timedelta(seconds=600)
-    await session.commit()
-
-    await svc.requeue_stale(session, threshold_seconds=300, max_retries=3)
-    failed = await svc.get_run(session, run.id)
-    assert failed.state == RunState.FAILED
-    assert failed.attention == RunAttention.OPEN
-
-
 async def test_create_restart_run_requires_terminal(session):
     run = await svc.create_run(session, job_type="harvest", source="web")
 
@@ -687,7 +599,7 @@ async def test_acknowledge_attention_transitions(session):
 
 
 # ---------------------------------------------------------------------------
-# T-163: 워커 레인 분리 (대화형/배치 claim 격리·lane 전파)
+# T-163: 워커 레인 분리 (lane 기본값·restart lane 전파)
 # ---------------------------------------------------------------------------
 
 
@@ -701,67 +613,6 @@ async def test_create_run_accepts_interactive_lane(session):
         session, job_type="poi_batch", source="web", lane=LANE_INTERACTIVE
     )
     assert run.lane == LANE_INTERACTIVE
-
-
-async def test_claim_lane_isolation_interactive_not_blocked_by_batch(session):
-    """더 오래된 batch pending이 있어도 interactive claim은 interactive를 가져온다."""
-    batch = await svc.create_run(
-        session, job_type="harvest", source="web", lane=LANE_BATCH
-    )
-    interactive = await svc.create_run(
-        session, job_type="poi_batch", source="web", lane=LANE_INTERACTIVE
-    )
-    assert batch.id < interactive.id  # batch가 FIFO상 먼저다
-
-    claimed = await svc.claim_next_pending(session, lane=LANE_INTERACTIVE)
-    assert claimed is not None
-    assert claimed.id == interactive.id
-    assert claimed.lane == LANE_INTERACTIVE
-    assert claimed.state == RunState.RUNNING
-
-    # batch 레인 claim은 남은 batch를 가져온다.
-    claimed_batch = await svc.claim_next_pending(session, lane=LANE_BATCH)
-    assert claimed_batch is not None
-    assert claimed_batch.id == batch.id
-
-
-async def test_claim_batch_lane_skips_interactive(session):
-    """batch 워커는 interactive pending을 집지 않는다(반대 격리)."""
-    interactive = await svc.create_run(
-        session, job_type="poi_batch", source="web", lane=LANE_INTERACTIVE
-    )
-    claimed = await svc.claim_next_pending(session, lane=LANE_BATCH)
-    assert claimed is None  # interactive만 있으므로 batch 레인은 빈손
-
-    # interactive 레인은 정상 claim.
-    claimed_interactive = await svc.claim_next_pending(session, lane=LANE_INTERACTIVE)
-    assert claimed_interactive is not None
-    assert claimed_interactive.id == interactive.id
-
-
-async def test_claim_interactive_not_starved_by_batch_backlog(session):
-    """배치 백로그가 쌓여 있어도 대화형 작업은 즉시 claim된다(공정성)."""
-    for _ in range(5):
-        await svc.create_run(session, job_type="harvest", source="web", lane=LANE_BATCH)
-    interactive = await svc.create_run(
-        session, job_type="deep_research", source="web", lane=LANE_INTERACTIVE
-    )
-    claimed = await svc.claim_next_pending(session, lane=LANE_INTERACTIVE)
-    assert claimed is not None
-    assert claimed.id == interactive.id
-
-
-async def test_claim_lane_none_is_fifo_across_lanes(session):
-    """lane 미지정 claim은 레인 무관 FIFO를 유지한다(하위호환)."""
-    batch = await svc.create_run(
-        session, job_type="harvest", source="web", lane=LANE_BATCH
-    )
-    await svc.create_run(
-        session, job_type="poi_batch", source="web", lane=LANE_INTERACTIVE
-    )
-    claimed = await svc.claim_next_pending(session)
-    assert claimed is not None
-    assert claimed.id == batch.id  # 가장 오래된 것(레인 무관)
 
 
 async def test_create_restart_run_copies_interactive_lane(session):
@@ -791,51 +642,3 @@ async def test_create_restart_run_copies_batch_lane(session):
     assert created is True
     assert restart.lane == LANE_BATCH
 
-
-async def test_requeue_stale_preserves_lane(session):
-    """stale 재투입은 원 lane을 보존한다(재투입은 lane 무관 공통 로직)."""
-    run = await svc.create_run(
-        session, job_type="deep_research", source="web", lane=LANE_INTERACTIVE
-    )
-    await svc.claim_next_pending(session, lane=LANE_INTERACTIVE)
-    run_db = await svc.get_run(session, run.id)
-    run_db.heartbeat_at = utcnow() - timedelta(seconds=600)
-    await session.commit()
-
-    count = await svc.requeue_stale(session, threshold_seconds=300)
-    assert count == 1
-    requeued = await svc.get_run(session, run.id)
-    assert requeued.state == RunState.PENDING
-    assert requeued.lane == LANE_INTERACTIVE
-    # 재투입된 작업은 같은 interactive 레인에서 다시 claim된다.
-    claimed = await svc.claim_next_pending(session, lane=LANE_INTERACTIVE)
-    assert claimed is not None
-    assert claimed.id == run.id
-
-
-async def test_requeue_stale_concurrent_no_double_requeue(session_factory):
-    """2 lane 워커가 동시에 requeue_stale해도 같은 stale run을 중복 재투입하지 않는다.
-
-    FOR UPDATE SKIP LOCKED로 한 워커만 stale run을 처리하고 다른 워커는 건너뛴다
-    (retry_count가 2가 아니라 1). 하드닝 회귀(T-163).
-    """
-    async with session_factory() as s:
-        run = await svc.create_run(s, job_type="harvest", source="web", lane=LANE_BATCH)
-        await svc.claim_next_pending(s, lane=LANE_BATCH)
-        run_db = await svc.get_run(s, run.id)
-        run_db.heartbeat_at = utcnow() - timedelta(seconds=600)
-        await s.commit()
-
-    async def requeue_one():
-        async with session_factory() as rs:
-            return await svc.requeue_stale(rs, threshold_seconds=300)
-
-    first, second = await asyncio.gather(requeue_one(), requeue_one())
-
-    # 정확히 한 워커만 처리한다(다른 하나는 SKIP LOCKED 또는 이미 PENDING이라 0건).
-    assert sorted([first, second]) == [0, 1]
-    async with session_factory() as vs:
-        refreshed = await svc.get_run(vs, run.id)
-        assert refreshed.state == RunState.PENDING
-        assert refreshed.retry_count == 1  # 중복 재투입 없음
-        assert refreshed.lane == LANE_BATCH

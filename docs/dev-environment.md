@@ -150,7 +150,7 @@ RustFS health 확인 후 `api` 컨테이너 안에서 `scripts/verify_rustfs.py`
 
 ## 5. ETL 파이프라인 작동 테스트
 
-ETL 프로세스는 백엔드 가상환경이 활성화된 상태에서 별도 Python 명령으로 트리거하거나, 구현 후 APScheduler 실행자가 `crawl_runs`의 pending 작업을 처리합니다. RustFS가 켜져 있으면 자막, 전사 결과, 대표 프레임, 필요 시 원본 동영상 또는 오디오가 RustFS에 저장되어야 합니다.
+ETL 프로세스는 백엔드 가상환경이 활성화된 상태에서 별도 Python 명령으로 트리거하거나, Dagster 실행자(§7)가 `crawl_runs`의 pending 작업을 처리합니다. RustFS가 켜져 있으면 자막, 전사 결과, 대표 프레임, 필요 시 원본 동영상 또는 오디오가 RustFS에 저장되어야 합니다.
 
 실제 외부 서비스를 호출하는 통합 검증에는 다음 값이 필요합니다.
 
@@ -228,45 +228,42 @@ python mcp/server.py
 
 ---
 
-## 7. APScheduler 실행자 테스트
+## 7. 작업 실행자(Dagster) 로컬 실행
 
-스케줄러는 API 서버나 MCP 서버가 만든 `crawl_runs.pending` 작업을 단일 실행자로 claim해 처리합니다.
+API 서버나 MCP 서버가 만든 `crawl_runs.pending` 작업은 Dagster code location `ktc.dagster.definitions`가
+claim해 실행합니다(ADR-48). 옛 APScheduler 실행자(`python -m ktc.cli scheduler`, compose `scheduler` 서비스)는
+2026-12-17에 지웠습니다. compose의 `dagster-code-server`는 Manager 공용 `dagster.yaml`과 shared PG가 있어야
+뜨므로, 로컬에서 작업을 끝까지 돌릴 때는 아래처럼 `dagster dev`(webserver + daemon + 임시 instance)를 씁니다.
 
-```dotenv
-SCHEDULER_ENABLED=true
-# 자막 캡션 병렬 fetch(T-172) semaphore 크기. whisper는 별도 동시성 1 고정(설정 없음).
-CRAWL_MAX_CONCURRENT_VIDEOS=3
-SCHEDULER_POLL_INTERVAL_SECONDS=5
-SCHEDULER_HEARTBEAT_INTERVAL_SECONDS=30
-SCHEDULER_STALE_THRESHOLD_SECONDS=300
-SCHEDULER_MAX_RETRIES=3
-SCHEDULER_JOBSTORE_ENABLED=true
-SCHEDULER_JOBSTORE_URL=
-SCHEDULER_JOBSTORE_TABLE=apscheduler_jobs
-SOURCE_SCAN_ENABLED=true
-SOURCE_SCAN_INTERVAL_SECONDS=300
-SOURCE_SCAN_BATCH_SIZE=20
-SOURCE_SCAN_DEFAULT_INTERVAL_MINUTES=10080
-SOURCE_SCAN_DUPLICATE_BACKOFF_MINUTES=15
-ADMIN_REGION_REFRESH_ENABLED=true
-ADMIN_REGION_REFRESH_INTERVAL_SECONDS=3600
-ADMIN_REGION_REFRESH_ERROR_RATIO=0.05
+```bash
+# backend 가상환경에서. webserver는 개발 전용이라 requirements에 넣지 않는다.
+pip install -c backend/application-constraints.txt -r dagster/requirements.txt dagster-webserver==1.13.24
+export PYTHONPATH="$PWD:$PWD/backend" APP_ENV=local
+export DAGSTER_HOME="$(mktemp -d)"   # 버리는 sqlite instance. 공용 instance를 가리키지 않는다.
+alembic upgrade head                  # scheduler_control 행(legacy/0)을 만든다
+# 새 DB는 legacy/0이라 아무 실행자도 claim하지 않는다. 실행 중 작업이 없을 때 dagster로 전환한다.
+python -m ktc.cli scheduler-backend                                   # 현재 backend/generation 확인
+python -m ktc.cli scheduler-backend --activate dagster --expected-generation 0
+cd backend && dagster dev -m ktc.dagster.definitions -p 12613
 ```
 
-검증 시 API/MCP가 직접 장시간 작업을 실행하지 않고 `job_id`만 반환하는지 확인합니다. scheduler는 레인별 APScheduler interval job 2개(`crawl-run-worker-interactive`, `crawl-run-worker-batch`)로 `crawl_runs.pending` 작업을 lane별로 claim하며(T-163), handler 예외나 지원하지 않는 job type은 `failed` 상태와 `last_error`로 남겨야 합니다.
+- UI(`http://127.0.0.1:12613`)에서 sensor `concierge_dispatch`·`concierge_maintenance`·`concierge_recovery`를 켭니다.
+  임시 instance라 sensor 상태는 매번 꺼진 채로 시작합니다.
+- 로컬 기본값은 바꾸지 않았습니다. `scheduler_control` 행이 없는 `create_all` 시험 DB는 계속 `legacy/0`으로
+  읽힙니다(`read_control`). 시험이 전환 세대를 0→1로 가정하기 때문입니다.
+- 실행자 설정: `SCHEDULER_ENABLED`(false면 sensor가 run을 띄우지 않음), `SCHEDULER_MEMORY_HIGH_WATER_MB`,
+  `SCHEDULER_HEARTBEAT_INTERVAL_SECONDS`, `SCHEDULER_STALE_THRESHOLD_SECONDS`, `SCHEDULER_MAX_RETRIES`,
+  `SOURCE_SCAN_*`, `FEATURE_EXPORT_RECONCILE_*`, `ADMIN_REGION_REFRESH_*`, `KTC_DAGSTER_*`.
+  `SCHEDULER_POLL_INTERVAL_SECONDS`·`SCHEDULER_SHUTDOWN_GRACE_SECONDS`·`SCHEDULER_JOBSTORE_*`는 지웠습니다
+  (`.env`에 남아 있어도 무시합니다).
 
-`SCHEDULER_JOBSTORE_ENABLED=true`이면 APScheduler의 interval job 정의를 PostgreSQL
-`apscheduler_jobs` 테이블에 저장합니다. `SCHEDULER_JOBSTORE_URL`을 비워 두면
-`DATABASE_URL`의 `postgresql+asyncpg://` 값을 `postgresql+psycopg://`로 변환해 같은
-DB를 사용합니다. 이 job store는 scheduler 재시작 시 `crawl-run-worker-interactive`,
-`crawl-run-worker-batch`, `source-scan-enqueue`의 next run time을 유지하기 위한
-것이며, 실제 수집 작업의 상태·payload·재시도 이력은 계속 `crawl_runs`에 저장합니다.
-scheduler 기동 시 lane 분리 이전의 구 단일 `crawl-run-worker` job id는 자동 제거되어
-jobstore에 잔존한 lane 미지정 워커가 계속 실행되지 않습니다.
+검증 시 API/MCP가 직접 장시간 작업을 실행하지 않고 `job_id`만 반환하는지 확인합니다. handler 예외나
+지원하지 않는 job type은 `failed` 상태와 `last_error`로 남아야 합니다. `SOURCE_SCAN_ENABLED=true`이면
+`concierge_maintenance` sensor가 할 일이 있을 때만 `concierge_source_scan` run을 띄우고, handler가 due
+`source_targets`를 `harvest` 또는 `video_analysis` 작업으로 바꿉니다.
 
-`SOURCE_SCAN_ENABLED=true`이면 `source-scan-enqueue` job이 주기적으로 중복 없는
-`source_scan` crawl_run을 만들고, 해당 handler가 due `source_targets`를
-`harvest` 또는 `video_analysis` 작업으로 전환합니다.
+시험(`backend/tests`)은 Dagster instance 없이 `tests/crawl_harness.py`의 `run_pending`(claim → `execute_run`)으로
+실행 코어를 검증합니다.
 
 ---
 

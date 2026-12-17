@@ -19,7 +19,8 @@ from ktc.etl.transcript import (
 )
 from ktc.models import CrawlStatus, YoutubeVideo
 from ktc.services import crawl_run_service
-from scheduler import worker
+from ktc.jobs import handlers
+from tests.crawl_harness import claim_pending
 
 
 # --- 직접 기록 계약 ----------------------------------------------------------
@@ -158,8 +159,8 @@ async def _run_poi_batch(session, video_id: str):
     run = await crawl_run_service.create_run(
         session, job_type="poi_batch", source="web", payload={"video_ids": [video_id]}
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
-    result = await worker.poi_batch_handler(session, claimed)
+    claimed = await claim_pending(session)
+    result = await handlers.poi_batch_handler(session, claimed)
     return run, result
 
 

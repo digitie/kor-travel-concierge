@@ -13,20 +13,24 @@ import { isPublicPath } from "@/lib/public-paths";
  * 빌드 훅·인증 예외·런타임 이미지가 서로 맞는지 본다. 하나만 바뀌어도 빨개진다.
  */
 const FRONTEND = path.resolve(__dirname, "..", "..");
-const SCRIPT = path.join(FRONTEND, "scripts", "copy-maplibre-worker.mjs");
+// 복사 스크립트와 worker URL은 공용 `@kor-travel/ui`가 정본이다(vworld-map-engine.md).
+const SCRIPT = path.join(FRONTEND, "node_modules", "@kor-travel", "ui", "copy-maplibre-worker.mjs");
+const ENGINE = path.join(FRONTEND, "node_modules", "@kor-travel", "ui", "dist", "map-engine.js");
 const MAP_VIEW = path.join(FRONTEND, "src", "components", "VWorldMap.tsx");
 
 function copiedFileNames(): string[] {
-  const match = readFileSync(SCRIPT, "utf8").match(/WORKER_FILES\s*=\s*\[([^\]]+)\]/);
+  const match = readFileSync(SCRIPT, "utf8").match(/WORKER_FILES\s*=\s*Object\.freeze\(\[([^\]]+)\]/);
   if (match === null) throw new Error("복사 스크립트에서 WORKER_FILES를 찾지 못했다");
   return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
 function configuredWorkerUrl(): string {
+  // 지도는 공용 loader에 maplibre-gl을 넘겨 기본 worker URL을 쓰게 한다(workerUrl을 바꾸지 않는다).
   const source = readFileSync(MAP_VIEW, "utf8");
-  const constant = source.match(/MAPLIBRE_WORKER_URL\s*=\s*"([^"]+)"/);
-  if (constant === null) throw new Error("VWorldMap.tsx에 worker URL 상수가 없다");
-  expect(source).toMatch(/setWorkerUrl\(MAPLIBRE_WORKER_URL\)/);
+  expect(source).toMatch(/createMapEngineLoader\(\{[\s\S]*loadMapLibre: \(\) => import\("maplibre-gl"\)/);
+  expect(source).not.toMatch(/workerUrl/);
+  const constant = readFileSync(ENGINE, "utf8").match(/DEFAULT_MAPLIBRE_WORKER_URL\s*=\s*"([^"]+)"/);
+  if (constant === null) throw new Error("공용 map-engine에 worker URL 상수가 없다");
   return constant[1];
 }
 
@@ -58,7 +62,8 @@ describe("maplibre worker 배선", () => {
 
   it("스크립트를 실제로 돌리면 두 파일이 모두 생긴다", () => {
     const workdir = mkdtempSync(path.join(tmpdir(), "maplibre-worker-"));
-    execFileSync(process.execPath, [SCRIPT], { cwd: workdir, stdio: "pipe" });
+    // 공용 스크립트는 cwd(앱)의 maplibre-gl을 찾으므로 frontend에서 돌리고 대상만 임시 디렉터리로 돌린다.
+    execFileSync(process.execPath, [SCRIPT, "--dest", path.join(workdir, "public", "maplibre")], { cwd: FRONTEND, stdio: "pipe" });
     for (const file of copiedFileNames()) {
       expect(existsSync(path.join(workdir, "public", "maplibre", file))).toBe(true);
     }

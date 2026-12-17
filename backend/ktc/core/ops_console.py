@@ -3,10 +3,10 @@
 정본: kor-travel-common `docs/architecture/ops-console.md` §9(요청 ID·저장 레코드·호출 로그)·§11(보존)·
 §13.2(concierge 채택 메모), ADR-023. 표와 권한은 migration `20261212_0033`(common DDL 생성기)이 만든다.
 
-- 아웃바운드 호출(`ops_call_log`): `http_client()`가 만든 httpx client는 transport가 호출마다(응답 없는
-  실패 포함) common `build_call_record` 모양의 기록을 손실 허용 큐(`call_sink`)에 넣는다. target은 요청
-  host에서 정한다(한 client가 여러 원천을 부른다). Gemini·DeepSeek는 동기 `requests`라 `recorded_post`가
-  같은 모양을 낸다. Dagster GraphQL은 `bounded_request(sink=)`(hook 금지, Q7 A안).
+- 아웃바운드 호출(`ops_call_log`): `http_client()`가 만든 httpx client는 common `AsyncCallLogTransport`가
+  호출마다(응답 없는 실패 포함) 기록을 손실 허용 큐(`call_sink`)에 넣는다. target은 common `host_target`이
+  요청 host에서 정한다(한 client가 여러 원천을 부른다 — 설정 URL의 geo·RustFS host는 client를 만들 때 더한다).
+  Gemini·DeepSeek는 동기 `requests`라 `recorded_post`가 common `record_call`로 같은 모양을 낸다. Dagster GraphQL은 `bounded_request(sink=)`(hook 금지, Q7 A안).
 - 인바운드 요청(`ops_request_log`): common `RequestLogMiddleware` → `request_sink`.
 - system 로그(`ops_log` + 원장 `log.tail`): common `OpsLogHandler`(기본 `WARNING` 이상).
 - 프로세스가 둘이다: API(`api_lifespan`)와 Dagster run worker(`run_telemetry` — run 하나 = 프로세스 하나,
@@ -37,9 +37,11 @@ from urllib.parse import urlsplit
 import httpx
 import requests
 from kortravelcommon.ops.calllog import (
+    AsyncCallLogTransport,
     QueueCallSink,
     bind_call_context,
-    build_call_record,
+    host_target,
+    record_call,
 )
 from kortravelcommon.ops.events import LedgerConfig, ledger_upgrade_sql, purge_ledger
 from kortravelcommon.ops.failure_store import failure_store_upgrade_sql
@@ -72,7 +74,7 @@ RETENTION: dict[str, tuple[str, timedelta]] = {
 }
 LEDGER_KEEP = timedelta(hours=24)
 
-# 요청 host → 호출 로그 target. 모르는 host는 host 그대로(키·경로는 담지 않는다).
+# 요청 host(또는 상위 도메인) → 호출 로그 target. 모르는 host는 host 그대로(키·경로는 담지 않는다).
 _HOST_TARGETS: tuple[tuple[str, str], ...] = (
     ("youtube.googleapis.com", "youtube"),
     ("www.googleapis.com", "youtube"),
@@ -190,32 +192,34 @@ log_handler = ConciergeOpsLogHandler(level=logging.WARNING)
 # --- 아웃바운드 호출 -----------------------------------------------------------------------
 
 
+def _settings_host(url: str | None) -> str | None:
+    try:
+        return (urlsplit((url or "").strip()).hostname or "").lower() or None
+    except ValueError:
+        return None
+
+
+def call_target() -> Callable[[Any], str]:
+    """요청 → 호출 로그 target 함수(common `host_target`). 설정 URL(geo·RustFS) host를 그때그때 더한다."""
+    hosts = dict(_HOST_TARGETS)
+    settings = get_settings()
+    for url, name in (
+        (settings.KOR_TRAVEL_GEO_V2_BASE_URL, "kor-travel-geo"),
+        (settings.RUSTFS_ENDPOINT, "rustfs"),
+    ):
+        host = _settings_host(url)
+        if host:
+            hosts.setdefault(host, name)
+    return host_target(hosts)
+
+
 def target_for(url: Any) -> str:
     """요청 URL의 host → 호출 로그 target(분류 이름). 키·경로·query는 담지 않는다."""
     try:
-        host = (urlsplit(str(url)).hostname or "").lower()
-    except ValueError:
+        request = httpx.Request("GET", str(url))
+    except Exception:  # noqa: BLE001 - 해석할 수 없는 URL
         return "unknown"
-    if not host:
-        return "unknown"
-    for suffix, name in _HOST_TARGETS:
-        if host == suffix or host.endswith("." + suffix):
-            return name
-    geo = (get_settings().KOR_TRAVEL_GEO_V2_BASE_URL or "").strip()
-    if geo:
-        try:
-            if (urlsplit(geo).hostname or "").lower() == host:
-                return "kor-travel-geo"
-        except ValueError:
-            pass
-    rustfs = (get_settings().RUSTFS_ENDPOINT or "").strip()
-    if rustfs:
-        try:
-            if (urlsplit(rustfs).hostname or "").lower() == host:
-                return "rustfs"
-        except ValueError:
-            pass
-    return host[:200]
+    return call_target()(request)
 
 
 def submit_call(record: dict[str, Any]) -> None:
@@ -229,67 +233,35 @@ def submit_call(record: dict[str, Any]) -> None:
         _log.debug("호출 기록 제출 실패", exc_info=True)
 
 
-class CallLogTransport(httpx.AsyncBaseTransport):
-    """호출마다(응답 없는 실패 포함) `ops_call_log` 기록을 내는 비동기 transport 래퍼.
+class _ProcessCallSink:
+    """common `CallSink` — 이 프로세스가 sink를 열었을 때만 `call_sink`에 넣는다(`submit_call`)."""
 
-    common `AsyncCallLogTransport`와 같은 기록 모양이되 target을 요청 host에서 정한다 — concierge는 한
-    client로 YouTube·장소 검색·지오코딩을 함께 부른다.
-    """
+    def submit(self, record: dict[str, Any]) -> None:
+        submit_call(record)
 
-    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
-        self._inner = inner
 
-    def _record(
-        self,
-        request: httpx.Request,
-        started: float,
-        response: httpx.Response | None = None,
-        error: BaseException | None = None,
-    ) -> None:
-        try:
-            length = None if response is None else response.headers.get("content-length")
-            submit_call(
-                build_call_record(
-                    target=target_for(request.url),
-                    method=request.method,
-                    url=str(request.url),
-                    started=started,
-                    ended=time.time(),
-                    status=None if response is None else response.status_code,
-                    bytes_in=int(length) if length is not None and length.isdigit() else None,
-                    error=error,
-                )
-            )
-        except Exception:  # noqa: BLE001 - 관측 실패 격리
-            _log.debug("호출 기록 생성 실패", exc_info=True)
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        started = time.time()
-        try:
-            response = await self._inner.handle_async_request(request)
-        except BaseException as exc:
-            self._record(request, started, error=exc)
-            raise
-        self._record(request, started, response=response)
-        return response
-
-    async def aclose(self) -> None:
-        await self._inner.aclose()
+process_call_sink = _ProcessCallSink()
 
 
 def http_client(**kwargs: Any) -> httpx.AsyncClient:
     """호출 로그가 달린 `httpx.AsyncClient`. 인자는 `httpx.AsyncClient`와 같다.
 
-    client를 평소처럼 만든 뒤 그 transport(proxy 환경 변수로 생긴 mount 포함)를 감싼다 — limits·trust_env·proxy
-    동작이 바뀌지 않는다. 관측을 끄면(`KTC_OPS_TELEMETRY_ENABLED=false`) 평범한 client다.
+    client를 평소처럼 만든 뒤 그 transport(proxy 환경 변수로 생긴 mount 포함)를 common
+    `AsyncCallLogTransport`로 감싼다 — limits·trust_env·proxy 동작이 바뀌지 않는다. 관측을 끄면
+    (`KTC_OPS_TELEMETRY_ENABLED=false`) 평범한 client다.
     """
     client = httpx.AsyncClient(**kwargs)
     if not enabled():
         return client
+    target = call_target()
+
+    def wrap(transport: httpx.AsyncBaseTransport) -> AsyncCallLogTransport:
+        return AsyncCallLogTransport(transport, target=target, sink=process_call_sink)
+
     try:
-        client._transport = CallLogTransport(client._transport)
+        client._transport = wrap(client._transport)
         client._mounts = {
-            pattern: (None if transport is None else CallLogTransport(transport))
+            pattern: (None if transport is None else wrap(transport))
             for pattern, transport in client._mounts.items()
         }
     except AttributeError:  # httpx 내부 모양이 바뀌면 기록 없이 평소처럼 쓴다
@@ -297,38 +269,33 @@ def http_client(**kwargs: Any) -> httpx.AsyncClient:
     return client
 
 
-def _submit_post(target: str, url: str, started: float, attempt: int, response: Any, error: Any) -> None:
-    # 기록 생성 실패가 유료 LLM 응답을 오류로 바꾸거나 원래 예외를 가리지 않게 통째로 격리한다.
-    try:
-        status = None if response is None else getattr(response, "status_code", None)
-        headers = None if response is None else getattr(response, "headers", None)
-        length = headers.get("content-length") if hasattr(headers, "get") else None
-        submit_call(
-            build_call_record(
-                target=target,
-                method="POST",
-                url=url,
-                started=started,
-                ended=time.time(),
-                status=status if isinstance(status, int) else None,
-                bytes_in=int(length) if isinstance(length, str) and length.isdigit() else None,
-                error=error,
-                attempt=attempt,
-            )
-        )
-    except Exception:  # noqa: BLE001 - 관측 실패 격리
-        _log.debug("호출 기록 생성 실패", exc_info=True)
+def _content_length(response: Any) -> int | None:
+    headers = getattr(response, "headers", None)
+    length = headers.get("content-length") if hasattr(headers, "get") else None
+    return int(length) if isinstance(length, str) and length.isdigit() else None
 
 
 def recorded_post(target: str, url: str, *, attempt: int = 1, **kwargs: Any) -> requests.Response:
-    """`requests.post` + 호출 기록(동기 — Gemini·DeepSeek). 예외·응답은 그대로 돌려준다."""
+    """`requests.post` + 호출 기록(동기 — Gemini·DeepSeek). 예외·응답은 그대로 돌려준다.
+
+    기록은 common `record_call`이 만들고 넘긴다 — 생성 실패가 유료 LLM 응답을 오류로 바꾸거나 원래 예외를
+    가리지 않는다.
+    """
     started = time.time()
     try:
         response = requests.post(url, **kwargs)
     except BaseException as exc:
-        _submit_post(target, url, started, attempt, None, exc)
+        record_call(
+            process_call_sink, target=target, method="POST", url=url, started=started,
+            ended=time.time(), error=exc, attempt=attempt,
+        )
         raise
-    _submit_post(target, url, started, attempt, response, None)
+    status = getattr(response, "status_code", None)
+    record_call(
+        process_call_sink, target=target, method="POST", url=url, started=started,
+        ended=time.time(), status=status if isinstance(status, int) else None,
+        bytes_in=_content_length(response), attempt=attempt,
+    )
     return response
 
 

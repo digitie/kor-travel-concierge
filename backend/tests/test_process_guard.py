@@ -62,8 +62,8 @@ def test_hard_exit_reaps_descendants_and_preserves_other_group(
     provider.write_text("""
 import json, os, subprocess, sys, time
 from pathlib import Path
-from ktc.process_guard import protect_provider
-protect_provider()
+from kortravelcommon.process_guard import protect_child
+protect_child('KTC_PROVIDER_GUARD_PID')
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])
 Path(sys.argv[1]).write_text(json.dumps({'provider': os.getpid(), 'grandchild': child.pid}))
 if len(sys.argv) > 2 and sys.argv[2] == 'busy':
@@ -80,7 +80,7 @@ from ktc.etl.process_slots import reserve
 async def run():
     async with reserve(sys.argv[1], whisper=True, memory_mb=1024) as fds:
         read, write = os.pipe2(os.O_CLOEXEC)
-        child = await asyncio.create_subprocess_exec(sys.executable, '-m', 'ktc.process_guard',
+        child = await asyncio.create_subprocess_exec(sys.executable, '-m', 'kortravelcommon.process_guard', '--env', 'KTC_PROVIDER_GUARD_PID',
             str(read), ','.join(map(str, fds)), '1024', '90', sys.executable, sys.argv[2], sys.argv[3], sys.argv[5],
             pass_fds=(read, *fds), start_new_session=True)
         os.close(read)

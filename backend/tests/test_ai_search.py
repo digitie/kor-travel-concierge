@@ -18,10 +18,11 @@ from ktc.core.database import get_session
 from ktc.etl import deep_research_service as research
 from ktc.etl import gemini_rate_limiter as limiter
 from ktc.etl import llm_client
-from ktc.models import AuditLog, CrawlRun, GeminiRateState, TravelPlace
+from ktc.models import AuditLog, CrawlRun, LlmRateState, TravelPlace
 from ktc.services import ai_search_service, crawl_run_service
 from main import app
-from scheduler import worker
+from ktc.jobs import handlers
+from tests.crawl_harness import run_pending
 
 PATH = "/api/v1/settings/ai-search"
 OWNER = {"X-KTC-Actor": "operator-A", "X-KTC-Admin-Proxy-Secret": "test-proxy"}
@@ -139,8 +140,8 @@ async def test_job_model_and_restart_cannot_be_injected(client, session, place):
 @pytest.mark.parametrize(
     ("model", "sources", "state_id"),
     [
-        (GPT, (), 2),
-        (CLAUDE, ("https://example.org/place",), 3),
+        (GPT, (), "openai"),
+        (CLAUDE, ("https://example.org/place",), "anthropic"),
     ],
 )
 @pytest.mark.parametrize("hours_case", ["absent", "missing_time", "complete"])
@@ -193,11 +194,11 @@ async def test_result_visible_in_existing_run_even_without_citations(
         ), sources
 
     monkeypatch.setattr(providers, "fetch", fetch)
-    assert await worker.run_once(session_factory, heartbeat_interval_seconds=999) == run.id
+    assert await run_pending(session_factory, heartbeat_interval_seconds=999) == run.id
     await session.refresh(place)
     assert calls == [model]
     with pytest.raises(ValueError, match="자동"):
-        await worker.deep_research_handler(session, run)
+        await handlers.deep_research_handler(session, run)
     assert calls == [model]
     response = await client.get(f"/api/v1/runs/{run.id}", headers=OWNER)
     outcome = response.json()["result"]
@@ -213,8 +214,8 @@ async def test_result_visible_in_existing_run_even_without_citations(
     )
     assert outcome["citation_urls"] == list(sources) and not outcome["source_notes"]
     assert "fixture-openai" not in response.text and "fake.example" not in response.text
-    assert await session.get(GeminiRateState, 1) is None
-    assert (await session.get(GeminiRateState, state_id)).minute_count == 1
+    assert await session.get(LlmRateState, "gemini") is None
+    assert (await session.get(LlmRateState, state_id)).minute_count == 1
     with pytest.raises(llm_client.LlmRequestError, match="한도"):
         await llm_client.search_place(model=model, prompt="다시", max_sources=1)
 
@@ -296,7 +297,7 @@ async def test_worker_rejects_foreign_or_injected_provider(session, place, sourc
         payload={"search_model": model},
     )
     with pytest.raises(ValueError, match="허용되지"):
-        await worker.deep_research_handler(session, run)
+        await handlers.deep_research_handler(session, run)
 
 
 async def test_invalid_and_repeated_request_ids_never_enqueue(client, session, place):
@@ -324,7 +325,7 @@ async def test_lost_provider_response_no_second_charge_or_secret(
     job = (await client.post(url, headers=headers, json={})).json()
     fetch = AsyncMock(side_effect=TimeoutError("fixture-openai"))
     monkeypatch.setattr(providers, "fetch", fetch)
-    assert await worker.run_once(session_factory, heartbeat_interval_seconds=999) == int(
+    assert await run_pending(session_factory, heartbeat_interval_seconds=999) == int(
         job["job_id"]
     )
     lost = await client.post(url, headers=headers, json={})
@@ -332,5 +333,5 @@ async def test_lost_provider_response_no_second_charge_or_secret(
     run = await session.get(CrawlRun, int(job["job_id"]))
     assert "fixture-openai" not in run.last_error
     with pytest.raises(ValueError, match="자동"):
-        await worker.deep_research_handler(session, run)
+        await handlers.deep_research_handler(session, run)
     fetch.assert_awaited_once()

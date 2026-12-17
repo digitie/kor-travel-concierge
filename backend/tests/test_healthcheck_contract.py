@@ -59,7 +59,7 @@ def test_no_compose_healthcheck_spawns_python_or_node_or_a_shell():
         assert int(re.fullmatch(r"(\d+)s", interval).group(1)) >= 30, name
 
 
-@pytest.mark.parametrize("name", ["api", "frontend", "scheduler", "dagster-code-server"])
+@pytest.mark.parametrize("name", ["api", "frontend", "dagster-code-server"])
 def test_forking_project_containers_run_under_init(name):
     assert _services()[name].get("init") is True
 

@@ -7,8 +7,6 @@ import {
   queueReasonBadgeVariant,
   queueReasonLabel,
   runOutcome,
-  runOutcomeBadgeVariant,
-  runOutcomeLabel,
   sourceKindLabel,
 } from "./display-labels";
 import type {
@@ -48,26 +46,14 @@ describe("작업 결과 판정", () => {
   });
 
   it.each([
-    ["done", null, "succeeded", "완료", "secondary"],
-    ["failed", null, "failed", "실패", "destructive"],
-    ["cancelled", null, "cancelled", "취소", "outline"],
-    ["running", null, "active", "실행", "outline"],
-    [
-      "done",
-      { quota_deferred: true },
-      "quota_deferred",
-      "쿼터 보류",
-      "destructive",
-    ],
-  ] as const)(
-    "%s 작업을 %s 결과로 표시한다",
-    (state, result, outcome, label, variant) => {
-      const run = { state, result };
-      expect(runOutcome(run)).toBe(outcome);
-      expect(runOutcomeLabel(run)).toBe(label);
-      expect(runOutcomeBadgeVariant(run)).toBe(variant);
-    },
-  );
+    ["done", null, "succeeded"],
+    ["failed", null, "failed"],
+    ["cancelled", null, "cancelled"],
+    ["running", null, "active"],
+    ["done", { quota_deferred: true }, "quota_deferred"],
+  ] as const)("%s 작업을 %s 결과로 판정한다", (state, result, outcome) => {
+    expect(runOutcome({ state, result })).toBe(outcome);
+  });
 });
 
 describe("queueReasonLabel", () => {

@@ -12,9 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # 기존 API/MCP 필수 축은 누락 실패를 유지한다. 전이/CS/dev catalog는 설치된 교집합만 대조한다.
+# psycopg 3는 옛 APScheduler jobstore 전용이라 실행자 퇴역과 함께 선언·constraints에서 뺐다(ADR-48).
 REQUIRED = frozenset({
     "sqlalchemy", "asyncpg", "fastapi", "pydantic", "pydantic-core", "pydantic-settings",
-    "alembic", "httpx", "uvicorn", "psycopg", "psycopg-binary",
+    "alembic", "httpx", "uvicorn",
 })
 
 

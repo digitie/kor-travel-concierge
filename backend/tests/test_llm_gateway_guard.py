@@ -1,6 +1,6 @@
 """direct SDK guard — LLM 게이트웨이(T-161) 우회 회귀 방지.
 
-`backend/ktc` + 리포 루트 `scheduler/`·`mcp/`·`etl/` 소스를 스캔해
+`backend/ktc`(작업 실행 코어 `ktc.jobs` 포함) + 리포 루트 `mcp/`·`etl/` 소스를 스캔해
 allowlist(`gemini_client.py`, `deepseek_client.py`, `llm_client.py`,
 `gemini_rate_limiter.py`) 밖에서 다음을 검출하면 실패한다:
 
@@ -25,7 +25,6 @@ KTC_ROOT = REPO_ROOT / "backend" / "ktc"
 # (없는 디렉터리는 건너뛴다 — 레이아웃 변화에 유연하게.)
 SCAN_ROOTS: tuple[Path, ...] = (
     KTC_ROOT,
-    REPO_ROOT / "scheduler",
     REPO_ROOT / "mcp",
     REPO_ROOT / "etl",
 )

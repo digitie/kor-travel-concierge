@@ -45,10 +45,6 @@ logger = logging.getLogger(__name__)
 # 삭제·실행 경합을 직렬화하는 PostgreSQL session advisory lock namespace.
 CRAWL_RUN_EXECUTION_LOCK_PREFIX = "ktc:crawl-run-execution:"
 
-# stale 판단 기본 임계값(초). heartbeat가 이 시간 이상 갱신되지 않으면 재투입 대상.
-DEFAULT_STALE_THRESHOLD_SECONDS = 300
-# 최대 재시도 횟수. 초과 시 failed로 격리한다.
-DEFAULT_MAX_RETRIES = 3
 # 작업별 상세 로그는 UI 표시용이므로 최근 항목만 보존한다.
 MAX_STATUS_LOGS = 80
 # stage event detail 상한(비대 방지 — 상세 로그가 아니라 측정치 주석이다).
@@ -700,41 +696,6 @@ async def list_run_queue(session: AsyncSession) -> RunQueueSnapshot:
     )
 
 
-async def claim_next_pending(
-    session: AsyncSession, *, lane: str | None = None
-) -> CrawlRun | None:
-    """가장 오래된 `pending` 작업 1건을 claim해 `running`으로 전이한다.
-
-    PostgreSQL `FOR UPDATE SKIP LOCKED`로 후보를 잠근 뒤 전이한다. `lane`이 주어지면
-    해당 레인의 작업만 claim한다(T-163 — 대화형/배치 워커 분리). `lane=None`이면
-    레인 무관 전체에서 가장 오래된 pending을 claim한다(하위호환).
-    """
-    from ktc.services.scheduler_control import admitted
-    if not await admitted(session, "legacy"):
-        return None
-    stmt = select(CrawlRun).where(CrawlRun.state == RunState.PENDING, CrawlRun.orchestrator_run_id.is_(None))
-    if lane is not None:
-        stmt = stmt.where(CrawlRun.lane == lane)
-    stmt = (
-        stmt.order_by(CrawlRun.id.asc())
-        .with_for_update(skip_locked=True)
-        .limit(1)
-    )
-    result = await session.execute(stmt)
-    run = result.scalars().first()
-    if run is None:
-        return None
-
-    now = utcnow()
-    run.state = RunState.RUNNING
-    run.started_at = now
-    run.heartbeat_at = now
-    _append_log_to_run(run, "작업 실행자가 작업을 시작했습니다.", progress=0.05)
-    await session.commit()
-    await session.refresh(run)
-    return run
-
-
 async def heartbeat(
     session: AsyncSession,
     run_id: int,
@@ -1033,84 +994,3 @@ async def requeue_interrupted(
         level="warning", touch_heartbeat=False,
     )
     await session.commit()
-
-
-async def requeue_stale(
-    session: AsyncSession,
-    *,
-    threshold_seconds: int = DEFAULT_STALE_THRESHOLD_SECONDS,
-    max_retries: int = DEFAULT_MAX_RETRIES,
-) -> int:
-    """heartbeat가 만료된 `running` 작업을 재투입하거나 격리한다.
-
-    재시도 여유가 있으면 `pending`으로 되돌리고 `retry_count`를 증가시킨다.
-    최대 재시도를 초과하면 `failed`로 격리한다. 처리한 작업 수를 반환한다.
-
-    2개 lane 워커가 매 tick 이 함수를 동시에 실행하므로(lane 무관 공통), stale 대상
-    select에 `FOR UPDATE SKIP LOCKED`를 걸어 두 워커가 같은 stale run을 중복 재투입하지
-    않게 한다(각자 disjoint 집합만 처리). lane 보존·재투입 semantics는 불변(T-163).
-    """
-    from ktc.services.scheduler_control import admitted
-    if not await admitted(session, "legacy"):
-        return 0
-    cutoff = utcnow() - timedelta(seconds=threshold_seconds)
-    stmt = (
-        select(CrawlRun)
-        .where(
-            CrawlRun.state == RunState.RUNNING,
-            CrawlRun.heartbeat_at.is_not(None),
-            CrawlRun.heartbeat_at < cutoff,
-            CrawlRun.orchestrator_run_id.is_(None),
-        )
-        .with_for_update(skip_locked=True)
-    )
-    result = await session.execute(stmt)
-    stale_runs = list(result.scalars().all())
-    reclaimed_count = 0
-    is_postgres = (
-        getattr(getattr(session.bind, "dialect", None), "name", None)
-        == "postgresql"
-    )
-
-    for run in stale_runs:
-        # 실행 handler는 같은 이름의 session advisory lock을 보유한다. lock을
-        # 획득하지 못한 stale row는 아직 이전 worker가 외부 API/side effect를
-        # 수행 중일 수 있으므로 재큐잉하지 않는다. SQLite 테스트에서는 해당
-        # PostgreSQL 함수가 없으므로 기존 stale 전이만 검증한다.
-        if is_postgres:
-            lock_acquired = await session.scalar(
-                select(
-                    func.pg_try_advisory_xact_lock(
-                        func.hashtextextended(crawl_run_execution_lock_name(run.id), 0)
-                    )
-                )
-            )
-            if not lock_acquired:
-                continue
-        if run.retry_count >= max_retries:
-            run.state = RunState.FAILED
-            run.finished_at = utcnow()
-            run.last_error = "max retries exceeded (stale)"
-            # mark_failed와 동일한 실패 경로 — attention도 open으로 전이한다(T-162).
-            run.attention = RunAttention.OPEN
-            _append_log_to_run(
-                run,
-                "heartbeat가 만료되어 최대 재시도 횟수를 초과했습니다.",
-                level="error",
-            )
-        else:
-            run.retry_count += 1
-            run.state = RunState.PENDING
-            run.started_at = None
-            run.heartbeat_at = None
-            _append_log_to_run(
-                run,
-                "heartbeat가 만료되어 작업을 재시도 대기열로 되돌렸습니다.",
-                level="warning",
-                touch_heartbeat=False,
-            )
-        reclaimed_count += 1
-
-    if reclaimed_count:
-        await session.commit()
-    return reclaimed_count

@@ -10,14 +10,13 @@ import type {
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { OpsFacts, OpsToneBadge } from "@kor-travel/ui/ops";
+import { RefreshButton } from "@kor-travel/ui/refresh-button";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { DataLoadError } from "@/components/JobDetailView";
 import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
-import { Button } from "@/components/ui/button";
 import {
   getMetrics,
   getRustfsStatus,
@@ -145,10 +144,7 @@ export function StatusDashboard() {
             수집 큐, 저장소, 검수 병목을 한눈에 확인합니다.
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={refresh}>
-          <RefreshCwIcon data-icon="inline-start" />
-          새로고침
-        </Button>
+        <RefreshButton onClick={refresh} />
       </div>
 
       {queueQuery.error || metricsQuery.error || rustfsQuery.error ? (
@@ -250,7 +246,7 @@ function StorageStatus({
                 "상태",
                 <OpsToneBadge
                   key="health"
-                  entry={storageHealthStatus(rustfs?.health ?? storage?.health)}
+                  entry={storageHealth(rustfs, storage)}
                 />,
               ],
               ["객체 수", asNum(storage?.total_objects).toLocaleString()],
@@ -428,8 +424,7 @@ function OperationalMetrics({
         {
           label: "RustFS",
           value: storageSummary,
-          tone:
-            storage?.health?.ok || rustfs?.health?.ok ? "success" : "warning",
+          tone: storageStripTone(storageHealth(rustfs, storage)),
         },
         {
           label: "검수 후보",
@@ -483,6 +478,23 @@ function StatusLoadErrors({
   );
 }
 
+type StorageHealthSource = Parameters<typeof storageHealthStatus>[0];
+
+/** RustFS 상태 응답을 우선하고, 없으면 운영 지표의 `storage`로 판정한다(꺼짐·정상·오류·확인 불가). */
+function storageHealth(
+  rustfs: StorageHealthSource,
+  storage: StorageHealthSource,
+) {
+  return storageHealthStatus(rustfs ?? storage);
+}
+
+/** 요약 줄 tone. 꺼진 저장소는 경고가 아니라 중립이다. */
+function storageStripTone(entry: { tone: string }): "success" | "neutral" | "warning" {
+  if (entry.tone === "success") return "success";
+  if (entry.tone === "neutral") return "neutral";
+  return "warning";
+}
+
 function buildOperationalSummary(
   queueQuery: Pick<
     UseQueryResult<RunQueueSnapshot>,
@@ -522,7 +534,7 @@ function buildOperationalSummary(
       ? "불러오는 중"
       : metricsQuery.isError || rustfsQuery.isError
         ? "확인 필요"
-        : `${storage?.health?.ok || rustfs?.health?.ok ? "정상" : "확인 필요"} · ${formatBytes(
+        : `${storageHealth(rustfs, storage).label} · ${formatBytes(
             storage?.total_size_bytes,
           )}`;
 

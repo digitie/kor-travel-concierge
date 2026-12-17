@@ -88,7 +88,7 @@
 | Geocoding / Reverse Geocoding | VWorld 최우선(`python-vworld-api`의 `AsyncVworldClient` 직접 사용), Kakao Local 주소·키워드 장소 검색 보조, Naver 보조 검증 (`kraddr-geo` 지오코딩 연계 없음; ADR-25의 `python-kraddr-geo` PostgreSQL/PostGIS DB 서버 재사용은 별도) |
 | YouTube 수집 | 공식 YouTube Data API v3 우선, 비공식 의존은 자막/프레임 구간으로 격리 |
 | 미디어 저장소 | 별도 로컬 Docker RustFS 서비스, 원본 동영상·자막·전사 결과·대표 프레임 무기한 보존 |
-| 스케줄러 | Manager 공용 Dagster code location(옛 APScheduler 실행 서비스는 2026-11-02 Manager에서 제거, rollback은 이전 이미지 재활성화) |
+| 스케줄러 | Manager 공용 Dagster code location(`ktc.dagster.definitions`, 실행 코어 `ktc.jobs`). 옛 APScheduler 실행 서비스는 2026-11-02 Manager에서, 코드는 2026-12-17에 제거했다. rollback은 이전 이미지 재활성화 |
 | 프론트엔드 폼/상태 | React Hook Form / Zod / shadcn/ui / Tailwind CSS / TanStack Query |
 
 ## 개발 환경 정책
@@ -111,7 +111,7 @@
 3. `docs/architecture.md` — 전체 시스템 아키텍처 및 ETL 데이터 흐름
 4. `docs/decisions.md` — ADR 기록(핵심 ADR 본문 + 말미 이력·대체 요약; 최신 번호는 마지막 `## ADR-NN` 헤더가 정본)
 5. `docs/resume.md` — 마지막 정리 시점의 상태와 다음 한 작업
-6. 최신 일지 3건 — `python3 scripts/assemble_fragments.py --print journal` 출력부터 읽고 부족하면 `docs/journal.md` 상단에서 보충한다.
+6. 최신 일지 3건 — `python3 ../kor-travel-common/tools/fragments.py print journal` 출력부터 읽고 부족하면 `docs/journal.md` 상단에서 보충한다.
 7. `docs/tasks.md` — T-NNN 백로그
 
 ## 지시 우선순위

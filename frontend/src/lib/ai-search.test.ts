@@ -92,7 +92,7 @@ it.each(["GET", "PUT", "POST"] as const)("BFF %s는 세션과 서버의 소유�
   session.mockResolvedValue("valid");
   expect((await call()).status).toBe(403);
   const [url, init] = send.mock.calls[0];
-  expect(url).toBe("http://127.0.0.1:1" + endpoint);
+  expect(String(url)).toBe("http://127.0.0.1:1" + endpoint);
   expect(init.headers.get("Idempotency-Key")).toBe(requestId);
   expect(init.method).toBe(method);
   expect(init.headers.get("X-KTC-Actor")).toBe("fixture-owner");

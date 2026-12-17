@@ -6,6 +6,8 @@
 # Compose를 빌드·기동하고 RustFS·API·Frontend health와 MCP 포트를 127.0.0.1로 확인한 뒤
 # `api` 컨테이너 안에서 `scripts/verify_rustfs.py`로 RustFS 버킷/객체 저장을
 # 검증하고, 기본적으로 `docker compose down`으로 정리한다.
+# 작업 실행자(`dagster-code-server`)는 Manager 공용 dagster.yaml·shared PG가 있어야 떠서 이 smoke에서
+# 띄우지 않는다. 로컬 end-to-end 작업 실행은 docs/dev-environment.md §7의 `dagster dev` 레시피를 쓴다.
 #
 # 고정 포트가 이미 사용 중이면 stop-fixed-ports.sh가 강제 종료 여부를 묻는다. 무인(CI)
 # 실행에서 점유 포트를 묻지 않고 회수하려면 FORCE_KILL_PORTS=1을 준다(없으면 안전 중지).
@@ -102,10 +104,10 @@ fi
 compose config --quiet
 
 if [[ "${SKIP_BUILD}" != "1" ]]; then
-  compose build api mcp scheduler frontend
+  compose build api mcp frontend
 fi
 
-compose up -d api mcp scheduler frontend
+compose up -d api mcp frontend
 
 # dev 검증은 내부 주소 127.0.0.1 + 고정 12xxx 포트로 확인한다.
 wait_http "http://127.0.0.1:${RUSTFS_HOST_PORT}/health/live"

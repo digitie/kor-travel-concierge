@@ -227,7 +227,7 @@ Manager의 code location은 재로딩 가능한 `dagster code-server start` prox
 
 ### supervisor hard kill 보강
 
-provider가 장시간 C 함수 안에 있으면 Python SIGTERM handler가 지연되는 실제 반례를 반영했다. stdlib guardian은 `ktc.process_guard`로 옮겨 ETL package의 eager import를 피한다. guardian fork 직후 provider에 kernel PDEATHSIG(SIGKILL)을 설치하고, 같은 process group의 독립 stdlib watchdog이 guardian 전용 pipe EOF를 감지해 손자까지 SIGKILL한다. watchdog 자신이 group identity를 고정한다. 정상 종료는 guardian이 소유 멤버를 먼저 회수하고 watchdog을 wait한다.
+provider가 장시간 C 함수 안에 있으면 Python SIGTERM handler가 지연되는 실제 반례를 반영했다. stdlib guardian은 `ktc.process_guard`(2026-12-17부터 Common `kortravelcommon.process_guard`)로 옮겨 ETL package의 eager import를 피한다. guardian fork 직후 provider에 kernel PDEATHSIG(SIGKILL)을 설치하고, 같은 process group의 독립 stdlib watchdog이 guardian 전용 pipe EOF를 감지해 손자까지 SIGKILL한다. watchdog 자신이 group identity를 고정한다. 정상 종료는 guardian이 소유 멤버를 먼저 회수하고 watchdog을 wait한다.
 
 
 ### 실제 timeout과 Python 런타임 보정

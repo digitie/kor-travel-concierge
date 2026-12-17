@@ -1,5 +1,11 @@
 # 변경 기록
 
+## Unreleased
+
+- Removed: 옛 APScheduler 실행기(`ktcctl scheduler`, compose `scheduler` 서비스, `scheduler/`)를 지웠다. 작업 실행은 Dagster 하나다.
+- Changed: 호출 로그·재시도·provider 실패 판정·LLM 입장 제한·프로세스 슬롯·감시자·지역 판정·문서 조각 검사를 Common 구현으로 바꿨다. LLM 입장 카운터 표가 `llm_rate_state`로 바뀐다(migration 0038).
+- Changed: 관리 UI 세션·BFF·감사 기록과 VWorld 지도 초기화를 Common `@kor-travel/ui`로 바꿨다. RustFS를 끄면 상태 화면에 "꺼짐"으로 표시한다. 수집 화면의 작업 상태 이름을 작업 화면과 맞췄다.
+
 ## 2026-12-14
 
 - Fixed: 개별 아웃바운드 호출의 첫 조회가 실패하면 오류만 표시한다. 재시도가 성공하고 호출이 없을 때 빈 결과를 표시한다.

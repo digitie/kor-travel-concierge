@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsToneBadge } from "@kor-travel/ui/ops";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -42,13 +43,10 @@ import {
   type CrawlRunSummary,
   type SourceTargetSummary,
 } from "@/lib/api";
+import { crawlRunStatus } from "@/lib/crawl-run-status";
 import {
   categoryDisplayLabel,
   jobTypeDisplayLabel,
-  runOutcomeBadgeVariant,
-  runOutcomeLabel,
-  runStateBadgeVariant,
-  runStateLabel,
   targetTypeDisplayLabel,
 } from "@/lib/display-labels";
 import {
@@ -244,9 +242,7 @@ function ActiveRunSummary({
       <div className="flex items-center justify-between gap-2">
         {run ? (
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Badge variant={runStateBadgeVariant(run.state)}>
-              {runStateLabel(run.state)}
-            </Badge>
+            <OpsToneBadge entry={crawlRunStatus(run)} />
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-[13px] font-bold leading-snug">
                 {runTargetValue(run)}
@@ -329,9 +325,7 @@ function OneTimeJobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: run } }) => (
                   <>
-                    <Badge variant={runOutcomeBadgeVariant(run)}>
-                      {runOutcomeLabel(run)}
-                    </Badge>
+                    <OpsToneBadge entry={crawlRunStatus(run)} />
                   </>
                 ),
               },
@@ -542,11 +536,14 @@ function JobsPanel({
                 cell: ({ row: { original: target } }) => (
                   <>
                     <div className="flex max-w-[14rem] flex-col gap-1 whitespace-normal">
-                      <Badge
-                        variant={target.is_active ? "outline" : "secondary"}
-                      >
-                        {target.is_active ? "활성" : "중지"}
-                      </Badge>
+                      {/* 작업 상세(JobDetailView)와 같은 라벨·tone. */}
+                      <OpsToneBadge
+                        entry={
+                          target.is_active
+                            ? { label: "활성", tone: "success" }
+                            : { label: "중지", tone: "neutral" }
+                        }
+                      />
                       {target.last_scan_error ? (
                         <span className="line-clamp-2 text-[12px] text-destructive">
                           {target.last_scan_error}

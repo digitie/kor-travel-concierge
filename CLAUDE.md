@@ -18,7 +18,7 @@ Gemini API 기반의 YouTube 여행 컨텐츠 검색, 정리, VWorld 지도 시�
 ### 작업 재개
 
 [재개 문서](docs/resume.md)와 [백로그](docs/tasks.md)를 확인한다. 최근 일지 3건은
-`python3 scripts/assemble_fragments.py --print journal` 출력부터 읽고 [기존 일지](docs/journal.md)에서 보충한다.
+`python3 ../kor-travel-common/tools/fragments.py print journal` 출력부터 읽고 [기존 일지](docs/journal.md)에서 보충한다.
 
 <details>
 <summary>이전 작업 기록 (갱신 종료)</summary>
@@ -189,8 +189,7 @@ F:\dev\kor-travel-concierge\
 │   ├── geocode.py        # VWorld 우선, Kakao/Naver 보조 지오코딩 및 역지오코딩
 │   ├── media.py          # RustFS 원본 동영상/자막/전사 결과/프레임 저장
 │   └── runner.py         # ETL 통합 실행기 (스케줄러/CLI)
-├── scheduler/            # APScheduler 단일 실행자 (계획)
-│   └── worker.py         # crawl_runs pending 작업 claim 및 실행
+├── dagster/              # Dagster code location 의존성. location은 backend/ktc/dagster, 실행 코어는 backend/ktc/jobs
 ├── mcp/                  # Docker Compose 호환 MCP 실행 래퍼
 │   └── server.py         # ktc.mcp_server.server 호출
 ├── ktc.mcp_server/        # MCP 서버 읽기/쓰기 도구 UX 구현
@@ -271,7 +270,7 @@ npx playwright test
 - **ADR-10**: SQLite3 우선 구현과 PostGIS 전환 유보 (ADR-12로 대체)
 - **ADR-11**: 소형 프로젝트 기준 공식 YouTube Data API 우선
 - **ADR-12**: SQLite + SpatiaLite 임베디드 공간 DB 채택
-- **ADR-13**: 전면 asyncio와 APScheduler 단일 실행자 채택
+- **ADR-13**: 전면 asyncio와 APScheduler 단일 실행자 채택(실행자 부분은 ADR-48로 대체, 2026-12-17 코드 퇴역)
 - **ADR-14**: React Hook Form, Zod, shadcn/ui, Tailwind CSS, TanStack Query 프론트 스택 채택
 - **ADR-15**: RustFS 기반 원본 미디어 저장과 무기한 보존
 - **ADR-16**: 장소 매칭 검수 UX와 Gemini 설명 보정 필드 분리
