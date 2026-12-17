@@ -2,7 +2,6 @@ import type {
   CandidateReviewState,
   CrawlRunSummary,
   ReviewGroundingStatus,
-  RunAttention,
   RunOutcome,
 } from "./api";
 
@@ -72,29 +71,7 @@ export function runOutcomeBadgeVariant(
   return "outline";
 }
 
-export function runAttentionLabel(
-  attention: RunAttention | null | undefined,
-): string {
-  const labels: Record<RunAttention, string> = {
-    open: "확인 필요",
-    acknowledged: "확인함",
-    superseded: "재시작됨",
-    resolved: "해결됨",
-  };
-  return attention ? labels[attention] : "주의 없음";
-}
-
-export function runAttentionBadgeVariant(
-  attention: RunAttention | null | undefined,
-): "outline" | "secondary" | "destructive" {
-  if (attention === "open") return "destructive";
-  if (attention === "superseded" || attention === "resolved") {
-    return "secondary";
-  }
-  return "outline";
-}
-
-// 작업 상태 → Badge variant. 상태 색 규칙 단일 출처(CollectWorkspace/StatusDashboard/JobLog 공용).
+// 작업 상태 → Badge variant(수집 화면). 작업 화면(/jobs)은 `crawl-run-status`의 Common 레지스트리 tone을 쓴다.
 export function runStateBadgeVariant(
   state: string | null | undefined,
 ): "outline" | "secondary" | "destructive" {
@@ -102,23 +79,6 @@ export function runStateBadgeVariant(
   if (key === "failed") return "destructive";
   if (key === "running" || key === "done") return "secondary";
   return "outline";
-}
-
-// 작업 상태 → 진행률 bar 색 클래스(공용).
-export function runProgressBarClass(state: string | null | undefined): string {
-  const key = normalizeKey(state);
-  if (key === "failed") return "h-full rounded-full bg-destructive";
-  if (key === "done") return "h-full rounded-full bg-success";
-  return "h-full rounded-full bg-primary";
-}
-
-export function runOutcomeProgressBarClass(
-  run: Pick<CrawlRunSummary, "state" | "result">,
-): string {
-  if (runOutcome(run) === "quota_deferred") {
-    return "h-full rounded-full bg-warning";
-  }
-  return runProgressBarClass(run.state);
 }
 
 export function candidateStatusLabel(status: string | null | undefined): string {

@@ -6,19 +6,15 @@ import {
   isTerminalRun,
   queueReasonBadgeVariant,
   queueReasonLabel,
-  runAttentionBadgeVariant,
-  runAttentionLabel,
   runOutcome,
   runOutcomeBadgeVariant,
   runOutcomeLabel,
-  runOutcomeProgressBarClass,
   sourceKindLabel,
 } from "./display-labels";
 import type {
   ReviewQueueReason,
   ReviewGroundingStatus,
   ReviewSourceKind,
-  RunAttention,
 } from "./api";
 
 describe("작업 결과 판정", () => {
@@ -49,12 +45,6 @@ describe("작업 결과 판정", () => {
     expect(
       runOutcome({ state: "running", result: { quota_deferred: true } }),
     ).toBe("active");
-    expect(
-      runOutcomeProgressBarClass({
-        state: "done",
-        result: { quota_deferred: true },
-      }),
-    ).toContain("bg-warning");
   });
 
   it.each([
@@ -78,23 +68,6 @@ describe("작업 결과 판정", () => {
       expect(runOutcomeBadgeVariant(run)).toBe(variant);
     },
   );
-});
-
-describe("작업 attention 표시", () => {
-  it.each<[RunAttention, string, "outline" | "secondary" | "destructive"]>([
-    ["open", "확인 필요", "destructive"],
-    ["acknowledged", "확인함", "outline"],
-    ["superseded", "재시작됨", "secondary"],
-    ["resolved", "해결됨", "secondary"],
-  ])("%s를 한국어 라벨과 배지로 표시한다", (attention, label, variant) => {
-    expect(runAttentionLabel(attention)).toBe(label);
-    expect(runAttentionBadgeVariant(attention)).toBe(variant);
-  });
-
-  it("attention이 없으면 주의 없음으로 표시한다", () => {
-    expect(runAttentionLabel(null)).toBe("주의 없음");
-    expect(runAttentionBadgeVariant(null)).toBe("outline");
-  });
 });
 
 describe("queueReasonLabel", () => {

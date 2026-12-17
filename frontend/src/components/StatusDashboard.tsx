@@ -9,20 +9,14 @@ import type {
 } from "@/lib/api";
 import type { UseQueryResult } from "@tanstack/react-query";
 
+import { OpsFacts, OpsToneBadge, opsStatus } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { DataLoadError } from "@/components/JobDetailView";
-import {
-  CountList,
-  EmptyState,
-  Metric,
-  Panel,
-  Section,
-} from "@/components/panels";
+import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   getMetrics,
@@ -33,18 +27,13 @@ import {
   RUN_QUEUE_OBSERVER_OPTIONS,
   RUN_QUEUE_QUERY_KEY,
 } from "@/lib/api";
+import { loginOutcomeStatus } from "@/lib/crawl-run-status";
 import {
   assetTypeLabel,
   candidateStatusLabel,
   loginEventLabel,
-  loginOutcomeLabel,
 } from "@/lib/display-labels";
-import {
-  asNum,
-  asRecord,
-  formatBytes,
-  formatDateTimeShort,
-} from "@/lib/format";
+import { asNum, asRecord, formatBytes, formatKstTime } from "@/lib/format";
 
 function auditActionLabel(value: string): string {
   if (value.includes("settings")) return "설정";
@@ -184,11 +173,14 @@ export function StatusDashboard() {
               <p className="text-sm text-text-secondary">
                 위 운영 지표 오류를 해결한 뒤 검수 후보를 다시 확인하세요.
               </p>
+            ) : Object.keys(candidatesByStatus).length === 0 ? (
+              <EmptyState>검수 후보가 없습니다.</EmptyState>
             ) : (
-              <CountList
-                counts={candidatesByStatus}
-                empty="검수 후보가 없습니다."
-                labeler={candidateStatusLabel}
+              <OpsFacts
+                items={Object.entries(candidatesByStatus).map(
+                  ([status, count]) =>
+                    [candidateStatusLabel(status), asNum(count).toLocaleString()] as const,
+                )}
               />
             )}
           </Panel>
@@ -241,41 +233,30 @@ function StorageStatus({
           위 오류를 해결한 뒤 저장소 상세를 다시 확인하세요.
         </p>
       ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <Metric
-              label="상태"
-              value={rustfs?.health?.ok ? "정상" : "확인 필요"}
-            />
-            <Metric
-              label="객체 수"
-              value={asNum(storage?.total_objects).toLocaleString()}
-            />
-            <Metric
-              label="총 용량"
-              value={formatBytes(storage?.total_size_bytes)}
-            />
-            <Metric label="보존 정책" value={rustfs?.retention_policy ?? "-"} />
-          </div>
-          {(storage?.assets ?? rustfs?.assets ?? []).length > 0 ? (
-            <div className="mt-3 flex flex-col divide-y divide-border rounded-control border border-border text-sm">
-              {(storage?.assets ?? rustfs?.assets ?? []).map((asset) => (
-                <div
-                  key={asset.asset_type}
-                  className="flex items-center justify-between gap-3 px-3 py-2"
-                >
-                  <span className="text-text-secondary">
-                    {assetTypeLabel(asset.asset_type)}
-                  </span>
-                  <span>
-                    {asset.count.toLocaleString()}개 ·{" "}
-                    {formatBytes(asset.size_bytes)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </>
+          <OpsFacts
+            items={[
+              [
+                "상태",
+                <OpsToneBadge
+                  key="health"
+                  entry={opsStatus(
+                    "source",
+                    rustfs?.health?.ok ? "ok" : "unavailable",
+                  )}
+                />,
+              ],
+              ["객체 수", asNum(storage?.total_objects).toLocaleString()],
+              ["총 용량", formatBytes(storage?.total_size_bytes)],
+              ["보존 정책", rustfs?.retention_policy ?? "-"],
+              ...(storage?.assets ?? rustfs?.assets ?? []).map(
+                (asset) =>
+                  [
+                    assetTypeLabel(asset.asset_type),
+                    `${asset.count.toLocaleString()}개 · ${formatBytes(asset.size_bytes)}`,
+                  ] as const,
+              ),
+            ]}
+          />
       )}
     </Panel>
   );
@@ -307,16 +288,10 @@ function LoginEventHistory({
                 <span className="font-medium">
                   {loginEventLabel(event.event_type)}
                 </span>
-                <Badge
-                  variant={
-                    event.outcome === "succeeded" ? "secondary" : "outline"
-                  }
-                >
-                  {loginOutcomeLabel(event.outcome)}
-                </Badge>
+                <OpsToneBadge entry={loginOutcomeStatus(event.outcome)} />
               </div>
               <p className="mt-1 text-[12px] text-text-secondary">
-                {formatDateTimeShort(event.created_at)} ·{" "}
+                {formatKstTime(event.created_at)} ·{" "}
                 {event.attempted_username || "-"} · {event.reason || "-"}
               </p>
               <p className="truncate text-[12px] text-text-secondary">
@@ -356,7 +331,7 @@ function AuditEventHistory({
                   {auditActionLabel(log.action)}
                 </span>
                 <span className="text-[12px] text-text-secondary">
-                  {formatDateTimeShort(log.created_at)}
+                  {formatKstTime(log.created_at)}
                 </span>
               </div>
               <p className="truncate text-text-secondary">

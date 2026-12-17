@@ -1,0 +1,84 @@
+// 업무 큐 `crawl_runs`의 상태 값을 Common 운영 상태 레지스트리(`@kor-travel/ui/ops`)의 어휘로 옮기는 얇은 어댑터.
+// 작업 화면(/jobs·/jobs/{id})의 배지·막대 tone은 모두 이 레지스트리를 거친다 — /ops Dagster 화면과 같은 라벨·tone이다.
+// 레지스트리 밖 값은 Common 규칙대로 원문 라벨 + neutral로 그린다.
+import {
+  createOpsStatusRegistry,
+  type OpsStatusEntry,
+  type OpsTone,
+} from "@kor-travel/ui/ops";
+
+import type { CrawlRunSummary, RunAttention } from "@/lib/api";
+import { loginOutcomeLabel, runOutcome } from "@/lib/display-labels";
+
+/**
+ * 앱 확장 표. Common `run`에 없는 쿼터 보류, `alert`의 concierge 의미(확인 필요·재시작됨),
+ * 단계 로그의 `success` 수준만 더한다. 같은 라벨은 같은 tone이어야 한다(Common이 개발 모드에서 검사).
+ */
+export const crawlRunStatusRegistry = createOpsStatusRegistry({
+  run: { QUOTA_DEFERRED: { label: "쿼터 보류", tone: "warning" } },
+  alert: {
+    open: { label: "확인 필요", tone: "destructive" },
+    superseded: { label: "재시작됨", tone: "neutral" },
+  },
+  log_level: { SUCCESS: { label: "성공", tone: "success" } },
+});
+
+const RUN_STATE_KEYS: Readonly<Record<string, string>> = {
+  pending: "QUEUED",
+  running: "STARTED",
+  stale: "STALLED",
+  done: "SUCCESS",
+  failed: "FAILURE",
+  cancelled: "CANCELED",
+  canceled: "CANCELED",
+};
+
+const ATTENTION_KEYS: Readonly<Record<RunAttention, string>> = {
+  open: "open",
+  acknowledged: "acked",
+  superseded: "superseded",
+  resolved: "resolved",
+};
+
+/** 작업 상태(+완료 결과의 쿼터 보류) → Common `run` 값. */
+export function crawlRunStatusKey(
+  run: Pick<CrawlRunSummary, "state" | "result">,
+): string {
+  if (runOutcome(run) === "quota_deferred") return "QUOTA_DEFERRED";
+  const state = (run.state ?? "").trim().toLowerCase();
+  return RUN_STATE_KEYS[state] ?? run.state;
+}
+
+export function crawlRunStatus(
+  run: Pick<CrawlRunSummary, "state" | "result">,
+): OpsStatusEntry {
+  return crawlRunStatusRegistry.get("run", crawlRunStatusKey(run));
+}
+
+export function crawlRunAttention(attention: RunAttention): OpsStatusEntry {
+  return crawlRunStatusRegistry.get(
+    "alert",
+    ATTENTION_KEYS[attention] ?? attention,
+  );
+}
+
+/** 단계 로그 수준(`info`·`success`·`warning`·`error`) → Common `log_level`. */
+export function crawlLogLevel(level: string): OpsStatusEntry {
+  return crawlRunStatusRegistry.get("log_level", level.trim().toUpperCase());
+}
+
+/** 로그인 결과(`/status` 보안 기록). 레지스트리 domain 밖이라 tone만 정하고 라벨은 기존 표를 쓴다. */
+const LOGIN_OUTCOME_TONES: Readonly<Record<string, OpsTone>> = {
+  succeeded: "success",
+  failed: "destructive",
+  denied: "warning",
+};
+
+export function loginOutcomeStatus(
+  outcome: string | null | undefined,
+): OpsStatusEntry {
+  return {
+    label: loginOutcomeLabel(outcome),
+    tone: LOGIN_OUTCOME_TONES[(outcome ?? "").trim().toLowerCase()] ?? "neutral",
+  };
+}
