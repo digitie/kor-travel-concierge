@@ -6,6 +6,7 @@ import type {
   UseInfiniteQueryResult,
 } from "@tanstack/react-query";
 
+import { FilterBar, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -25,31 +26,19 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   listRunQueue,
   listRunsPage,
   RUN_HISTORY_REFETCH_INTERVAL_MS,
   RUN_QUEUE_OBSERVER_OPTIONS,
   RUN_QUEUE_QUERY_KEY,
 } from "@/lib/api";
+import { crawlRunAttention, crawlRunStatus } from "@/lib/crawl-run-status";
 import {
   categoryDisplayLabel,
   jobTypeDisplayLabel,
-  runAttentionBadgeVariant,
-  runAttentionLabel,
-  runOutcomeBadgeVariant,
-  runOutcomeLabel,
-  runOutcomeProgressBarClass,
   targetTypeDisplayLabel,
 } from "@/lib/display-labels";
-import { formatDateTimeShort } from "@/lib/format";
+import { formatKstTime } from "@/lib/format";
 import {
   buildRunHistoryParams,
   JOB_HISTORY_STATE_ALL,
@@ -220,13 +209,9 @@ function RunStatusTable({
             cell: ({ row: { original: run } }) => (
               <>
                 <div className="flex max-w-36 flex-wrap gap-1">
-                  <Badge variant={runOutcomeBadgeVariant(run)}>
-                    {runOutcomeLabel(run)}
-                  </Badge>
+                  <OpsToneBadge entry={crawlRunStatus(run)} />
                   {run.attention ? (
-                    <Badge variant={runAttentionBadgeVariant(run.attention)}>
-                      {runAttentionLabel(run.attention)}
-                    </Badge>
+                    <OpsToneBadge entry={crawlRunAttention(run.attention)} />
                   ) : null}
                 </div>
               </>
@@ -307,17 +292,12 @@ function RunStatusTable({
             },
             cell: ({ row: { original: run } }) => (
               <>
-                <div className="flex w-28 flex-col gap-1">
-                  <div className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
-                    <div
-                      className={runOutcomeProgressBarClass(run)}
-                      style={{ width: progressPercent(run) }}
-                    />
-                  </div>
-                  <span className="text-[12px] text-text-secondary">
-                    {progressPercent(run)}
-                  </span>
-                </div>
+                <OpsMeter
+                  ratio={run.progress}
+                  label="진행률"
+                  text={progressPercent(run)}
+                  tone={crawlRunStatus(run).tone}
+                />
               </>
             ),
           },
@@ -357,9 +337,9 @@ function RunStatusTable({
             cell: ({ row: { original: run } }) => (
               <>
                 <div className="flex flex-col text-[12px] text-text-secondary">
-                  <span>등록 {formatDateTimeShort(run.created_at)}</span>
-                  <span>시작 {formatDateTimeShort(run.started_at)}</span>
-                  <span>종료 {formatDateTimeShort(run.finished_at)}</span>
+                  <span>등록 {formatKstTime(run.created_at)}</span>
+                  <span>시작 {formatKstTime(run.started_at)}</span>
+                  <span>종료 {formatKstTime(run.finished_at)}</span>
                 </div>
               </>
             ),
@@ -499,56 +479,42 @@ function RunHistoryPanel({
 }) {
   return (
     <Panel title="작업 이력">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Select
-          value={stateFilter}
-          onValueChange={(value) =>
-            setStateFilter(value ?? JOB_HISTORY_STATE_ALL)
+      <FilterBar
+        label="작업 이력 필터"
+        className="mb-3"
+        fields={[
+          {
+            kind: "select",
+            name: "state",
+            label: "작업 상태",
+            allLabel: "상태 전체",
+            options: JOB_HISTORY_STATE_OPTIONS,
+          },
+          {
+            kind: "select",
+            name: "type",
+            label: "작업 유형",
+            allLabel: "유형 전체",
+            options: jobTypeOptions.map((jobType) => ({
+              value: jobType,
+              label: jobTypeDisplayLabel(jobType),
+            })),
+          },
+          { kind: "toggle", name: "attention", label: "확인 필요만" },
+        ]}
+        values={{ state: stateFilter, type: typeFilter, attention: attentionOnly }}
+        onChange={(values) => {
+          setStateFilter(
+            typeof values.state === "string" ? values.state : JOB_HISTORY_STATE_ALL,
+          );
+          setTypeFilter(
+            typeof values.type === "string" ? values.type : JOB_HISTORY_TYPE_ALL,
+          );
+          if ((values.attention === true) !== attentionOnly) {
+            setAttention(values.attention === true);
           }
-        >
-          <SelectTrigger className="w-36" aria-label="작업 상태 필터">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {JOB_HISTORY_STATE_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Select
-          value={typeFilter}
-          onValueChange={(value) =>
-            setTypeFilter(value ?? JOB_HISTORY_TYPE_ALL)
-          }
-        >
-          <SelectTrigger className="w-40" aria-label="작업 유형 필터">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value={JOB_HISTORY_TYPE_ALL}>유형 전체</SelectItem>
-              {jobTypeOptions.map((jobType) => (
-                <SelectItem key={jobType} value={jobType}>
-                  {jobTypeDisplayLabel(jobType)}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Button
-          type="button"
-          size="sm"
-          variant={attentionOnly ? "secondary" : "outline"}
-          aria-pressed={attentionOnly}
-          onClick={() => setAttention(!attentionOnly)}
-        >
-          확인 필요만
-        </Button>
-      </div>
+        }}
+      />
 
       <RunHistoryContent
         runsQuery={runsQuery}

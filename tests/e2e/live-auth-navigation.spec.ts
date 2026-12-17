@@ -45,7 +45,7 @@ test('잘못된 비밀번호 오류를 알리고 입력 수정 후 정상 로그
   await page.getByRole('button', { name: '로그인', exact: true }).click();
   await page.waitForURL(/\/jobs\?attention=open$/);
   expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
-  await expect(page.getByRole('button', { name: '확인 필요만', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('switch', { name: '확인 필요만', exact: true })).toHaveAttribute('aria-checked', 'true');
 });
 for (const [code, status, message] of [
   ['RATE_LIMITED', 429, '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.'],

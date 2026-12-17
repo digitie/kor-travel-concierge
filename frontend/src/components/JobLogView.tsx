@@ -1,44 +1,35 @@
 "use client";
 
+import { formatKst, OpsToneBadge } from "@kor-travel/ui/ops";
+
 import { keyedItems } from "@/lib/keyed-items";
 import type { RunStatusLog } from "@/lib/api";
-import { runStateBadgeVariant, runStateLabel } from "@/lib/display-labels";
-import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { crawlLogLevel, crawlRunStatus } from "@/lib/crawl-run-status";
 import { CopyButton } from "@/components/CopyButton";
 
-// 수집 상태 로그·오류를 전체로 보여주고 복사할 수 있는 공용 다이얼로그.
-// HarvestConsole(수집 패널)과 JobDetailDialog(작업 상세) 양쪽에서 재사용한다.
+// 작업(`crawl_runs`)의 상태·현재 메시지·오류·단계 로그를 보여주고 전체를 복사한다.
+// 작업 상세(/jobs/{id})와 작업 상세 본문(JobDetailView)이 쓴다. 배지·시각은 Common 운영 화면과 같은 표기다.
 
 export type JobLogLike = {
   job_id?: string | null;
   state: string;
+  // 완료 결과의 쿼터 보류를 요약·배지와 같게 판정하려고 받는다.
+  result?: Record<string, unknown> | null;
   current_message: string | null;
   last_error: string | null;
   status_logs: RunStatusLog[];
 };
 
-const logTimeFormat = new Intl.DateTimeFormat("ko-KR", {
-  hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Asia/Seoul",
-});
-
-function formatLogTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return logTimeFormat.format(date);
+// 로그 줄은 시각만(KST HH:mm:ss) 보인다. 해석할 수 없는 값은 원문 그대로 둔다. 전체 시각은 복사 본문에 있다.
+function logTime(value: string): string {
+  return formatKst(value)?.slice(11) ?? value;
 }
 
 function buildJobReport(status: JobLogLike): string {
   const lines = [
     "[작업 정보]",
     `job_id: ${status.job_id ?? "-"}`,
-    `상태: ${runStateLabel(status.state)}`,
+    `상태: ${crawlRunStatus({ state: status.state, result: status.result ?? null }).label}`,
     `현재 메시지: ${status.current_message ?? "-"}`,
     `오류: ${status.last_error ?? "-"}`,
     "",
@@ -54,9 +45,12 @@ export function JobLogView({ status }: { status: JobLogLike }) {
   return (
     <div className="flex flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <Badge variant={runStateBadgeVariant(status.state)}>
-          {runStateLabel(status.state)}
-        </Badge>
+        <OpsToneBadge
+          entry={crawlRunStatus({
+            state: status.state,
+            result: status.result ?? null,
+          })}
+        />
         <CopyButton text={buildJobReport(status)} label="전체 복사" />
       </div>
 
@@ -98,8 +92,9 @@ export function JobLogView({ status }: { status: JobLogLike }) {
           ) : (
             keyedItems(status.status_logs, (log) => JSON.stringify([log.timestamp, log.level, log.message])).map(({ item: log, key }) => (
               <div key={key} className="flex flex-col gap-0.5 text-xs">
-                <span className="text-muted-foreground">
-                  {formatLogTime(log.timestamp)} · {log.level}
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <OpsToneBadge entry={crawlLogLevel(log.level)} />
+                  <time dateTime={log.timestamp}>{logTime(log.timestamp)}</time>
                 </span>
                 <span className="break-words whitespace-pre-wrap">
                   {log.message}
@@ -110,29 +105,5 @@ export function JobLogView({ status }: { status: JobLogLike }) {
         </div>
       </div>
     </div>
-  );
-}
-
-export function JobLogDialog({
-  status,
-  title,
-  onClose,
-}: {
-  status: JobLogLike | null;
-  title?: string;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog open={Boolean(status)} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title ?? "작업 로그·오류"}</DialogTitle>
-          <DialogDescription>
-            전체 상태 로그와 오류 메시지
-          </DialogDescription>
-        </DialogHeader>
-        {status ? <JobLogView status={status} /> : null}
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -19,5 +19,5 @@ export function useAdminIdentity() {
 }
 
 export function identityHasRole(identity: AdminIdentity | undefined, role: AdminIdentity["roles"][number]): boolean {
-  return identity?.roles.includes(role) ?? false;
+  return Array.isArray(identity?.roles) && identity.roles.includes(role);
 }

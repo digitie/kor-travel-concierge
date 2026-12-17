@@ -38,8 +38,8 @@
 - header band는 `border-bottom` hairline으로 본문과 나누며, 섹션 라벨 → 제목/행동 → 설명 순서다.
 - 컨트롤 높이는 `h-control` 36px과 `h-control-sm` 30px 두 종류만 사용한다. 기본 반경은
   `rounded-control` 6px, 패널 반경은 `rounded-panel` 8px이다.
-- `Card`/`SectionCard`는 제목 밴드와 flat 본문을 제공한다. 카드 안에 또 다른 장식용 카드를
-  중첩하지 않는다.
+- `Card`/공통 `AdminSectionCard`는 제목 밴드와 flat 본문을 제공한다. 카드 안에 또 다른
+  장식용 카드를 중첩하지 않는다.
 - KPI는 아이콘 타일을 반복하지 않고 `StatStrip`의 숫자·라벨·hairline 조합으로 표현한다.
 - 표·선택 목록·지도는 각각 하나의 containment만 가지며, 좁은 화면에서는 가로 스크롤을 명시한다.
 - Dialog/AlertDialog/Popover는 동일한 overlay·motion·panel 레시피를 공유한다.

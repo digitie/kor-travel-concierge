@@ -1,4 +1,5 @@
 // 날짜·시간·용량·간격 공용 포맷터. 화면마다 복붙되던 사본을 단일 출처로 모은다.
+import { formatKst } from "@kor-travel/ui/ops";
 
 /** ko-KR 날짜+시간 (연-월-일 시:분). 값 없음/비정상은 "-" */
 export function formatDateTime(value: string | null | undefined): string {
@@ -129,4 +130,9 @@ function toDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Common 운영 화면과 같은 KST `YYYY-MM-DD HH:mm:ss`. 값 없음/해석 불가는 "-" */
+export function formatKstTime(value: string | null | undefined): string {
+  return formatKst(value) ?? "-";
 }

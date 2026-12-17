@@ -3,6 +3,7 @@
 "use client";
 
 import { session, subscribeRemoteLogout } from "@/lib/ops-read";
+import { Toast } from "@kor-travel/toast";
 import { AdminIdentity, ADMIN_ROLE, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
 import { buildAdminMenu } from "@kor-travel/ui/admin-menu";
 import { AdminBrandLink, AdminLogoutButton, AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
@@ -192,7 +193,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       }
     >
-      <MenuAccessContext.Provider value={publish}>{children}</MenuAccessContext.Provider>
+      {/* 알림(공통 Toast)은 셸에서 한 번만 제공한다. 페이지는 Toast.Root만 그리고 이 viewport에 쌓인다. */}
+      <Toast.Provider label="알림">
+        <MenuAccessContext.Provider value={publish}>{children}</MenuAccessContext.Provider>
+        <Toast.Viewport
+          label="알림 ({hotkey})"
+          className="fixed right-4 bottom-4 z-50 m-0 flex w-[min(28rem,calc(100vw-2rem))] list-none flex-col gap-2 p-0 outline-none"
+        />
+      </Toast.Provider>
     </AdminShell>
   );
 }

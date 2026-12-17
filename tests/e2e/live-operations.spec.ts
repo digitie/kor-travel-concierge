@@ -1,4 +1,4 @@
-import { test, expect, login, fault, allowed, choose } from './live-ui-fixtures';
+import { test, expect, login, fault, allowed } from './live-ui-fixtures';
 import type { Page } from '@playwright/test';
 const catalog = '/api/v1/admin/ops/dagster/catalog';
 const runs = '/api/v1/admin/ops/dagster/runs';
@@ -115,16 +115,17 @@ test('화면 이탈 때 Dagster 요청 signal을 취소하고 선택 영역을 �
 });
 test('작업 상태·attention 필터는 실제 요청과 URL을 갱신한다', async ({ page }) => {
   await login(page, '/jobs');
-  for (const [name, value] of [['실패', 'failed'], ['완료', 'done'], ['취소', 'cancelled']] as const) {
+  // 작업 이력 필터는 Common FilterBar(native select·switch)다. 라벨은 상태 배지와 같은 운영 레지스트리 라벨이다.
+  for (const [name, value] of [['실패', 'failed'], ['성공', 'done'], ['취소됨', 'cancelled']] as const) {
     const response = page.waitForResponse(r => { const u = new URL(r.url()); return u.pathname === '/api/v1/runs' && u.searchParams.get('state') === value; });
-    await choose(page, '작업 상태 필터', name); const actual = await response;
+    await page.getByLabel('작업 상태', { exact: true }).selectOption({ label: name }); const actual = await response;
     expect(actual.status()).toBe(200); const u = new URL(actual.url());
     expect(u.searchParams.get('terminal')).toBe('true'); expect(u.searchParams.get('user_jobs_only')).toBe('true'); expect(u.searchParams.has('cursor')).toBe(false);
   }
   const attention = page.waitForResponse(r => { const u = new URL(r.url()); return u.pathname === '/api/v1/runs' && u.searchParams.get('attention') === 'open'; });
-  await page.getByRole('button', { name: '확인 필요만', exact: true }).click(); expect((await attention).status()).toBe(200);
+  await page.getByRole('switch', { name: '확인 필요만', exact: true }).click(); expect((await attention).status()).toBe(200);
   await expect(page).toHaveURL(/attention=open/); await page.reload();
-  await expect(page.getByRole('button', { name: '확인 필요만', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('switch', { name: '확인 필요만', exact: true })).toHaveAttribute('aria-checked', 'true');
 });
 for (const path of ['/api/v1/runs/queue', '/api/v1/runs']) {
   test(`작업의 일부 조회 실패는 다른 영역을 보존한다 ${path.split('/').pop()}`, async ({ page, observations }, info) => {
@@ -183,7 +184,6 @@ test('상태 metrics 오류를 다른 운영 정보와 구분하고 복구한다
 test('실제 작업 유형 옵션은 정확한 job_types 요청과 cursor 초기화를 적용한다',async({page})=>{
   const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/runs/queue');await login(page,'/jobs');
   const body=await(await response).json();expect(body.user_job_types.length).toBeGreaterThan(0);
-  await page.getByLabel('작업 유형 필터').click();const option=page.getByRole('option').nth(1);await expect(option).toBeVisible();
   const filtered=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==='/api/v1/runs'&&u.searchParams.get('job_types')===body.user_job_types[0]});
-  await option.click();const result=await filtered;expect(result.status()).toBe(200);const url=new URL(result.url());expect(url.searchParams.has('cursor')).toBe(false);expect(url.searchParams.has('user_jobs_only')).toBe(false);
+  await page.getByLabel('작업 유형',{exact:true}).selectOption(body.user_job_types[0]);const result=await filtered;expect(result.status()).toBe(200);const url=new URL(result.url());expect(url.searchParams.has('cursor')).toBe(false);expect(url.searchParams.has('user_jobs_only')).toBe(false);
 });

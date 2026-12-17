@@ -1885,7 +1885,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     ).toHaveValue('자동 후보 1');
     await page.getByRole('button', { name: '제외', exact: true }).click();
 
-    await expect(page.getByText('자동 후보 1 후보를 제외했습니다.')).toBeVisible();
+    await expect(page.getByText('자동 후보 1 후보를 제외했습니다.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '되돌리기', exact: true }).click();
     await expect.poll(() => requests.reopenCandidateIds).toEqual([1]);
     await expect
@@ -1916,7 +1916,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await expect(
       page.getByText(/응답은 끊겼지만 최신 상태에서 처리 완료를 확인했습니다/),
     ).toBeVisible();
-    await expect(page.getByText('자동 후보 1 후보를 제외했습니다.')).toBeVisible();
+    await expect(page.getByText('자동 후보 1 후보를 제외했습니다.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '되돌리기', exact: true }).click();
     await expect.poll(() => requests.reopenCandidateIds).toEqual([1]);
 
@@ -1946,7 +1946,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await expect(
       page.getByText(/응답은 끊겼지만 최신 상태에서 처리 완료를 확인했습니다/),
     ).toBeVisible();
-    await expect(page.getByText('자동 후보 1 후보를 제외했습니다.')).toBeVisible();
+    await expect(page.getByText('자동 후보 1 후보를 제외했습니다.', { exact: true })).toBeVisible();
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
 
@@ -2182,7 +2182,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await page.getByRole('button', { name: '삭제', exact: true }).click();
     await expect.poll(() => requests.deleteCandidateIds).toEqual([1]);
     await expect(page).toHaveURL(/\/review(?:\?|$)/);
-    await expect(page.getByText('자동 후보 1 후보를 삭제했습니다.')).toBeVisible();
+    await expect(page.getByText('자동 후보 1 후보를 삭제했습니다.', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: '되돌리기', exact: true }).click();
     await expect.poll(() => requests.reopenCandidateIds).toEqual([1]);

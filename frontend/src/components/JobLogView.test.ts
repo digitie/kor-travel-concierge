@@ -1,0 +1,40 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { JobLogView } from "@/components/JobLogView";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function render(status: Parameters<typeof JobLogView>[0]["status"]) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(createElement(JobLogView, { status })));
+  return { container, unmount: () => act(() => root.unmount()) };
+}
+
+const base = {
+  job_id: "7", state: "done", current_message: null, last_error: null,
+  status_logs: [
+    { timestamp: "2026-12-17T03:04:05+00:00", level: "success", message: "끝", progress: 1 },
+    { timestamp: "해석 불가", level: "info", message: "옛 기록", progress: null },
+  ],
+};
+
+it("완료 결과의 쿼터 보류를 요약과 같은 배지로 보인다", () => {
+  const { container, unmount } = render({ ...base, result: { quota_deferred: true } });
+  const badge = container.querySelector('[data-slot="ops-status-badge"]');
+  expect(badge?.textContent).toBe("쿼터 보류");
+  expect(badge?.getAttribute("data-tone")).toBe("warning");
+  unmount();
+});
+
+it("결과가 없으면 성공, 로그 시각은 KST 시각만이고 해석할 수 없으면 원문이다", () => {
+  const { container, unmount } = render(base);
+  expect(container.querySelector('[data-slot="ops-status-badge"]')?.textContent).toBe("성공");
+  const times = [...container.querySelectorAll("time")].map((node) => node.textContent);
+  expect(times).toEqual(["12:04:05", "해석 불가"]);
+  unmount();
+});
