@@ -9,20 +9,14 @@ import type {
 } from "@/lib/api";
 import type { UseQueryResult } from "@tanstack/react-query";
 
+import { OpsFacts, OpsToneBadge } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { DataLoadError } from "@/components/JobDetailView";
-import {
-  CountList,
-  EmptyState,
-  Metric,
-  Panel,
-  Section,
-} from "@/components/panels";
+import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   getMetrics,
@@ -33,18 +27,13 @@ import {
   RUN_QUEUE_OBSERVER_OPTIONS,
   RUN_QUEUE_QUERY_KEY,
 } from "@/lib/api";
+import { loginOutcomeStatus, storageHealthStatus } from "@/lib/crawl-run-status";
 import {
   assetTypeLabel,
   candidateStatusLabel,
   loginEventLabel,
-  loginOutcomeLabel,
 } from "@/lib/display-labels";
-import {
-  asNum,
-  asRecord,
-  formatBytes,
-  formatDateTimeShort,
-} from "@/lib/format";
+import { asNum, asRecord, formatBytes, formatKstTime } from "@/lib/format";
 
 function auditActionLabel(value: string): string {
   if (value.includes("settings")) return "설정";
@@ -58,6 +47,19 @@ function auditTargetLabel(value: string): string {
   if (value === "api_key") return "API 키";
   if (value === "setting") return "설정";
   return value.replaceAll("_", " ");
+}
+
+// OpsFacts는 라벨을 key로 쓴다. 여러 상태가 같은 라벨(예: needs_review·pending → 검수 대기)이면 합친다.
+function countsByLabel(
+  counts: Record<string, unknown>,
+  labeler: (key: string) => string,
+): [string, string][] {
+  const merged = new Map<string, number>();
+  for (const [key, value] of Object.entries(counts)) {
+    const label = labeler(key);
+    merged.set(label, (merged.get(label) ?? 0) + asNum(value));
+  }
+  return [...merged].map(([label, count]) => [label, count.toLocaleString()]);
 }
 
 function subscribeClientState() {
@@ -184,11 +186,11 @@ export function StatusDashboard() {
               <p className="text-sm text-text-secondary">
                 위 운영 지표 오류를 해결한 뒤 검수 후보를 다시 확인하세요.
               </p>
+            ) : Object.keys(candidatesByStatus).length === 0 ? (
+              <EmptyState>검수 후보가 없습니다.</EmptyState>
             ) : (
-              <CountList
-                counts={candidatesByStatus}
-                empty="검수 후보가 없습니다."
-                labeler={candidateStatusLabel}
+              <OpsFacts
+                items={countsByLabel(candidatesByStatus, candidateStatusLabel)}
               />
             )}
           </Panel>
@@ -242,21 +244,21 @@ function StorageStatus({
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <Metric
-              label="상태"
-              value={rustfs?.health?.ok ? "정상" : "확인 필요"}
-            />
-            <Metric
-              label="객체 수"
-              value={asNum(storage?.total_objects).toLocaleString()}
-            />
-            <Metric
-              label="총 용량"
-              value={formatBytes(storage?.total_size_bytes)}
-            />
-            <Metric label="보존 정책" value={rustfs?.retention_policy ?? "-"} />
-          </div>
+          <OpsFacts
+            items={[
+              [
+                "상태",
+                <OpsToneBadge
+                  key="health"
+                  entry={storageHealthStatus(rustfs?.health ?? storage?.health)}
+                />,
+              ],
+              ["객체 수", asNum(storage?.total_objects).toLocaleString()],
+              ["총 용량", formatBytes(storage?.total_size_bytes)],
+              ["보존 정책", rustfs?.retention_policy ?? "-"],
+            ]}
+          />
+          {/* 자산 유형은 라벨이 겹칠 수 있어(subtitle·subtitles → 자막) 원문 유형으로 key를 둔다. */}
           {(storage?.assets ?? rustfs?.assets ?? []).length > 0 ? (
             <div className="mt-3 flex flex-col divide-y divide-border rounded-control border border-border text-sm">
               {(storage?.assets ?? rustfs?.assets ?? []).map((asset) => (
@@ -307,16 +309,10 @@ function LoginEventHistory({
                 <span className="font-medium">
                   {loginEventLabel(event.event_type)}
                 </span>
-                <Badge
-                  variant={
-                    event.outcome === "succeeded" ? "secondary" : "outline"
-                  }
-                >
-                  {loginOutcomeLabel(event.outcome)}
-                </Badge>
+                <OpsToneBadge entry={loginOutcomeStatus(event.outcome)} />
               </div>
               <p className="mt-1 text-[12px] text-text-secondary">
-                {formatDateTimeShort(event.created_at)} ·{" "}
+                {formatKstTime(event.created_at)} ·{" "}
                 {event.attempted_username || "-"} · {event.reason || "-"}
               </p>
               <p className="truncate text-[12px] text-text-secondary">
@@ -356,7 +352,7 @@ function AuditEventHistory({
                   {auditActionLabel(log.action)}
                 </span>
                 <span className="text-[12px] text-text-secondary">
-                  {formatDateTimeShort(log.created_at)}
+                  {formatKstTime(log.created_at)}
                 </span>
               </div>
               <p className="truncate text-text-secondary">

@@ -2,22 +2,18 @@
 
 import type { UseQueryResult } from "@tanstack/react-query";
 
+import { OpsFacts, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useQuery } from "@tanstack/react-query";
-import {
-  CheckCircle2Icon,
-  ExternalLinkIcon,
-  ListChecksIcon,
-  MapPinIcon,
-  TimerIcon,
-} from "lucide-react";
+import { ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { JobLogView } from "@/components/JobLogDialog";
-import { EmptyState, MetricCard, Panel, Section } from "@/components/panels";
+import { JobLogView } from "@/components/JobLogView";
+import { EmptyState, Panel, Section } from "@/components/panels";
+import { StatStrip } from "@/components/StatStrip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,18 +24,13 @@ import {
   type RunPlace,
   type SourceTargetSummary,
 } from "@/lib/api";
+import { crawlRunAttention, crawlRunStatus } from "@/lib/crawl-run-status";
 import {
   categoryDisplayLabel,
   jobTypeDisplayLabel,
-  runAttentionBadgeVariant,
-  runAttentionLabel,
-  runOutcome,
-  runOutcomeBadgeVariant,
-  runOutcomeLabel,
-  runOutcomeProgressBarClass,
   targetTypeDisplayLabel,
 } from "@/lib/display-labels";
-import { durationLabel, formatDateTime, intervalLabel } from "@/lib/format";
+import { durationLabel, formatKstTime, intervalLabel } from "@/lib/format";
 
 function runResultLabel(
   result: Record<string, unknown>,
@@ -162,9 +153,14 @@ export function JobDetailView({
           run={run}
           result={result}
           placesCount={places.length}
+          placesLoading={placesQuery.isLoading}
         />
       ) : target ? (
-        <TargetSummaryCards target={target} videosCount={videos.length} />
+        <TargetSummaryCards
+          target={target}
+          videosCount={videos.length}
+          videosLoading={videosQuery.isLoading}
+        />
       ) : null}
 
       <JobExecutionSummary
@@ -173,7 +169,6 @@ export function JobDetailView({
         result={result}
         target={target}
         fields={fields}
-        variant={variant}
       />
 
       {afterDetails}
@@ -207,76 +202,71 @@ function RunSummaryCards({
   run,
   result,
   placesCount,
+  placesLoading,
 }: {
   run: CrawlRunSummary;
   result: Record<string, unknown>;
   placesCount: number;
+  placesLoading: boolean;
 }) {
   const progress = Math.round((run.progress ?? 0) * 100);
-  const outcome = runOutcome(run);
+  const status = crawlRunStatus(run);
   return (
-    <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-      <MetricCard
-        icon={<ListChecksIcon className="size-4" />}
-        label="상태"
-        value={runOutcomeLabel(run)}
-        tone={
-          outcome === "failed" || outcome === "quota_deferred"
-            ? "warn"
-            : "neutral"
-        }
-      />
-      <MetricCard
-        icon={<TimerIcon className="size-4" />}
-        label="진행률"
-        value={`${progress}%`}
-        tone={run.state.toLowerCase() === "running" ? "active" : "neutral"}
-      />
-      <MetricCard
-        icon={<CheckCircle2Icon className="size-4" />}
-        label="결과"
-        value={runResultLabel(result, Boolean(run.result))}
-      />
-      <MetricCard
-        icon={<MapPinIcon className="size-4" />}
-        label="추출 POI"
-        value={`${placesCount.toLocaleString()}개`}
-      />
-    </section>
+    <StatStrip
+      ariaLabel="작업 요약"
+      className="border-y border-border py-4"
+      items={[
+        { label: "상태", value: status.label, tone: status.tone },
+        {
+          label: "진행률",
+          value: progress,
+          unit: "%",
+          tone: run.state.toLowerCase() === "running" ? "info" : "neutral",
+        },
+        { label: "결과", value: runResultLabel(result, Boolean(run.result)) },
+        {
+          label: "추출 POI",
+          value: placesCount,
+          unit: "개",
+          loading: placesLoading,
+        },
+      ]}
+    />
   );
 }
 
 function TargetSummaryCards({
   target,
   videosCount,
+  videosLoading,
 }: {
   target: SourceTargetSummary;
   videosCount: number;
+  videosLoading: boolean;
 }) {
   return (
-    <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-      <MetricCard
-        icon={<ListChecksIcon className="size-4" />}
-        label="상태"
-        value={target.is_active ? "활성" : "중지"}
-        tone={target.is_active ? "active" : "neutral"}
-      />
-      <MetricCard
-        icon={<TimerIcon className="size-4" />}
-        label="반복 간격"
-        value={intervalLabel(target.scan_interval_minutes)}
-      />
-      <MetricCard
-        icon={<CheckCircle2Icon className="size-4" />}
-        label="실행 횟수"
-        value={`${target.run_count.toLocaleString()}회`}
-      />
-      <MetricCard
-        icon={<MapPinIcon className="size-4" />}
-        label="수집 영상"
-        value={`${videosCount.toLocaleString()}개`}
-      />
-    </section>
+    <StatStrip
+      ariaLabel="반복 작업 요약"
+      className="border-y border-border py-4"
+      items={[
+        {
+          label: "상태",
+          value: target.is_active ? "활성" : "중지",
+          tone: target.is_active ? "success" : "neutral",
+        },
+        {
+          label: "반복 간격",
+          value: intervalLabel(target.scan_interval_minutes),
+        },
+        { label: "실행 횟수", value: target.run_count, unit: "회" },
+        {
+          label: "수집 영상",
+          value: videosCount,
+          unit: "개",
+          loading: videosLoading,
+        },
+      ]}
+    />
   );
 }
 
@@ -294,13 +284,9 @@ function RunProgressPanel({
       <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 flex-1">
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            <Badge variant={runOutcomeBadgeVariant(run)}>
-              {runOutcomeLabel(run)}
-            </Badge>
+            <OpsToneBadge entry={crawlRunStatus(run)} />
             {run.attention ? (
-              <Badge variant={runAttentionBadgeVariant(run.attention)}>
-                {runAttentionLabel(run.attention)}
-              </Badge>
+              <OpsToneBadge entry={crawlRunAttention(run.attention)} />
             ) : null}
             <Badge variant="outline">
               {run.job_type_label ?? jobTypeDisplayLabel(run.job_type)}
@@ -329,21 +315,15 @@ function RunProgressPanel({
             </Link>
           ) : null}
         </div>
-        <div className="w-full shrink-0 lg:w-72">
-          <div className="mb-1 flex items-center justify-between text-[12px]">
-            <span className="font-medium text-text-secondary">진행률</span>
-            <span className="font-bold tabular-nums">{progress}%</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
-            <div
-              className={runOutcomeProgressBarClass(run)}
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-          <div className="mt-2 grid grid-cols-2 gap-2 text-[12px] text-text-secondary">
-            <span>시작 {formatDateTime(run.started_at)}</span>
-            <span>종료 {formatDateTime(run.finished_at)}</span>
-          </div>
+        <div className="flex w-full shrink-0 flex-col gap-2 text-[12px] text-text-secondary lg:w-72">
+          <OpsMeter
+            ratio={run.progress ?? 0}
+            label="진행률"
+            text={`${progress}%`}
+            tone={crawlRunStatus(run).tone}
+          />
+          <span>시작 {formatKstTime(run.started_at)}</span>
+          <span>종료 {formatKstTime(run.finished_at)}</span>
         </div>
       </div>
     </Panel>
@@ -368,8 +348,8 @@ function TargetProgressPanel({ target }: { target: SourceTargetSummary }) {
         {targetName}
       </h2>
       <p className="mt-2 text-[13px] text-text-secondary">
-        다음 실행 {formatDateTime(target.next_crawl_at)} · 최근 실행{" "}
-        {formatDateTime(target.last_crawled_at)}
+        다음 실행 {formatKstTime(target.next_crawl_at)} · 최근 실행{" "}
+        {formatKstTime(target.last_crawled_at)}
       </p>
     </Panel>
   );
@@ -582,103 +562,43 @@ function CollectedVideosTable({
   );
 }
 
-// 라벨:값을 한 줄로 붙여 표시한다(예전엔 라벨/값이 각자 줄을 차지하는 2줄짜리
-// 카드였다 — 재시도/등록/시작/종료처럼 짧은 값에는 불필요하게 넓은 면적이었다).
-// `wrap`(대상/최근 오류처럼 길이가 정해지지 않은 값)은 한 줄로 자르지 않고
-// 줄바꿈한다 — hover 전용 title 툴팁은 터치 기기에서 확인할 방법이 없다.
-// `singleColumn`(페이지의 "작업" 세부 정보처럼 좁은 xl: 사이드바 칼럼에 들어갈 때):
-// `sm:grid-cols-2`는 뷰포트 폭 기준이라 실제 렌더 폭이 좁아도 2열을 강제해
-// 등록/시작/종료 같은 날짜 값이 눌릴 수 있다 — 이럴 땐 1열로 고정한다.
-function MetricGrid({
-  fields,
-  singleColumn,
-}: {
-  fields: { label: string; value: string; wrap?: boolean }[];
-  singleColumn?: boolean;
-}) {
-  return (
-    <div
-      className={`grid grid-cols-1 gap-x-4 ${singleColumn ? "" : "sm:grid-cols-2"}`}
-    >
-      {fields.map((field) => (
-        <div
-          key={field.label}
-          className={`flex min-w-0 gap-3 border-b border-border py-1.5 last:border-b-0 ${
-            singleColumn ? "" : "sm:[&:nth-last-child(-n+2)]:border-b-0"
-          } ${field.wrap ? "items-start" : "items-baseline justify-between"}`}
-        >
-          <span className="shrink-0 text-[12px] text-text-secondary">
-            {field.label}
-          </span>
-          <span
-            className={
-              field.wrap
-                ? "min-w-0 flex-1 text-right text-[13px] font-bold break-words whitespace-normal"
-                : "truncate text-[13px] font-bold"
-            }
-            title={field.wrap ? undefined : field.value}
-          >
-            {field.value}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function buildDetailFields(
   run: CrawlRunSummary | null | undefined,
   target: SourceTargetSummary | null | undefined,
-): { label: string; value: string; wrap?: boolean }[] {
+): [string, string][] {
   return run
     ? [
-        { label: "재시도", value: `${run.retry_count}회` },
-        { label: "등록", value: formatDateTime(run.created_at) },
-        { label: "시작", value: formatDateTime(run.started_at) },
-        { label: "종료", value: formatDateTime(run.finished_at) },
+        ["재시도", `${run.retry_count}회`],
+        ["등록", formatKstTime(run.created_at)],
+        ["시작", formatKstTime(run.started_at)],
+        ["종료", formatKstTime(run.finished_at)],
       ]
     : target
       ? [
-          {
-            label: "대상 유형",
-            value:
-              target.target_type_label ??
+          [
+            "대상 유형",
+            target.target_type_label ??
               targetTypeDisplayLabel(target.target_type),
-          },
-          {
-            label: "대상",
-            value:
-              target.target_label ?? target.display_name ?? target.source_value,
-            // 검색어/제목처럼 길이가 정해지지 않은 값 — 한 줄로 자르면 실제 대상을
-            // 알아볼 수 없게 될 수 있어 줄바꿈을 허용한다.
-            wrap: true,
-          },
-          {
-            label: "기본 카테고리",
-            value: categoryDisplayLabel(
+          ],
+          // 검색어/제목·오류처럼 길이가 정해지지 않은 값도 OpsFacts가 줄바꿈한다(잘라서 hover로 숨기지 않는다).
+          [
+            "대상",
+            target.target_label ?? target.display_name ?? target.source_value,
+          ],
+          [
+            "기본 카테고리",
+            categoryDisplayLabel(
               target.default_category_label ?? target.default_category_code,
             ),
-          },
-          {
-            label: "반복 간격",
-            value: intervalLabel(target.scan_interval_minutes),
-          },
-          {
-            label: "반복 횟수",
-            value: target.max_runs === 0 ? "무한" : String(target.max_runs),
-          },
-          { label: "실행 횟수", value: String(target.run_count) },
-          { label: "활성", value: target.is_active ? "예" : "아니오" },
-          { label: "다음 실행", value: formatDateTime(target.next_crawl_at) },
-          { label: "최근 실행", value: formatDateTime(target.last_crawled_at) },
-          { label: "최근 스캔", value: formatDateTime(target.last_scan_at) },
-          {
-            label: "최근 오류",
-            value: target.last_scan_error ?? "-",
-            // 오류 메시지는 길 수 있어(한 줄 자르기+hover title은 터치 기기에서
-            // 확인할 방법이 없다) 줄바꿈을 허용한다.
-            wrap: true,
-          },
+          ],
+          ["반복 간격", intervalLabel(target.scan_interval_minutes)],
+          ["반복 횟수", target.max_runs === 0 ? "무한" : String(target.max_runs)],
+          ["실행 횟수", String(target.run_count)],
+          ["활성", target.is_active ? "예" : "아니오"],
+          ["다음 실행", formatKstTime(target.next_crawl_at)],
+          ["최근 실행", formatKstTime(target.last_crawled_at)],
+          ["최근 스캔", formatKstTime(target.last_scan_at)],
+          ["최근 오류", target.last_scan_error ?? "-"],
         ]
       : [];
 }
@@ -689,7 +609,6 @@ function JobExecutionSummary({
   result,
   target,
   fields,
-  variant,
 }: {
   run: CrawlRunSummary | null | undefined;
   detailGridClass:
@@ -697,8 +616,7 @@ function JobExecutionSummary({
     | "grid gap-4";
   result: Record<string, unknown>;
   target: SourceTargetSummary | null | undefined;
-  fields: { label: string; value: string; wrap?: boolean }[];
-  variant: "compact" | "page";
+  fields: [string, string][];
 }) {
   return (
     <Section title={run ? "작업" : "반복 작업"}>
@@ -709,7 +627,7 @@ function JobExecutionSummary({
           <TargetProgressPanel target={target} />
         ) : null}
         <Panel title="세부 정보">
-          <MetricGrid fields={fields} singleColumn={variant === "page"} />
+          <OpsFacts items={fields} />
         </Panel>
       </section>
     </Section>
