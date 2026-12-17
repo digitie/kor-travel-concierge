@@ -16,7 +16,8 @@ from concurrent.futures import CancelledError as ThreadCancelledError
 from typing import Any
 
 import requests
-from kortravelcommon.backoff import exponential_delay
+from kortravelcommon.backoff import exponential_delay, retry_after_seconds
+from kortravelcommon.ops.redaction import redact_text
 
 from ktc.core import ops_console
 from ktc.core.config import get_settings
@@ -77,25 +78,36 @@ def _clip(value: Any, limit: int = 240) -> str:
     return " ".join(str(value).split())[:limit]
 
 
-def _mask_secret(value: str, api_key: str) -> str:
+_BARE_QUERY_KEY = re.compile(r"(?i)([?&]key\s*=)(?!\[REDACTED\])[^\s&;,]+")
+_BARE_AUTHORIZATION = re.compile(
+    r"(?i)(authorization\s*:\s*(?:(?:bearer|basic)\s+)?)(?!\[REDACTED\])\S+"
+)
+
+
+def mask_provider_secret(value: str, api_key: str) -> str:
     """`last_error`(DB·운영 콘솔에 노출)에 API 키가 그대로 남지 않도록 가린다.
 
-    `X-goog-api-key` 헤더는 URL에 없지만, provider 오류 응답 메시지가 요청 컨텍스트를
-    반향할 가능성에 대비해 `youtube_client._mask_api_key`와 동일하게 방어한다.
+    키는 헤더로만 보내지만 provider 오류 응답이 요청 컨텍스트를 반향할 수 있다. 이번 호출의
+    키 원문을 먼저 지우고, 나머지 키·Authorization 형태는 Common 마스킹 규칙(`ops.redaction`)에
+    맡긴다(Gemini·DeepSeek 공용).
     """
     if api_key:
-        value = value.replace(api_key, "***")
-    value = re.sub(
-        r"(?i)((?:x-goog-api-key|api[_-]?key|[?&]key)\s*[:=])[^\s&;,]+",
-        r"\1***",
-        value,
-    )
-    value = re.sub(
-        r"(?i)(authorization\s*:\s*(?:bearer\s+)?)\S+",
-        r"\1***",
-        value,
-    )
-    return value
+        value = value.replace(api_key, "[REDACTED]")
+    value = redact_text(value)
+    # Common 규칙이 아직 덮지 않는 두 형태(URL 밖의 `?key=`, scheme 없는 Authorization)만 보강한다.
+    value = _BARE_QUERY_KEY.sub(r"\1[REDACTED]", value)
+    return _BARE_AUTHORIZATION.sub(r"\1[REDACTED]", value)
+
+
+def retry_after_floor(response: Any, *, max_delay_seconds: float) -> float:
+    """429·503의 `Retry-After`(초 또는 HTTP-date)를 상한 안에서 대기 하한으로 돌려준다.
+
+    헤더가 없거나 해석할 수 없으면 0이다. 서버 값을 무한정 따르지 않도록 재시도 상한에서 자른다.
+    """
+    headers = getattr(response, "headers", None)
+    value = headers.get("Retry-After") if headers is not None else None
+    seconds = retry_after_seconds(value if isinstance(value, str) else None)
+    return 0.0 if seconds is None else min(seconds, max_delay_seconds)
 
 
 def _gemini_error_detail(response: Any) -> str | None:
@@ -156,6 +168,7 @@ def post_generate_content(
         if cancelled is not None and cancelled():
             raise ThreadCancelledError("실행 종료로 LLM 재시도를 중단합니다.")
         retryable = False
+        wait_floor = 0.0
         try:
             response = ops_console.recorded_post(
                 "gemini", url, attempt=attempt + 1, headers=headers, json=body, timeout=timeout_seconds
@@ -165,7 +178,7 @@ def post_generate_content(
             # 백오프로 수십 초를 태우지 말고 즉시 실패시킨다.
             raise GeminiRequestError(
                 f"Gemini 호출 실패(요청 구성 오류, model={model}, "
-                f"error={type(exc).__name__}: {_mask_secret(_clip(exc), api_key)})",
+                f"error={type(exc).__name__}: {mask_provider_secret(_clip(exc), api_key)})",
                 model=model,
             ) from exc
         except requests.exceptions.RequestException as exc:
@@ -178,13 +191,17 @@ def post_generate_content(
             status = response.status_code
             if status in RETRYABLE_STATUS:
                 last_status = status
+                if status in {429, 503}:
+                    wait_floor = retry_after_floor(
+                        response, max_delay_seconds=max_delay_seconds
+                    )
                 last_detail = _gemini_error_detail(response)
                 retryable = True
             elif not 200 <= status < 300:
                 detail = _gemini_error_detail(response)
                 message = f"Gemini 호출 실패(status={status}, model={model}"
                 if detail:
-                    message += f", message={_mask_secret(detail, api_key)}"
+                    message += f", message={mask_provider_secret(detail, api_key)}"
                 message += ")"
                 raise GeminiRequestError(message, status_code=status, model=model)
             else:
@@ -192,19 +209,22 @@ def post_generate_content(
         if not retryable or attempt == max_attempts - 1:
             break
         sleep(
-            human_like_retry_delay(
-                attempt,
-                base_delay_seconds=base_delay_seconds,
-                max_delay_seconds=max_delay_seconds,
-                jitter=jitter,
-                rng=rng,
+            max(
+                wait_floor,
+                human_like_retry_delay(
+                    attempt,
+                    base_delay_seconds=base_delay_seconds,
+                    max_delay_seconds=max_delay_seconds,
+                    jitter=jitter,
+                    rng=rng,
+                ),
             )
         )
     detail_suffix = ""
     if last_exc is not None:
-        detail_suffix = f", error={type(last_exc).__name__}: {_mask_secret(_clip(last_exc), api_key)}"
+        detail_suffix = f", error={type(last_exc).__name__}: {mask_provider_secret(_clip(last_exc), api_key)}"
     elif last_detail:
-        detail_suffix = f", message={_mask_secret(last_detail, api_key)}"
+        detail_suffix = f", message={mask_provider_secret(last_detail, api_key)}"
     raise GeminiRequestError(
         f"Gemini 호출 실패(일시 오류 재시도 소진, status={last_status}, model={model}{detail_suffix})",
         status_code=last_status,

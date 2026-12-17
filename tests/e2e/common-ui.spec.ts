@@ -84,16 +84,45 @@ test("검수 공통 표는 체크박스·부분 선택·행 키보드를 구분�
 
 test("데스크톱 Radix Select는 필터와 Escape 포커스를 보존한다", async ({ page }) => {
   await mockApi(page);
-  await login(page, "/jobs");
-  const selects = page.getByRole("combobox");
-  await expect(selects.first()).toBeVisible();
-  await selects.first().click();
+  // 작업 이력 필터는 Common FilterBar(native select)로 옮겼다. Radix Select는 수집 폼에서 본다.
+  await login(page, "/collect");
+  const select = page.locator("#harvest-content-filter");
+  await expect(select).toBeVisible();
+  await select.click();
   await expect(page.getByRole("listbox")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(selects.first()).toBeFocused();
-  await selects.first().click();
+  await expect(select).toBeFocused();
+  await select.click();
   await page.getByRole("option").first().click();
   await expect(page.getByRole("listbox")).toHaveCount(0);
+});
+
+test("작업 이력은 Common 필터 줄·상태 배지로 서버 질의와 URL을 바꾼다", async ({ page }) => {
+  await mockApi(page);
+  const runs: URL[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/runs") runs.push(url);
+  });
+  await login(page, "/jobs");
+  const row = page.getByRole("row", { name: /공통 검증 검색/ }).first();
+  const status = row.locator('[data-slot="ops-status-badge"]').first();
+  await expect(status).toHaveText("성공");
+  await expect(status).toHaveAttribute("data-tone", "success");
+  const filters = page.getByRole("group", { name: "작업 이력 필터" });
+  await filters.getByLabel("작업 상태").selectOption("failed");
+  await expect.poll(() => runs.at(-1)?.searchParams.get("state")).toBe("failed");
+  await filters.getByLabel("작업 유형").selectOption("harvest");
+  await expect.poll(() => runs.at(-1)?.searchParams.get("job_types")).toBe("harvest");
+  const attention = filters.getByRole("switch", { name: "확인 필요만" });
+  await attention.click();
+  await expect(page).toHaveURL(/\/jobs\?attention=open$/);
+  await expect(attention).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => runs.at(-1)?.searchParams.get("attention")).toBe("open");
+  await filters.getByRole("button", { name: "초기화", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs$/);
+  await expect(filters.getByLabel("작업 상태")).toHaveValue("");
+  await expect(attention).toHaveAttribute("aria-checked", "false");
 });
 
 test("터치 Select는 OS picker와 기존 필드 id를 보존한다", async ({ browser }) => {

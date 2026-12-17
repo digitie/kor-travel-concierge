@@ -3,17 +3,16 @@
 // 이미 제공하므로 여기서는 UI 필터 값을 그 계약으로 변환만 한다(재구현 금지).
 
 import type { RunAttention } from "@/lib/api";
+import { crawlRunStatus } from "@/lib/crawl-run-status";
 
-export const JOB_HISTORY_STATE_ALL = "all" as const;
-export const JOB_HISTORY_TYPE_ALL = "all" as const;
+// Common `FilterBar`의 select는 빈 문자열을 "전체"로 쓴다.
+export const JOB_HISTORY_STATE_ALL = "" as const;
+export const JOB_HISTORY_TYPE_ALL = "" as const;
 
-/** 이력은 종료(terminal) 작업만 보여주므로 상태 필터는 종료 상태만 제공한다. */
-export const JOB_HISTORY_STATE_OPTIONS = [
-  { value: JOB_HISTORY_STATE_ALL, label: "전체" },
-  { value: "done", label: "완료" },
-  { value: "failed", label: "실패" },
-  { value: "cancelled", label: "취소" },
-] as const;
+/** 이력은 종료(terminal) 작업만 보여주므로 상태 필터는 종료 상태만 제공한다. 라벨은 상태 배지와 같은 레지스트리 라벨이다. */
+export const JOB_HISTORY_STATE_OPTIONS = (["done", "failed", "cancelled"] as const).map(
+  (value) => ({ value, label: crawlRunStatus({ state: value, result: null }).label }),
+);
 
 export type JobHistoryFilters = {
   attentionOnly: boolean;
@@ -41,10 +40,10 @@ export function buildRunHistoryParams(
   if (filters.attentionOnly) {
     params.attention = "open";
   }
-  if (filters.state && filters.state !== JOB_HISTORY_STATE_ALL) {
+  if (filters.state !== JOB_HISTORY_STATE_ALL) {
     params.state = filters.state;
   }
-  if (filters.jobType && filters.jobType !== JOB_HISTORY_TYPE_ALL) {
+  if (filters.jobType !== JOB_HISTORY_TYPE_ALL) {
     params.jobTypes = [filters.jobType];
   } else {
     params.userJobsOnly = true;

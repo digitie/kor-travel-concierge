@@ -8,13 +8,7 @@ import { useStore } from "zustand";
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeftIcon,
-  CheckCircle2Icon,
-  ExternalLinkIcon,
-  ListVideoIcon,
-  RefreshCwIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 
 import {
   getRun,
@@ -26,9 +20,10 @@ import {
 } from "@/lib/api";
 import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { DataLoadError, JobDetailView } from "@/components/JobDetailView";
-import { JobLogView } from "@/components/JobLogDialog";
+import { JobLogView } from "@/components/JobLogView";
 import { RunActionButtons } from "@/components/RunActionButtons";
-import { EmptyState, MetricCard, Panel, Section } from "@/components/panels";
+import { EmptyState, Panel, Section } from "@/components/panels";
+import { StatStrip } from "@/components/StatStrip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { categoryDisplayLabel } from "@/lib/display-labels";
@@ -180,33 +175,35 @@ function VideoStatsSection({
     <section className="flex flex-col gap-3">
       <h2 className="text-[15px] font-bold">영상 처리</h2>
 
-      <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          icon={<ListVideoIcon className="size-4" />}
-          label="처리 영상"
-          value={
-            hasError
-              ? "—"
-              : `${processed.toLocaleString()} / ${stats.length.toLocaleString()}개`
-          }
-        />
-        <MetricCard
-          icon={<CheckCircle2Icon className="size-4" />}
-          label="추출 POI"
-          value={hasError ? "—" : `${totalPoi.toLocaleString()}개`}
-        />
-        <MetricCard
-          icon={<CheckCircle2Icon className="size-4" />}
-          label="검수 대기"
-          value={hasError ? "—" : `${reviewPoi.toLocaleString()}개`}
-          tone={reviewPoi > 0 ? "warn" : "neutral"}
-        />
-        <MetricCard
-          icon={<CheckCircle2Icon className="size-4" />}
-          label="기본 카테고리"
-          value={defaultCategory}
-        />
-      </section>
+      <StatStrip
+        ariaLabel="영상 처리 요약"
+        className="border-y border-border py-4"
+        items={[
+          {
+            label: "처리 영상",
+            value: hasError
+              ? null
+              : `${processed.toLocaleString()} / ${stats.length.toLocaleString()}`,
+            unit: "개",
+            loading: isLoading,
+          },
+          {
+            label: "추출 POI",
+            value: hasError ? null : totalPoi,
+            unit: "개",
+            loading: isLoading,
+          },
+          {
+            label: "검수 대기",
+            value: hasError ? null : reviewPoi,
+            unit: "개",
+            tone: reviewPoi > 0 ? "warning" : "neutral",
+            loading: isLoading,
+          },
+          // 작업에서 이미 아는 값이라 영상 통계를 기다리지 않는다.
+          { label: "기본 카테고리", value: defaultCategory },
+        ]}
+      />
 
       <Panel title="영상별 POI · 보정 자막 · 재실행">
         {isLoading ? (

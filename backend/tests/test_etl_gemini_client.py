@@ -143,7 +143,7 @@ def test_response_message_detail_masks_api_key(monkeypatch):
             api_key="secret-key-123", model="m", body={}, sleep=lambda _s: None
         )
     assert "secret-key-123" not in str(exc.value)
-    assert "***" in str(exc.value)
+    assert "[REDACTED]" in str(exc.value)
 
 
 def test_exhausted_network_retry_detail_masks_authorization_header(monkeypatch):
@@ -159,3 +159,52 @@ def test_exhausted_network_retry_detail_masks_authorization_header(monkeypatch):
             base_delay_seconds=0.0, sleep=lambda _s: None,
         )
     assert "secret-key-123" not in str(exc.value)
+
+
+class _HeaderResp(_Resp):
+    def __init__(self, status_code: int, headers: dict[str, str]) -> None:
+        super().__init__(status_code)
+        self.headers = headers
+
+
+def test_retry_after_raises_wait_floor_within_cap(monkeypatch):
+    responses = iter(
+        [
+            _HeaderResp(429, {"Retry-After": "40"}),
+            _HeaderResp(503, {"Retry-After": "9999"}),
+            _Resp(200, {"ok": True}),
+        ]
+    )
+    monkeypatch.setattr(
+        gemini_client.requests, "post", lambda *a, **k: next(responses)
+    )
+    slept: list[float] = []
+    assert post_generate_content(
+        api_key="k",
+        model="m",
+        body={},
+        max_attempts=3,
+        base_delay_seconds=1.0,
+        max_delay_seconds=60.0,
+        jitter=0.0,
+        sleep=slept.append,
+    ) == {"ok": True}
+    # 429의 40초는 백오프(1초)보다 길어 하한이 되고, 503의 과도한 값은 상한 60초에서 자른다.
+    assert slept == [40.0, 60.0]
+
+
+def test_mask_provider_secret_uses_common_rules():
+    masked = gemini_client.mask_provider_secret(
+        "bad raw-key-xyz; Authorization: Bearer other-token-1234567890 ?key=AIzaSyABCDEFGHIJ",
+        "raw-key-xyz",
+    )
+    assert "raw-key-xyz" not in masked
+    assert "other-token-1234567890" not in masked
+    assert "AIzaSyABCDEFGHIJ" not in masked
+
+
+def test_mask_provider_secret_keeps_bare_forms_covered():
+    masked = gemini_client.mask_provider_secret(
+        "msg ?key=abcdefghij123 authorization: tok123456789", ""
+    )
+    assert masked == "msg ?key=[REDACTED] authorization: [REDACTED]"
