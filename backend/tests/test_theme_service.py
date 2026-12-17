@@ -260,3 +260,9 @@ def test_long_theme_text_keeps_cursor_decodable():
     # 같은 접두라도 전체 문자열이 다르면 정렬 키가 달라 순회가 겹치지 않는다.
     other = dict(item, title="가" * 511 + "다")
     assert _theme_sort_key(other) != keys
+    # JSON에서 6바이트가 되는 제어 문자로 채운 제목·값도 상한 안에 든다.
+    control = dict(item, title="\x01" * 512, value="\x02" * 255)
+    control_cursor = list_pagination.encode_cursor(
+        fingerprint=fingerprint, snapshot_id=1, keys=_theme_sort_key(control)
+    )
+    assert len(control_cursor) <= list_pagination.CURSOR_MAX_LENGTH

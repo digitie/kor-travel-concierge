@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 from hashlib import sha256
 from typing import Any, Literal
 
@@ -104,17 +105,30 @@ def wants_sources(include: str | None) -> bool:
 _THEME_KIND_ORDER = {"channel": 0, "playlist": 1, "keyword": 2}
 
 
-# 서명 cursor(Common `ops.cursor`)는 2048자까지만 받는다. 긴 제목·검색어(한글 255~512자)도
-# 다음 페이지 cursor가 그 안에 들도록 정렬 키의 문자열을 접두 120자 + 전체 해시로 줄인다.
-_SORT_TEXT_PREFIX = 120
+# 서명 cursor(Common `ops.cursor`)는 2048자까지만 받는다. 긴 제목·검색어도 다음 페이지
+# cursor가 그 안에 들도록, JSON으로 직렬화했을 때 360바이트를 넘는 문자열은 그 안에 드는
+# 접두 + 전체 해시로 줄인다(제어 문자처럼 JSON에서 길어지는 문자도 같은 예산으로 센다).
+_SORT_TEXT_BUDGET = 360
+
+
+def _json_size(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
 
 
 def _bounded_sort_text(value: Any) -> str:
     text = str(value)
-    if len(text) <= _SORT_TEXT_PREFIX:
+    if _json_size(text) <= _SORT_TEXT_BUDGET:
         return text
     digest = sha256(text.encode("utf-8")).hexdigest()[:16]
-    return f"{text[:_SORT_TEXT_PREFIX]}\x00{digest}"
+    budget = _SORT_TEXT_BUDGET - _json_size(f"\x00{digest}")
+    prefix, size = [], 2  # 따옴표 두 개
+    for char in text:
+        width = _json_size(char) - 2
+        if size + width > budget:
+            break
+        prefix.append(char)
+        size += width
+    return f"{''.join(prefix)}\x00{digest}"
 
 
 def _theme_sort_key(item: dict[str, Any]) -> tuple[int, int, str, str]:
