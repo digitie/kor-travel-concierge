@@ -35,6 +35,9 @@ async function render(saveStatus: number) {
         ? Response.json({ status: "ok", settings })
         : Response.json({ detail: "저장 오류" }, { status: saveStatus });
     }
+    // 저장 성공 뒤 무효화된 설정을 다시 읽는다.
+    if (url.endsWith("/api/v1/settings")) return Response.json(settings);
+    if (url.endsWith("/api/v1/admin/public-api-keys")) return Response.json([]);
     return Response.json({
       model: "default", can_edit: false,
       models: [{ id: "default", label: "기존 엔진", available: true }],
