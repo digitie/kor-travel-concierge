@@ -2142,3 +2142,25 @@ bytecode cache를 쓰지 못해 프로세스마다 앱 소스를 다시 컴파�
 유지보수 tick은 2,847 → 약 1,440회. run마다 step 자식 프로세스 하나(기동 약 1.3초·import CPU 약 4초)가 빠진다.
 대신 대화형 작업 발화가 최대 15초 늦고, step 장애(OOM)는 run worker를 함께 끝낸다(job이 op 하나라 잃는 step은 없다).
 
+## ADR-55: 관리 세션에 공용 기준 역할을 두고 런타임 설정은 관리자 proxy 전용으로 한다
+
+- 상태: accepted
+- 날짜: 2026-12-17
+- 결정자: human(공용 설정 구역·메뉴·역할 공통화 지시, Common ADR-024), Claude
+
+배경: `GET·POST /api/v1/settings`는 `require_api_key`만 거쳐 DB·정적 admin API 키로도 provider 키를 바꿀 수 있었다.
+관리 세션에는 역할이 없었고 운영 콘솔만 사용자별 `KTC_OPS_USER_ROLES`를 썼다.
+
+결정:
+- 기준 역할은 Common `kortravelcommon.admin_roles`의 `viewer` ⊂ `operator` ⊂ `admin`이다. BFF 서버가
+  `KTC_ADMIN_SESSION_ROLES`(쉼표 구분, 변수가 없으면 `admin`, 빈 값은 역할 없음)를 읽어 `X-KTC-Roles`로 넘기고
+  브라우저가 보낸 같은 헤더는 버린다. API는 관리자 proxy 비밀을 통과한 요청에서만 이 헤더를 읽는다.
+- 인증이 필요한 환경(`Settings.auth_required`)에서 헤더가 없거나 비었거나 형식이 틀리면 403이다. 로컬은 헤더가 없을 때만 admin이다.
+- 관리자 proxy 요청의 기본 등급은 조회 `viewer`, 쓰기 `operator`, 삭제(`DELETE`) `admin`이다. 런타임 설정 쓰기,
+  공개 API 키 발급·폐기, 심층 조사 모델 변경, 로그인 기록 조회는 `admin`이다. 로그인 경계의 `POST /admin/auth-events`는
+  역할 없이 proxy 비밀만 요구하고 BFF가 브라우저 쓰기를 막는다.
+- `GET·POST /api/v1/settings`는 관리자 proxy 전용이다(조회 viewer, 쓰기 admin). admin API 키 자동화는 설정을 다룰 수 없다.
+- 운영 콘솔은 `KTC_OPS_USER_ROLES`와 기준 역할을 함께 만족해야 한다. 조회는 viewer, 동작은 operator, 공용 등급 3
+  (`run.force_terminate`)은 admin이다.
+- 화면은 `GET /api/v1/admin/me`(`{actor, roles}`)로 rail 하단 `AdminIdentity`와 설정 편집 가능 여부를 정한다.
+- 감사 기록의 비밀 가림은 Common `redact_secrets`를 쓴다. 대체 문자열은 `***`에서 `[REDACTED]`로 바뀐다.
