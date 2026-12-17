@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
     paths: ["frontend/**", "tests/**", "docker-compose.yml", "scripts/n150-live-ui-e2e.sh", ".github/workflows/frontend.yml", ".nvmrc", ".github/workflows/common-frontend-policy.yml"]
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
