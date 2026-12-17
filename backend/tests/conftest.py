@@ -75,3 +75,23 @@ async def session_factory(engine):
 async def session(session_factory):
     async with session_factory() as s:
         yield s
+
+
+ADMIN_PROXY_SECRET = "test-admin-proxy-secret"
+
+
+@pytest_asyncio.fixture
+async def settings_client(client):
+    """각 모듈의 ``client``에 관리자 proxy 헤더를 더한다.
+
+    런타임 설정 API는 관리자 proxy(BFF) 전용이다. 로컬은 역할 헤더가 없으면 admin이다.
+    """
+    from ktc.core.config import Settings, get_settings
+    from main import app
+
+    settings = Settings(APP_ENV="local", KTC_ADMIN_PROXY_SECRET=ADMIN_PROXY_SECRET)
+    app.dependency_overrides[get_settings] = lambda: settings
+    client.headers.update(
+        {"X-KTC-Actor": "admin", "X-KTC-Admin-Proxy-Secret": ADMIN_PROXY_SECRET}
+    )
+    yield client

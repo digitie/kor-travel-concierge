@@ -311,9 +311,9 @@ async def test_refresh_and_full_export_concurrency_have_one_change_and_fixpoint(
 
 
 async def test_internal_cursor_cannot_be_edited_through_public_settings(
-    client, session_factory
+    settings_client, session_factory
 ):
-    response = await client.post("/api/v1/settings", json={refresh.CURSOR_KEY: TOKEN})
+    response = await settings_client.post("/api/v1/settings", json={refresh.CURSOR_KEY: TOKEN})
     assert response.status_code == 400 and await cursor(session_factory) is None
 
 
@@ -409,8 +409,8 @@ async def test_new_epoch_does_not_reuse_previous_epoch_progress(
     assert all(geo.calls[lon] == 1 for _, lon in rows)
 
 
-async def test_progress_key_is_not_publicly_writable(client):
-    response = await client.post(
+async def test_progress_key_is_not_publicly_writable(settings_client):
+    response = await settings_client.post(
         "/api/v1/settings",
         json={refresh.PROGRESS_KEY: json.dumps({"token": TOKEN, "after": 999})},
     )

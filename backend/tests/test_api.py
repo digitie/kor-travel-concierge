@@ -883,26 +883,26 @@ async def test_acknowledge_run_api(client, session):
     assert missing.status_code == 404
 
 
-async def test_settings_roundtrip(client):
-    resp = await client.post("/api/v1/settings", json={"gemini_engine_version": "gemini-2.0-flash"})
+async def test_settings_roundtrip(settings_client):
+    resp = await settings_client.post("/api/v1/settings", json={"gemini_engine_version": "gemini-2.0-flash"})
     assert resp.status_code == 200
     assert resp.json()["settings"]["gemini_engine_version"] == "gemini-2.0-flash"
     assert "gemini-2.0-flash" in resp.json()["settings"]["gemini_engine_options"]
 
-    get_resp = await client.get("/api/v1/settings")
+    get_resp = await settings_client.get("/api/v1/settings")
     assert get_resp.json()["gemini_engine_version"] == "gemini-2.0-flash"
     assert get_resp.json()["gemini_engine_default"] == "gemini-2.5-flash"
     assert "gemini-2.0-flash" in get_resp.json()["gemini_engine_options"]
 
 
-async def test_settings_rejects_unknown_keys(client):
-    resp = await client.post("/api/v1/settings", json={"GEMINI_API_KEY": "plain-secret"})
+async def test_settings_rejects_unknown_keys(settings_client):
+    resp = await settings_client.post("/api/v1/settings", json={"GEMINI_API_KEY": "plain-secret"})
     assert resp.status_code == 400
     assert "지원하지 않는 설정 키" in resp.json()["detail"]
 
 
-async def test_settings_rejects_unknown_gemini_engine(client):
-    resp = await client.post(
+async def test_settings_rejects_unknown_gemini_engine(settings_client):
+    resp = await settings_client.post(
         "/api/v1/settings",
         json={"gemini_engine_version": "gemini-unknown-model"},
     )
@@ -2871,8 +2871,8 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
         assert resolution["nearby"]["selected_place_id"] == existing_id
 
 
-async def test_settings_post_saves_api_key_and_exposes_set_flag(client, session):
-    resp = await client.post(
+async def test_settings_post_saves_api_key_and_exposes_set_flag(settings_client, session):
+    resp = await settings_client.post(
         "/api/v1/settings", json={"google_places_api_key": "g-secret-123"}
     )
     assert resp.status_code == 200
@@ -2883,14 +2883,14 @@ async def test_settings_post_saves_api_key_and_exposes_set_flag(client, session)
         await settings_service.get_setting(session, "google_places_api_key")
         == "g-secret-123"
     )
-    got = await client.get("/api/v1/settings")
+    got = await settings_client.get("/api/v1/settings")
     assert got.json()["api_keys"]["google_places_api_key"]["set"] is True
     assert "g-secret-123" not in got.text
 
 
-async def test_settings_post_empty_key_does_not_overwrite(client, session):
-    await client.post("/api/v1/settings", json={"google_places_api_key": "kept-value"})
-    resp = await client.post("/api/v1/settings", json={"google_places_api_key": ""})
+async def test_settings_post_empty_key_does_not_overwrite(settings_client, session):
+    await settings_client.post("/api/v1/settings", json={"google_places_api_key": "kept-value"})
+    resp = await settings_client.post("/api/v1/settings", json={"google_places_api_key": ""})
     assert resp.status_code == 200
     # 빈 값으로 덮어쓰지 않는다(미입력=변경 없음).
     assert (
@@ -2899,8 +2899,8 @@ async def test_settings_post_empty_key_does_not_overwrite(client, session):
     )
 
 
-async def test_settings_post_masks_secret_in_audit(client, session):
-    resp = await client.post(
+async def test_settings_post_masks_secret_in_audit(settings_client, session):
+    resp = await settings_client.post(
         "/api/v1/settings", json={"deepseek_api_key": "ds-secret-xyz"}
     )
     assert resp.status_code == 200
@@ -2908,7 +2908,7 @@ async def test_settings_post_masks_secret_in_audit(client, session):
     settings_logs = [log for log in logs if log.action == "settings.update"]
     assert settings_logs
     assert "ds-secret-xyz" not in settings_logs[0].payload_json
-    assert "***" in settings_logs[0].payload_json
+    assert "[REDACTED]" in settings_logs[0].payload_json
 
 
 async def test_run_labels_human_readable(client, session):
