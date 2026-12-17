@@ -7,7 +7,7 @@ import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 
 // 공통 Toast(Radix)로 띄운다. 표시 여부는 상위의 되돌리기 상태가 정하므로 자동으로 닫지 않는다.
-// 닫힘은 닫기 버튼, 알림 안에서 누른 Escape, 밀어 닫기만 받고 처리 중에는 무시한다.
+// 닫힘은 닫기 버튼과 알림 안에서 누른 Escape만 받고 처리 중에는 무시한다.
 export function ReviewUndoSnackbar({
   candidateName,
   actionLabel,
@@ -26,6 +26,9 @@ export function ReviewUndoSnackbar({
   onDismiss: () => void;
 }) {
   const toastRef = useRef<HTMLLIElement>(null);
+  // Radix는 문서 전체의 Escape에 닫기를 요청한다. 알림 밖 Escape는 기본 동작을 막지 않고
+  // (검색어 지우기·popover 닫기 등이 그대로 동작) 닫기 요청만 무시한다.
+  const ignoreCloseRef = useRef(false);
   return (
     <Toast.Root
       ref={toastRef}
@@ -33,14 +36,18 @@ export function ReviewUndoSnackbar({
       duration={Infinity}
       open
       onOpenChange={(open) => {
-        if (!open && !pending) onDismiss();
+        const ignore = ignoreCloseRef.current;
+        ignoreCloseRef.current = false;
+        if (!open && !ignore && !pending) onDismiss();
       }}
-      // 다른 곳에서 누른 Escape(검수 단축키·입력 취소)가 되돌리기 기회를 지우지 않게 한다.
       onEscapeKeyDown={(event) => {
-        if (!(event.target instanceof Node && toastRef.current?.contains(event.target))) {
-          event.preventDefault();
-        }
+        const inside = event.target instanceof Node && toastRef.current?.contains(event.target) === true;
+        ignoreCloseRef.current = !inside;
+        // 처리 중 알림 안의 Escape만 막아 초점이 viewport로 옮겨 가지 않게 한다.
+        if (inside && pending) event.preventDefault();
       }}
+      // 밀어 닫기 표현이 없어 끌기만으로 사라지지 않게 한다. 닫기 버튼과 Escape로 닫는다.
+      onSwipeEnd={(event) => event.preventDefault()}
       className="flex flex-col gap-2 rounded-panel border border-border bg-card p-3 shadow-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <div className="flex items-start justify-between gap-3">

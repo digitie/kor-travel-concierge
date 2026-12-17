@@ -320,7 +320,8 @@ function AiEngineSettings({
           key={mutation.submittedAt}
           id="success-toast"
           type="background"
-          className="rounded-panel border border-border bg-card p-3 shadow-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          // 밀어 닫기 중에는 손가락을 따라 움직이고, 취소하면 제자리로 돌아온다.
+          className="rounded-panel border border-border bg-card p-3 shadow-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[swipe=move]:translate-x-(--radix-toast-swipe-move-x) data-[swipe=cancel]:translate-x-0 data-[swipe=cancel]:transition-transform motion-reduce:transition-none"
         >
           <Toast.Title className="text-[13px] text-success">저장했습니다.</Toast.Title>
         </Toast.Root>

@@ -45,9 +45,9 @@ const button = (name: string) => [...document.querySelectorAll("button")]
 
 async function press(target: HTMLElement) {
   target.focus();
-  await act(async () => {
-    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-  });
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => { target.dispatchEvent(event); });
+  return event;
 }
 
 it("알림 영역에 처리 결과와 되돌리기 동작을 보여주고 자동으로 닫지 않는다", async () => {
@@ -72,10 +72,15 @@ it("되돌리기는 알림을 닫지 않고 닫기 버튼만 알림을 지운다
   expect(onDismiss).toHaveBeenCalledTimes(1);
 });
 
-it("알림 밖의 Escape는 되돌리기 기회를 지우지 않고 알림 안의 Escape만 닫는다", async () => {
+it("알림 밖의 Escape는 기본 동작을 막지 않고 되돌리기 기회도 지우지 않는다", async () => {
   await render();
-  await press(document.getElementById("outside")!);
+  for (let count = 0; count < 2; count += 1) {
+    const event = await press(document.getElementById("outside")!);
+    expect(event.defaultPrevented).toBe(false);
+  }
   expect(onDismiss).not.toHaveBeenCalled();
+  expect(toast()?.dataset.state).toBe("open");
+  // 밖에서 무시한 뒤에도 알림 안의 Escape는 그대로 닫는다.
   await press(button("되돌리기"));
   expect(onDismiss).toHaveBeenCalledTimes(1);
 });
@@ -85,7 +90,14 @@ it("처리 중에는 되돌리기와 닫기를 막고 Escape도 무시한다", a
   expect(button("되돌리기").disabled).toBe(true);
   expect(button("되돌리기 알림 닫기").disabled).toBe(true);
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("복구 결과를 확인하지 못했습니다.");
-  await press(toast()!);
+  const inside = toast()!;
+  const event = await press(inside);
+  expect(onDismiss).not.toHaveBeenCalled();
+  // 처리 중에는 알림 안의 Escape를 받아 초점을 알림에 남긴다.
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(inside);
+  const outside = await press(document.getElementById("outside")!);
+  expect(outside.defaultPrevented).toBe(false);
   expect(onDismiss).not.toHaveBeenCalled();
 });
 
