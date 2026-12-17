@@ -49,6 +49,8 @@ async function render(saveStatus: number) {
   client.setQueryData(["categories"], []);
   client.setQueryData(["public-api-keys"], []);
   client.setQueryData(["runtime-settings"], settings);
+  // 설정 편집은 admin 역할에서만 열린다.
+  client.setQueryData(["admin-identity"], { actor: "admin", roles: ["viewer", "operator", "admin"] });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -69,7 +71,7 @@ async function render(saveStatus: number) {
 // AI 엔진 구역(공용 SettingsSection)의 저장 막대.
 function aiSection() {
   return [...document.querySelectorAll('[data-slot="settings-section"]')]
-    .find(section => section.querySelector("h2")?.textContent === "AI 엔진");
+    .find(section => [...section.querySelectorAll("[role=heading]")].some(h => h.textContent === "AI 엔진"));
 }
 
 async function save() {
