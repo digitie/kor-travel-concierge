@@ -7,8 +7,14 @@ import {
   type OpsTone,
 } from "@kor-travel/ui/ops";
 
-import type { CrawlRunSummary, RunAttention } from "@/lib/api";
-import { loginOutcomeLabel, runOutcome } from "@/lib/display-labels";
+import type { RunAttention } from "@/lib/api";
+import { loginOutcomeLabel } from "@/lib/display-labels";
+
+/** 작업 상태 입력. 단계 로그만 가진 화면도 쓰도록 state는 서버 원문 문자열을 받는다. */
+export type CrawlRunStatusInput = {
+  state: string;
+  result: Record<string, unknown> | null;
+};
 
 /**
  * 앱 확장 표. Common `run`에 없는 쿼터 보류, `alert`의 concierge 의미(확인 필요·재시작됨),
@@ -41,17 +47,14 @@ const ATTENTION_KEYS: Readonly<Record<RunAttention, string>> = {
 };
 
 /** 작업 상태(+완료 결과의 쿼터 보류) → Common `run` 값. */
-export function crawlRunStatusKey(
-  run: Pick<CrawlRunSummary, "state" | "result">,
-): string {
-  if (runOutcome(run) === "quota_deferred") return "QUOTA_DEFERRED";
+export function crawlRunStatusKey(run: CrawlRunStatusInput): string {
   const state = (run.state ?? "").trim().toLowerCase();
+  // `runOutcome`과 같은 규칙: 완료 결과의 명시적 boolean true만 쿼터 보류다.
+  if (state === "done" && run.result?.quota_deferred === true) return "QUOTA_DEFERRED";
   return RUN_STATE_KEYS[state] ?? run.state;
 }
 
-export function crawlRunStatus(
-  run: Pick<CrawlRunSummary, "state" | "result">,
-): OpsStatusEntry {
+export function crawlRunStatus(run: CrawlRunStatusInput): OpsStatusEntry {
   return crawlRunStatusRegistry.get("run", crawlRunStatusKey(run));
 }
 

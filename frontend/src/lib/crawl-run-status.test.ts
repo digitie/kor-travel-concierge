@@ -20,6 +20,11 @@ describe("crawl run → Common 운영 상태 레지스트리", () => {
     expect(crawlRunStatusKey({ state: "cancelled", result: null })).toBe("CANCELED");
   });
 
+  it("명시적 boolean true만 쿼터 보류로 본다", () => {
+    expect(crawlRunStatusKey({ state: "done", result: { quota_deferred: "true" } })).toBe("SUCCESS");
+    expect(crawlRunStatusKey({ state: "running", result: { quota_deferred: true } })).toBe("STARTED");
+  });
+
   it("쿼터로 보류된 완료는 앱 확장 값(warning)이다", () => {
     expect(
       crawlRunStatus({ state: "done", result: { quota_deferred: true } }),
