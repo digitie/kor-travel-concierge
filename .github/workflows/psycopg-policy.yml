@@ -1,10 +1,32 @@
 name: Psycopg source policy
 
 on:
+  # PR은 검사기가 읽는 선언 파일이 바뀔 때만 돈다(check_versions.py가 읽는 파일: requirements*·constraints·
+  # pyproject·lock·package*.json·.github/workflows/*, 그리고 Dockerfile.python 설치 계약 시험).
+  # main push와 수동 실행은 경로와 관계없이 전체를 본다.
   pull_request:
+    paths:
+      - "**/requirements*.txt"
+      - "**/*constraints*.txt"
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/poetry.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/Dockerfile*"
+      - ".nvmrc"
+      - ".github/workflows/**"
+      - "backend/tests/test_application_build_contract.py"
+      - "scripts/check_application_install.py"
   push:
     branches: [main]
   workflow_dispatch:
+
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
