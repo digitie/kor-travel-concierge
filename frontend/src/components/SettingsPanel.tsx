@@ -11,6 +11,7 @@ import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
+import { Toast } from "@kor-travel/toast";
 import { AiSearchSettings } from "@kor-travel/ui/ai-search";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -314,9 +315,15 @@ function AiEngineSettings({
         <p className="text-[13px] text-destructive">{mutation.error.message}</p>
       ) : null}
       {mutation.isSuccess ? (
-        <p id="success-toast" className="text-[13px] text-success">
-          저장했습니다.
-        </p>
+        // 저장할 때마다 새 알림으로 띄우고 공통 Toast 기본 시간 뒤 닫는다.
+        <Toast.Root
+          key={mutation.submittedAt}
+          id="success-toast"
+          type="background"
+          className="rounded-panel border border-border bg-card p-3 shadow-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <Toast.Title className="text-[13px] text-success">저장했습니다.</Toast.Title>
+        </Toast.Root>
       ) : null}
     </section>
   );

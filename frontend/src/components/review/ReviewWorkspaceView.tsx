@@ -112,6 +112,8 @@ export function ReviewWorkspaceView(model: ReviewWorkspaceModel) {
 
       {reviewUndoState.current ? (
         <ReviewUndoSnackbar
+          // 새 처리 건은 새 알림으로 다시 읽힌다.
+          key={reviewUndoState.current.descriptor.token}
           candidateName={reviewUndoState.current.candidateName}
           actionLabel={
             reviewUndoState.current.action === "create_place" ||
