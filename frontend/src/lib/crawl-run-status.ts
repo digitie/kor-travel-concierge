@@ -8,7 +8,7 @@ import {
 } from "@kor-travel/ui/ops";
 
 import type { RunAttention } from "@/lib/api";
-import { loginOutcomeLabel } from "@/lib/display-labels";
+import { loginOutcomeLabel, runOutcome } from "@/lib/display-labels";
 
 /** 작업 상태 입력. 단계 로그만 가진 화면도 쓰도록 state는 서버 원문 문자열을 받는다. */
 export type CrawlRunStatusInput = {
@@ -27,6 +27,8 @@ export const crawlRunStatusRegistry = createOpsStatusRegistry({
     superseded: { label: "재시작됨", tone: "neutral" },
   },
   log_level: { SUCCESS: { label: "성공", tone: "success" } },
+  // 저장소 health 검사가 실패로 답한 경우(장애). 응답이 없을 때의 "확인 불가"와 구분한다.
+  source: { down: { label: "오류", tone: "destructive" } },
 });
 
 const RUN_STATE_KEYS: Readonly<Record<string, string>> = {
@@ -48,9 +50,9 @@ const ATTENTION_KEYS: Readonly<Record<RunAttention, string>> = {
 
 /** 작업 상태(+완료 결과의 쿼터 보류) → Common `run` 값. */
 export function crawlRunStatusKey(run: CrawlRunStatusInput): string {
+  // 쿼터 보류 판정은 `runOutcome` 하나가 정본이다(완료 결과의 명시적 boolean true만).
+  if (runOutcome(run) === "quota_deferred") return "QUOTA_DEFERRED";
   const state = (run.state ?? "").trim().toLowerCase();
-  // `runOutcome`과 같은 규칙: 완료 결과의 명시적 boolean true만 쿼터 보류다.
-  if (state === "done" && run.result?.quota_deferred === true) return "QUOTA_DEFERRED";
   return RUN_STATE_KEYS[state] ?? run.state;
 }
 
@@ -68,6 +70,14 @@ export function crawlRunAttention(attention: RunAttention): OpsStatusEntry {
 /** 단계 로그 수준(`info`·`success`·`warning`·`error`) → Common `log_level`. */
 export function crawlLogLevel(level: string): OpsStatusEntry {
   return crawlRunStatusRegistry.get("log_level", level.trim().toUpperCase());
+}
+
+/** RustFS health → `source` 값. 검사 실패(ok=false)는 장애, 응답 자체가 없으면 확인 불가다. */
+export function storageHealthStatus(
+  health: { ok: boolean } | null | undefined,
+): OpsStatusEntry {
+  const key = !health ? "unavailable" : health.ok ? "ok" : "down";
+  return crawlRunStatusRegistry.get("source", key);
 }
 
 /** 로그인 결과(`/status` 보안 기록). 레지스트리 domain 밖이라 tone만 정하고 라벨은 기존 표를 쓴다. */

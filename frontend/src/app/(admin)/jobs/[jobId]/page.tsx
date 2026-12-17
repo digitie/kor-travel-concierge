@@ -178,7 +178,6 @@ function VideoStatsSection({
       <StatStrip
         ariaLabel="영상 처리 요약"
         className="border-y border-border py-4"
-        isLoading={isLoading}
         items={[
           {
             label: "처리 영상",
@@ -186,14 +185,22 @@ function VideoStatsSection({
               ? null
               : `${processed.toLocaleString()} / ${stats.length.toLocaleString()}`,
             unit: "개",
+            loading: isLoading,
           },
-          { label: "추출 POI", value: hasError ? null : totalPoi, unit: "개" },
+          {
+            label: "추출 POI",
+            value: hasError ? null : totalPoi,
+            unit: "개",
+            loading: isLoading,
+          },
           {
             label: "검수 대기",
             value: hasError ? null : reviewPoi,
             unit: "개",
             tone: reviewPoi > 0 ? "warning" : "neutral",
+            loading: isLoading,
           },
+          // 작업에서 이미 아는 값이라 영상 통계를 기다리지 않는다.
           { label: "기본 카테고리", value: defaultCategory },
         ]}
       />

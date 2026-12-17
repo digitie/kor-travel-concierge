@@ -8,6 +8,7 @@ import {
   crawlRunStatusKey,
   crawlRunStatusRegistry,
   loginOutcomeStatus,
+  storageHealthStatus,
 } from "@/lib/crawl-run-status";
 
 describe("crawl run → Common 운영 상태 레지스트리", () => {
@@ -23,6 +24,14 @@ describe("crawl run → Common 운영 상태 레지스트리", () => {
   it("명시적 boolean true만 쿼터 보류로 본다", () => {
     expect(crawlRunStatusKey({ state: "done", result: { quota_deferred: "true" } })).toBe("SUCCESS");
     expect(crawlRunStatusKey({ state: "running", result: { quota_deferred: true } })).toBe("STARTED");
+  });
+
+  it("모르는 상태는 원문 라벨·neutral, canceled 별칭은 취소됨이다", () => {
+    expect(crawlRunStatus({ state: "mystery", result: null })).toEqual({ label: "mystery", tone: "neutral" });
+    expect(crawlRunStatus({ state: "canceled", result: null })).toEqual(
+      crawlRunStatus({ state: "cancelled", result: null }),
+    );
+    expect(crawlLogLevel("trace")).toEqual({ label: "TRACE", tone: "neutral" });
   });
 
   it("쿼터로 보류된 완료는 앱 확장 값(warning)이다", () => {
@@ -53,6 +62,12 @@ describe("crawl run → Common 운영 상태 레지스트리", () => {
 
   it("앱 확장 표도 같은 라벨⇒같은 tone 불변을 지킨다", () => {
     expect(findToneConflict(crawlRunStatusRegistry.table)).toBeNull();
+  });
+
+  it("저장소 health 실패는 장애(destructive), 응답 없음은 확인 불가다", () => {
+    expect(storageHealthStatus({ ok: true }).tone).toBe("success");
+    expect(storageHealthStatus({ ok: false })).toEqual({ label: "오류", tone: "destructive" });
+    expect(storageHealthStatus(undefined)).toEqual({ label: "확인 불가", tone: "warning" });
   });
 
   it("로그인 결과 tone", () => {

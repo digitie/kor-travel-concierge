@@ -1,11 +1,10 @@
 "use client";
 
-import { OpsToneBadge } from "@kor-travel/ui/ops";
+import { formatKst, OpsToneBadge } from "@kor-travel/ui/ops";
 
 import { keyedItems } from "@/lib/keyed-items";
 import type { RunStatusLog } from "@/lib/api";
 import { crawlLogLevel, crawlRunStatus } from "@/lib/crawl-run-status";
-import { formatKstTime } from "@/lib/format";
 import { CopyButton } from "@/components/CopyButton";
 
 // 작업(`crawl_runs`)의 상태·현재 메시지·오류·단계 로그를 보여주고 전체를 복사한다.
@@ -14,16 +13,23 @@ import { CopyButton } from "@/components/CopyButton";
 export type JobLogLike = {
   job_id?: string | null;
   state: string;
+  // 완료 결과의 쿼터 보류를 요약·배지와 같게 판정하려고 받는다.
+  result?: Record<string, unknown> | null;
   current_message: string | null;
   last_error: string | null;
   status_logs: RunStatusLog[];
 };
 
+// 로그 줄은 시각만(KST HH:mm:ss) 보인다. 해석할 수 없는 값은 원문 그대로 둔다. 전체 시각은 복사 본문에 있다.
+function logTime(value: string): string {
+  return formatKst(value)?.slice(11) ?? value;
+}
+
 function buildJobReport(status: JobLogLike): string {
   const lines = [
     "[작업 정보]",
     `job_id: ${status.job_id ?? "-"}`,
-    `상태: ${crawlRunStatus({ state: status.state, result: null }).label}`,
+    `상태: ${crawlRunStatus({ state: status.state, result: status.result ?? null }).label}`,
     `현재 메시지: ${status.current_message ?? "-"}`,
     `오류: ${status.last_error ?? "-"}`,
     "",
@@ -39,7 +45,12 @@ export function JobLogView({ status }: { status: JobLogLike }) {
   return (
     <div className="flex flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <OpsToneBadge entry={crawlRunStatus({ state: status.state, result: null })} />
+        <OpsToneBadge
+          entry={crawlRunStatus({
+            state: status.state,
+            result: status.result ?? null,
+          })}
+        />
         <CopyButton text={buildJobReport(status)} label="전체 복사" />
       </div>
 
@@ -83,7 +94,7 @@ export function JobLogView({ status }: { status: JobLogLike }) {
               <div key={key} className="flex flex-col gap-0.5 text-xs">
                 <span className="flex items-center gap-1.5 text-muted-foreground">
                   <OpsToneBadge entry={crawlLogLevel(log.level)} />
-                  {formatKstTime(log.timestamp)}
+                  <time dateTime={log.timestamp}>{logTime(log.timestamp)}</time>
                 </span>
                 <span className="break-words whitespace-pre-wrap">
                   {log.message}

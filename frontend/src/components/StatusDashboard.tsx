@@ -9,7 +9,7 @@ import type {
 } from "@/lib/api";
 import type { UseQueryResult } from "@tanstack/react-query";
 
-import { OpsFacts, OpsToneBadge, opsStatus } from "@kor-travel/ui/ops";
+import { OpsFacts, OpsToneBadge } from "@kor-travel/ui/ops";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
@@ -27,7 +27,7 @@ import {
   RUN_QUEUE_OBSERVER_OPTIONS,
   RUN_QUEUE_QUERY_KEY,
 } from "@/lib/api";
-import { loginOutcomeStatus } from "@/lib/crawl-run-status";
+import { loginOutcomeStatus, storageHealthStatus } from "@/lib/crawl-run-status";
 import {
   assetTypeLabel,
   candidateStatusLabel,
@@ -47,6 +47,19 @@ function auditTargetLabel(value: string): string {
   if (value === "api_key") return "API 키";
   if (value === "setting") return "설정";
   return value.replaceAll("_", " ");
+}
+
+// OpsFacts는 라벨을 key로 쓴다. 여러 상태가 같은 라벨(예: needs_review·pending → 검수 대기)이면 합친다.
+function countsByLabel(
+  counts: Record<string, unknown>,
+  labeler: (key: string) => string,
+): [string, string][] {
+  const merged = new Map<string, number>();
+  for (const [key, value] of Object.entries(counts)) {
+    const label = labeler(key);
+    merged.set(label, (merged.get(label) ?? 0) + asNum(value));
+  }
+  return [...merged].map(([label, count]) => [label, count.toLocaleString()]);
 }
 
 function subscribeClientState() {
@@ -177,10 +190,7 @@ export function StatusDashboard() {
               <EmptyState>검수 후보가 없습니다.</EmptyState>
             ) : (
               <OpsFacts
-                items={Object.entries(candidatesByStatus).map(
-                  ([status, count]) =>
-                    [candidateStatusLabel(status), asNum(count).toLocaleString()] as const,
-                )}
+                items={countsByLabel(candidatesByStatus, candidateStatusLabel)}
               />
             )}
           </Panel>
@@ -233,30 +243,41 @@ function StorageStatus({
           위 오류를 해결한 뒤 저장소 상세를 다시 확인하세요.
         </p>
       ) : (
+        <>
           <OpsFacts
             items={[
               [
                 "상태",
                 <OpsToneBadge
                   key="health"
-                  entry={opsStatus(
-                    "source",
-                    rustfs?.health?.ok ? "ok" : "unavailable",
-                  )}
+                  entry={storageHealthStatus(rustfs?.health ?? storage?.health)}
                 />,
               ],
               ["객체 수", asNum(storage?.total_objects).toLocaleString()],
               ["총 용량", formatBytes(storage?.total_size_bytes)],
               ["보존 정책", rustfs?.retention_policy ?? "-"],
-              ...(storage?.assets ?? rustfs?.assets ?? []).map(
-                (asset) =>
-                  [
-                    assetTypeLabel(asset.asset_type),
-                    `${asset.count.toLocaleString()}개 · ${formatBytes(asset.size_bytes)}`,
-                  ] as const,
-              ),
             ]}
           />
+          {/* 자산 유형은 라벨이 겹칠 수 있어(subtitle·subtitles → 자막) 원문 유형으로 key를 둔다. */}
+          {(storage?.assets ?? rustfs?.assets ?? []).length > 0 ? (
+            <div className="mt-3 flex flex-col divide-y divide-border rounded-control border border-border text-sm">
+              {(storage?.assets ?? rustfs?.assets ?? []).map((asset) => (
+                <div
+                  key={asset.asset_type}
+                  className="flex items-center justify-between gap-3 px-3 py-2"
+                >
+                  <span className="text-text-secondary">
+                    {assetTypeLabel(asset.asset_type)}
+                  </span>
+                  <span>
+                    {asset.count.toLocaleString()}개 ·{" "}
+                    {formatBytes(asset.size_bytes)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </>
       )}
     </Panel>
   );

@@ -33,9 +33,10 @@ export function isTerminalRun(state: string | null | undefined): boolean {
   return key === "done" || key === "failed" || key === "cancelled";
 }
 
-export function runOutcome(
-  run: Pick<CrawlRunSummary, "state" | "result">,
-): RunOutcome {
+export function runOutcome(run: {
+  state: string | null | undefined;
+  result: Record<string, unknown> | null | undefined;
+}): RunOutcome {
   const state = normalizeKey(run.state);
   if (state === "done") {
     return run.result?.quota_deferred === true
