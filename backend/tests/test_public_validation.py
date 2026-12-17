@@ -58,3 +58,50 @@ def test_selected_hit_public_errors_hide_request_values(searched, selected, suff
     assert message in error["msg"]
     for value in ("private-marker", "private-place", searched, selected):
         assert value not in response.text
+
+
+class _FakeConnection:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def execute(self, statement):
+        return None
+
+
+class _FakeEngine:
+    def __init__(self, error: BaseException | None = None) -> None:
+        self.error = error
+
+    def connect(self):
+        if self.error is not None:
+            raise self.error
+        return _FakeConnection()
+
+
+def test_readyz_reports_database_reachability(monkeypatch) -> None:
+    from ktc.core import database
+
+    client = TestClient(create_app())
+    monkeypatch.setattr(database, "engine", _FakeEngine())
+    ok = client.get("/readyz")
+    assert ok.status_code == 200
+    assert ok.headers["cache-control"] == "no-store"
+    assert ok.json()["status"] == "ok"
+    assert ok.json()["checks"]["database"]["status"] == "ok"
+
+    monkeypatch.setattr(
+        database, "engine", _FakeEngine(OSError("db-host-secret-marker refused"))
+    )
+    down = client.get("/readyz")
+    assert down.status_code == 503
+    body = down.json()
+    assert body["status"] == "unavailable"
+    assert body["checks"]["database"] == {
+        "status": "error",
+        "latency_ms": body["checks"]["database"]["latency_ms"],
+        "error_type": "OSError",
+    }
+    assert "db-host-secret-marker" not in down.text

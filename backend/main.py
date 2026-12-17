@@ -12,12 +12,13 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from kortravelcommon.health import liveness
+from kortravelcommon.health import ProbeSuccess, bounded_probe, liveness, readiness_status_code
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import RequestLogMiddleware
 from kortravelcommon.prometheus_http import HttpObservation, instrument_http
 from kortravelcommon.validation import safe_validation_errors
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from sqlalchemy import text
 
 from ktc import telemetry
 from ktc.api import ops as ops_api
@@ -25,6 +26,7 @@ from ktc.api import router
 from ktc.api.routes import SELECTED_HIT_ERRORS
 from ktc.core import ops_console
 from ktc.core.config import get_settings
+from ktc.core import database
 from ktc.core.database import init_db
 from ktc.core.security import require_prometheus_access
 
@@ -122,6 +124,30 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return liveness()
+
+    async def _database_ping() -> None:
+        async with database.engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+
+    @app.get("/readyz")
+    async def readyz() -> JSONResponse:
+        """DB에 2초 안에 닿을 때만 준비 완료다. 실패 원문은 응답에 싣지 않는다."""
+        probe = await bounded_probe(_database_ping, timeout_seconds=2.0)
+        ready = isinstance(probe, ProbeSuccess)
+        database_check: dict[str, object] = {
+            "status": "ok" if ready else "error",
+            "latency_ms": probe.latency_ms,
+        }
+        if not ready:
+            database_check["error_type"] = probe.error_type
+        return JSONResponse(
+            status_code=readiness_status_code(ready),
+            content={
+                "status": "ok" if ready else "unavailable",
+                "checks": {"database": database_check},
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get(
         "/metrics",

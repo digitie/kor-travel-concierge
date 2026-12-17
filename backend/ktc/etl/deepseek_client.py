@@ -9,7 +9,6 @@ DeepSeek API는 `https://api.deepseek.com`의 OpenAI 호환 `/chat/completions`�
 from __future__ import annotations
 
 import random
-import re
 import time
 from collections.abc import Callable
 from concurrent.futures import CancelledError as ThreadCancelledError
@@ -19,7 +18,11 @@ import requests
 
 from ktc.core import ops_console
 from ktc.core.config import get_settings
-from ktc.etl.gemini_client import human_like_retry_delay
+from ktc.etl.gemini_client import (
+    human_like_retry_delay,
+    mask_provider_secret,
+    retry_after_floor,
+)
 
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
@@ -54,28 +57,6 @@ class DeepSeekRequestError(RuntimeError):
 def _clip(value: Any, limit: int = 240) -> str:
     """외부 provider 오류를 진단 로그/last_error에 남길 짧은 한 줄로 정리한다."""
     return " ".join(str(value).split())[:limit]
-
-
-def _mask_secret(value: str, api_key: str) -> str:
-    """`last_error`(DB·운영 콘솔에 노출)에 API 키가 그대로 남지 않도록 가린다.
-
-    DeepSeek 키는 `Authorization: Bearer` 헤더로 전달되며 URL에는 없지만, provider
-    오류 응답 메시지가 요청 컨텍스트를 반향할 가능성에 대비해 `youtube_client._mask_api_key`와
-    동일하게 방어한다.
-    """
-    if api_key:
-        value = value.replace(api_key, "***")
-    value = re.sub(
-        r"(?i)((?:x-goog-api-key|api[_-]?key|[?&]key)\s*[:=])[^\s&;,]+",
-        r"\1***",
-        value,
-    )
-    value = re.sub(
-        r"(?i)(authorization\s*:\s*(?:bearer\s+)?)\S+",
-        r"\1***",
-        value,
-    )
-    return value
 
 
 def _deepseek_error_detail(response: Any) -> str | None:
@@ -199,6 +180,7 @@ def post_chat_completion_payload(
         if cancelled is not None and cancelled():
             raise ThreadCancelledError("실행 종료로 LLM 재시도를 중단합니다.")
         retryable = False
+        wait_floor = 0.0
         try:
             response = ops_console.recorded_post(
                 "deepseek", url, attempt=attempt + 1, headers=headers, json=body, timeout=timeout_seconds
@@ -208,7 +190,7 @@ def post_chat_completion_payload(
             # 백오프로 수십 초를 태우지 말고 즉시 실패시킨다.
             raise DeepSeekRequestError(
                 f"DeepSeek 호출 실패(요청 구성 오류, model={model}, "
-                f"error={type(exc).__name__}: {_mask_secret(_clip(exc), api_key)})",
+                f"error={type(exc).__name__}: {mask_provider_secret(_clip(exc), api_key)})",
                 model=model,
             ) from exc
         except requests.exceptions.RequestException as exc:
@@ -221,13 +203,17 @@ def post_chat_completion_payload(
             status = response.status_code
             if status in RETRYABLE_STATUS:
                 last_status = status
+                if status in {429, 503}:
+                    wait_floor = retry_after_floor(
+                        response, max_delay_seconds=max_delay_seconds
+                    )
                 last_detail = _deepseek_error_detail(response)
                 retryable = True
             elif not 200 <= status < 300:
                 detail = _deepseek_error_detail(response)
                 message = f"DeepSeek 호출 실패(status={status}, model={model}"
                 if detail:
-                    message += f", message={_mask_secret(detail, api_key)}"
+                    message += f", message={mask_provider_secret(detail, api_key)}"
                 message += ")"
                 raise DeepSeekRequestError(message, status_code=status, model=model)
             else:
@@ -235,19 +221,22 @@ def post_chat_completion_payload(
         if not retryable or attempt == max_attempts - 1:
             break
         sleep(
-            human_like_retry_delay(
-                attempt,
-                base_delay_seconds=base_delay_seconds,
-                max_delay_seconds=max_delay_seconds,
-                jitter=jitter,
-                rng=rng,
+            max(
+                wait_floor,
+                human_like_retry_delay(
+                    attempt,
+                    base_delay_seconds=base_delay_seconds,
+                    max_delay_seconds=max_delay_seconds,
+                    jitter=jitter,
+                    rng=rng,
+                ),
             )
         )
     detail_suffix = ""
     if last_exc is not None:
-        detail_suffix = f", error={type(last_exc).__name__}: {_mask_secret(_clip(last_exc), api_key)}"
+        detail_suffix = f", error={type(last_exc).__name__}: {mask_provider_secret(_clip(last_exc), api_key)}"
     elif last_detail:
-        detail_suffix = f", message={_mask_secret(last_detail, api_key)}"
+        detail_suffix = f", message={mask_provider_secret(last_detail, api_key)}"
     raise DeepSeekRequestError(
         f"DeepSeek 호출 실패(일시 오류 재시도 소진, status={last_status}, model={model}{detail_suffix})",
         status_code=last_status,
