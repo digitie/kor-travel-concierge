@@ -1,3 +1,16 @@
+# Common 1.4.0 프런트 전환 · Python 1.6.0
+
+- 프런트 제작 커밋 da4e37ac580bafdf89514d05074ffb501c4d8f6b (GitHub 릴리스 `ui-v1.4.0`·`tokens-v1.4.0`·`toast-v1.4.0`)
+- 카탈로그 및 프런트 CI 정책 51a7a81c6b850bc06d422c99635cc363eb4e93e0
+- Python 1.6.0 · 제작 커밋 51a7a81c6b850bc06d422c99635cc363eb4e93e0 (1.3.0 대비 `ai_search` 추가만, 의존성 불변)
+- 제작 시 원장 상태 CANDIDATE_NOT_RELEASED · 릴리스 자산의 `SHA256SUMS`와 카탈로그 SRI를 내려받은 파일로 대조 완료
+- kor-travel-tokens-1.4.0.tgz SHA-256 bff7468418abcc12a6c20ccab257c387500f254a5155138340b824df128aef41
+- kor-travel-ui-1.4.0.tgz SHA-256 68ce2f25c8ff187f21f6a49c6613c5455daa77032f128b99da61362e74bb25e2
+- kor-travel-toast-1.4.0.tgz SHA-256 ea0d1692c1dd0c121d262ed254e99765b7f0b3e08edce909a4886623b4c7d72c
+- 쓰지 않는 옛 UI·tokens·toast 압축 파일(0.x와 1.3.1)은 `vendor/`에서 지웠다. 과거 기록은 아래에 남긴다.
+
+## 이전 적용 기록
+
 # Common 1.3.1 프런트 전환
 
 - 제작 커밋 209b45f0d29607bcde0eb3d9854c6735a9130217
