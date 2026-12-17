@@ -232,3 +232,31 @@ def test_wants_sources_parses_include_token():
     assert theme_service.wants_sources("Sources") is True
     assert theme_service.wants_sources("SOURCES") is True
     assert theme_service.wants_sources("foo, SoUrCeS") is True
+
+
+def test_long_theme_text_keeps_cursor_decodable():
+    """한글 512자 제목·255자 검색어도 다음 페이지 cursor가 Common 상한 안에 든다."""
+    from ktc.services import list_pagination
+    from ktc.services.theme_service import _theme_sort_key
+
+    item = {
+        "kind": "playlist",
+        "poi_count": 2_147_483_647,
+        "title": "가" * 512,
+        "value": "나" * 255,
+    }
+    keys = _theme_sort_key(item)
+    fingerprint = list_pagination.filter_fingerprint(
+        scope="themes-v1", sort="default", filters={}
+    )
+    cursor = list_pagination.encode_cursor(
+        fingerprint=fingerprint, snapshot_id=2_147_483_647, keys=keys
+    )
+    assert len(cursor) <= list_pagination.CURSOR_MAX_LENGTH
+    decoded = list_pagination.decode_cursor(
+        cursor, fingerprint=fingerprint, key_count=4
+    )
+    assert decoded.keys == keys
+    # 같은 접두라도 전체 문자열이 다르면 정렬 키가 달라 순회가 겹치지 않는다.
+    other = dict(item, title="가" * 511 + "다")
+    assert _theme_sort_key(other) != keys

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from typing import Any, Literal
 
 from sqlalchemy import distinct, func, or_, select
@@ -103,12 +104,25 @@ def wants_sources(include: str | None) -> bool:
 _THEME_KIND_ORDER = {"channel": 0, "playlist": 1, "keyword": 2}
 
 
+# 서명 cursor(Common `ops.cursor`)는 2048자까지만 받는다. 긴 제목·검색어(한글 255~512자)도
+# 다음 페이지 cursor가 그 안에 들도록 정렬 키의 문자열을 접두 120자 + 전체 해시로 줄인다.
+_SORT_TEXT_PREFIX = 120
+
+
+def _bounded_sort_text(value: Any) -> str:
+    text = str(value)
+    if len(text) <= _SORT_TEXT_PREFIX:
+        return text
+    digest = sha256(text.encode("utf-8")).hexdigest()[:16]
+    return f"{text[:_SORT_TEXT_PREFIX]}\x00{digest}"
+
+
 def _theme_sort_key(item: dict[str, Any]) -> tuple[int, int, str, str]:
     return (
         _THEME_KIND_ORDER[item["kind"]],
         -int(item["poi_count"]),
-        str(item["title"]),
-        str(item["value"]),
+        _bounded_sort_text(item["title"]),
+        _bounded_sort_text(item["value"]),
     )
 
 

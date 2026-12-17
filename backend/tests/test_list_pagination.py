@@ -185,7 +185,7 @@ async def test_runs_501_keyset_snapshot_new_count_and_filter_guard(
         await client.get("/api/v1/runs?newer_than_id=2147483648")
     ).status_code == 422
     assert (
-        await client.get("/api/v1/runs", params={"cursor": "a" * 4097})
+        await client.get("/api/v1/runs", params={"cursor": "a" * 2049})
     ).status_code == 422
     assert (
         await client.get("/api/v1/runs", params={"state": "x" * 33})

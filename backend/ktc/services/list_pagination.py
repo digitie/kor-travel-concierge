@@ -25,13 +25,14 @@ from ktc.core.config import get_settings
 T = TypeVar("T")
 
 _CURSOR_KIND = "concierge.list"
-CURSOR_MAX_LENGTH = 4096
+# Common `CursorCodec.decode`의 상한과 같다(더 긴 cursor는 서명 검증 전에 거절된다).
+CURSOR_MAX_LENGTH = 2048
 MAX_DB_INTEGER_ID = 2_147_483_647
 
 
 @lru_cache(maxsize=1)
 def _codec() -> CursorCodec:
-    secret = get_settings().KTC_ADMIN_PROXY_SECRET
+    secret = get_settings().KTC_ADMIN_PROXY_SECRET.strip()
     key = (
         digest(secret.encode(), b"concierge-list-cursors", "sha256")
         if secret
@@ -82,12 +83,18 @@ def filter_fingerprint(
 def encode_cursor(
     *, fingerprint: str, snapshot_id: int, keys: tuple[Any, ...]
 ) -> str:
-    """목록 cursor를 서명된 URL-safe opaque 문자열로 만든다."""
-    return _codec().encode(
+    """목록 cursor를 서명된 URL-safe opaque 문자열로 만든다.
+
+    되읽을 수 없는 cursor를 내보내 페이지가 멈추지 않도록 상한을 넘으면 즉시 실패한다.
+    """
+    cursor = _codec().encode(
         kind=_CURSOR_KIND,
         fingerprint=fingerprint,
         key={"w": snapshot_id, "k": list(keys)},
     )
+    if len(cursor) > CURSOR_MAX_LENGTH:
+        raise RuntimeError("목록 cursor가 상한을 넘었습니다. 정렬 키 길이를 줄이세요.")
+    return cursor
 
 
 def decode_cursor(
