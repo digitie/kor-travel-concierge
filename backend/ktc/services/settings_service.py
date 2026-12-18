@@ -15,6 +15,8 @@ provider 키(`SECRET_ENV_ATTRS`)는 `kortravelcommon.secrets.SecretCipher`로 �
 
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from kortravelcommon.secrets import (
@@ -40,6 +42,8 @@ from ktc.core.config import (
 from ktc.etl.llm_client import LlmRuntime
 from ktc.models import SystemSetting
 from ktc.models.system_setting import PROVIDER_SECRET_KEYS
+
+logger = logging.getLogger(__name__)
 
 # UI에서 관리 가능한 시크릿 설정 키 → `.env` 폴백 속성명.
 SECRET_ENV_ATTRS = {
@@ -321,7 +325,10 @@ async def get_llm_runtime(session: AsyncSession) -> LlmRuntime:
         if name == selected:
             keys[name] = await get_secret(session, name)
         else:
-            keys[name], _error = await try_get_secret(session, name)
+            keys[name], error = await try_get_secret(session, name)
+            if error is not None:
+                # 이 provider가 꼭 필요한 경로(멀티모달 등)의 "키 없음" 실패와 원인을 구분할 수 있게 코드만 남긴다(값 없음).
+                logger.warning("선택하지 않은 LLM provider 키 %s를 읽지 못해 빈 값으로 둡니다(%s)", name, secret_error_code(error))
     return LlmRuntime(
         model=model,
         gemini_api_key=keys["gemini_api_key"],
