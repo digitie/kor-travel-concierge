@@ -13,8 +13,10 @@ import {
   PublicApiKeyPanel,
   SecretSettingsForm,
   SettingsSection,
+  secretStatusSchema,
   type AuthEventRow,
   type PublicApiKeyRow,
+  type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -235,21 +237,32 @@ function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; ca
   );
 }
 
+// 응답의 SecretStatus를 공용 검사로 읽는다. 모르는 모양이면 "미설정"으로 두지 않고 읽을 수 없음으로 본다.
+function providerKeyStatus(raw: ({ set: boolean } & Partial<SecretStatus>) | undefined): SecretStatus {
+  if (!raw) return { configured: false, hint: null };
+  const parsed = secretStatusSchema.safeParse({ configured: raw.configured ?? raw.set, hint: raw.hint ?? null, error: raw.error });
+  return parsed.success ? parsed.data : { configured: true, hint: null, error: "SECRET_DECRYPT_FAILED" };
+}
+
 function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings; canEdit: boolean }) {
   const queryClient = useQueryClient();
+  // 암호화 key가 없으면 서버가 키 쓰기를 503(SECRET_KEY_MISSING)으로 거절한다 — 입력을 미리 막고 이유를 보인다.
+  const writable = settings.secret_storage?.writable !== false;
   return (
     <SecretSettingsForm
       title="API 키"
-      description="값은 저장 후 화면에 표시되지 않습니다. 비워 두면 기존 값을 유지합니다."
-      canEdit={canEdit}
-      fields={API_KEY_LABELS.map(({ name, label }) => {
-        const status = settings.api_keys?.[name];
-        return {
-          key: name,
-          label,
-          status: { configured: status?.configured ?? status?.set ?? false, hint: status?.hint ?? null },
-        };
-      })}
+      description="값은 암호화해 저장하고 저장 후 화면에 표시되지 않습니다. 비워 두면 기존 값을 유지합니다."
+      canEdit={canEdit && writable}
+      readOnlyNotice={
+        canEdit && !writable
+          ? `암호화 key(${settings.secret_storage?.key_env ?? "KTC_CREDENTIAL_ENCRYPTION_KEY"})가 설정되지 않아 API 키를 저장할 수 없습니다. 운영자에게 key 설정을 요청하세요.`
+          : undefined
+      }
+      fields={API_KEY_LABELS.map(({ name, label }) => ({
+        key: name,
+        label,
+        status: providerKeyStatus(settings.api_keys?.[name]),
+      }))}
       onSave={async (changed) => {
         // 입력한 키만 보낸다. 엔진·프롬프트는 AI 엔진 구역이 따로 저장한다.
         await updateRuntimeSettings(changed);

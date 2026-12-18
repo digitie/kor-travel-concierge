@@ -4,7 +4,6 @@
 import {
   createOpsStatusRegistry,
   type OpsStatusEntry,
-  type OpsTone,
 } from "@kor-travel/ui/ops";
 
 import type { RunAttention } from "@/lib/api";
@@ -32,6 +31,12 @@ export const crawlRunStatusRegistry = createOpsStatusRegistry({
   source: {
     down: { label: "오류", tone: "destructive" },
     disabled: { label: "꺼짐", tone: "neutral" },
+  },
+  // 관리 로그인 기록 결과(`/status` 보안 기록) — Common 기본 domain에 없는 앱 고유 값(`app:` domain).
+  "app:login_outcome": {
+    succeeded: { label: "성공", tone: "success" },
+    failed: { label: "실패", tone: "destructive" },
+    denied: { label: "거부", tone: "warning" },
   },
 });
 
@@ -98,18 +103,11 @@ export function storageHealthStatus(storage: StorageHealthInput | null | undefin
   return crawlRunStatusRegistry.get("source", key);
 }
 
-/** 로그인 결과(`/status` 보안 기록). 레지스트리 domain 밖이라 tone만 정하고 라벨은 기존 표를 쓴다. */
-const LOGIN_OUTCOME_TONES: Readonly<Record<string, OpsTone>> = {
-  succeeded: "success",
-  failed: "destructive",
-  denied: "warning",
-};
-
+/** 로그인 결과(`/status` 보안 기록) → 앱 domain `app:login_outcome`. 표 밖 값은 원문 라벨 + neutral이다. */
 export function loginOutcomeStatus(
   outcome: string | null | undefined,
 ): OpsStatusEntry {
-  return {
-    label: loginOutcomeLabel(outcome),
-    tone: LOGIN_OUTCOME_TONES[(outcome ?? "").trim().toLowerCase()] ?? "neutral",
-  };
+  const key = (outcome ?? "").trim().toLowerCase();
+  if (!key) return { label: loginOutcomeLabel(outcome), tone: "neutral" };
+  return crawlRunStatusRegistry.get("app:login_outcome", key);
 }

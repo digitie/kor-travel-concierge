@@ -2,13 +2,14 @@
 
 import {
   MapEngineState,
-  MapLoadingState,
+  MapStatusOverlay,
   MapWebGLGuard,
   createMapCameraStore,
   createMapEngineLoader,
   useMapEngineModule,
   useMapRetry,
   useVWorldKey,
+  createMapStatusFallback,
 } from "@kor-travel/ui/map-engine";
 import { keylessMapStyle } from "@kor-travel/ui/vworld-key";
 import { useStore } from "zustand";
@@ -19,6 +20,8 @@ import type { DestinationSummary } from "@/lib/api";
 
 // 엔진 적재·worker 경로·WebGL 사전 확인·로딩/실패 표시·카메라 저장소는 `@kor-travel/ui/map-engine`이 맡는다
 // (common `docs/architecture/vworld-map-engine.md`). 이 파일에는 장소 마커·팝업만 남는다.
+// 로딩·실패 판은 `MapStatusOverlay`(vworld-map-web 1.1.0 `errorFallback`)다. 실패 판은 코드만 보이고 원본 오류·URL·키는
+// 그리지 않는다. WebGL 검사 context 해제 확인(unreleasable)은 엔진이 하지 않아 `MapWebGLGuard`를 남긴다.
 // maplibre-gl 6의 worker는 predev/prebuild가 `public/maplibre/`로 복사한 파일을 가리킨다
 // (`DEFAULT_MAPLIBRE_WORKER_URL`, @kor-travel/ui/copy-maplibre-worker.mjs).
 // `next/dynamic`은 거부된 chunk 적재를 캐시하므로 `useMapEngineModule`로 받아 "지도 다시 시도"가 chunk 실패도 회복한다.
@@ -51,6 +54,13 @@ const VWORLD_MIN_ZOOM = 6;
 const FOCUS_ZOOM = 12;
 // 원격 source가 없는 배경이라 더미 키나 외부 VWorld 타일 요청을 만들지 않는다. 모듈 범위에서 한 번 만든다.
 const KEYLESS_MAP_STYLE = keylessMapStyle();
+// 스타일 적재 상한. 그 뒤 타일이 멈추면 로딩 판의 지연 안내(기본 20초)가 다시 시도를 준다.
+const MAP_LOAD_TIMEOUT_MS = 15_000;
+const RETRY_LABEL = "지도 다시 시도";
+const RETRY_COPY = { retryLabel: RETRY_LABEL };
+const mapErrorFallback = createMapStatusFallback({
+  copy: { "map-init-error": RETRY_COPY, "style-load-failed": RETRY_COPY, "load-timeout": RETRY_COPY, default: RETRY_COPY },
+});
 
 export function VWorldMap({
   places,
@@ -103,13 +113,16 @@ export function VWorldMap({
       role="region"
       aria-label="VWorld 지도"
       data-status={configured ? "vworld" : "fallback"}
+      // 다시 시도 뒤 지도가 뜨면 초점이 이 영역으로 돌아온다(MapStatusOverlay 초점 넘겨주기).
+      tabIndex={-1}
       className="relative h-full w-full"
     >
       <MapWebGLGuard key={mapAttempt} onRetry={retryMap}>
         {engine.status === "failed" ? (
-          <MapEngineState kind="failure" onRetry={retryMap} />
+          // 엔진 chunk 적재 실패: 재마운트로 다시 적재한다.
+          <MapStatusOverlay state="error" code="map-init-error" retry={retryMap} retryable copy={RETRY_COPY} />
         ) : engine.status === "loading" ? (
-          <MapLoadingState onRetry={retryMap} />
+          <MapStatusOverlay state="loading" onRetry={retryMap} retryLabel={RETRY_LABEL} />
         ) : (
           <engine.engine.VWorldMapView
             apiKey={vworldKey}
@@ -125,8 +138,9 @@ export function VWorldMap({
             cameraTarget={cameraTarget}
             onZoomEnd={handleCameraTrackingEvent}
             onMoveEnd={handleCameraTrackingEvent}
-            fallback={<MapEngineState kind="failure" onRetry={retryMap} />}
-            loadingSkeleton={<MapLoadingState onRetry={retryMap} />}
+            loadTimeoutMs={MAP_LOAD_TIMEOUT_MS}
+            errorFallback={mapErrorFallback}
+            loadingSkeleton={<MapStatusOverlay state="loading" onRetry={retryMap} retryLabel={RETRY_LABEL} />}
             unsupportedTileFallback={{ label: "VWorld 타일" }}
             className="h-full w-full"
           >

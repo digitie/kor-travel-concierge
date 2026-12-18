@@ -3661,6 +3661,7 @@ async def update_settings_endpoint(
         await settings_service.set_many(session, values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # 암호화 key가 없어 provider 키를 쓸 수 없으면 `SecretKeyMissing` → 앱 처리기가 503 `SECRET_KEY_MISSING`.
     # 비밀 값(API 키 등)은 감사 로그에 평문으로 남기지 않는다(공용 가림 규칙, `[REDACTED]`).
     audit_payload = redact_secrets(settings, settings_service.SECRET_ENV_ATTRS)
     await audit_service.record(

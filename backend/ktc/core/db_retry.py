@@ -23,8 +23,9 @@ def transient_root(exc: BaseException) -> BaseException:
 def is_transient_database_error(exc: BaseException) -> bool:
     """인증·schema 오류를 제외하고 연결 장애·복구·트랜잭션 충돌만 재시도한다.
 
-    판정은 Common `pg_verdict`(SQLSTATE 08·40001·40P01·55P03·57P01~03, SQLSTATE 없는 연결 단절,
-    pool timeout, `PendingRollbackError`가 가린 원인)가 정본이다.
+    판정은 Common `pg_verdict`(SQLSTATE 08·40001·40P01·55P03·57P01~03·53300(연결 수 초과, py 1.8.0부터),
+    SQLSTATE 없는 연결 단절, pool timeout, `PendingRollbackError`가 가린 원인)가 정본이다. 08P01(protocol
+    위반)은 py 1.8.0부터 판정 없음이라 재시도하지 않는다.
     """
     return pg_verdict(exc) is Verdict.TRANSIENT
 

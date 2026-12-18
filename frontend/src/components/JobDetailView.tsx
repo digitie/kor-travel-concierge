@@ -321,6 +321,7 @@ function RunProgressPanel({
             label="진행률"
             text={`${progress}%`}
             tone={crawlRunStatus(run).tone}
+            width="fill"
           />
           <span>시작 {formatKstTime(run.started_at)}</span>
           <span>종료 {formatKstTime(run.finished_at)}</span>

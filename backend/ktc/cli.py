@@ -23,6 +23,10 @@ def main(argv: list[str] | None = None) -> int:
 
     subparsers.add_parser("mcp", help="MCP 서버를 실행합니다.")
     subparsers.add_parser("ops-purge", help="운영 콘솔 관측 자료의 보존 정책을 한 번 적용합니다.")
+    subparsers.add_parser(
+        "rotate-provider-keys",
+        help="저장한 provider 키를 KTC_CREDENTIAL_ENCRYPTION_KEY의 첫 key로 다시 암호화합니다(AC-16 key 교체 3단계).",
+    )
     control = subparsers.add_parser(
         "scheduler-backend",
         help="drain 후 claim 허용 실행 방식/세대를 전환합니다(legacy=실행자 없음, 사실상 일시정지).",
@@ -43,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         return control_main(args.activate, args.expected_generation)
     if args.command == "ops-purge":
         return _run_ops_purge()
+    if args.command == "rotate-provider-keys":
+        return _run_rotate_provider_keys()
     if args.command == "etl":
         return _run_etl()
     _unreachable(args.command)
@@ -77,6 +83,22 @@ def _run_ops_purge() -> int:
         return 0 if result.keys() == {*RETENTION, "ops_event"} else 1
 
     return asyncio.run(purge())
+
+
+def _run_rotate_provider_keys() -> int:
+    import asyncio
+
+    from ktc.core.database import async_session_factory
+    from ktc.services.settings_service import rotate_secrets
+
+    async def rotate() -> int:
+        async with async_session_factory() as session:
+            names = await rotate_secrets(session)
+        # 행 키 이름만 출력한다(값·암호문은 출력하지 않는다).
+        print(f"provider 키 {len(names)}개를 다시 암호화했습니다: {', '.join(names) or '-'}")
+        return 0
+
+    return asyncio.run(rotate())
 
 
 def _run_etl() -> int:

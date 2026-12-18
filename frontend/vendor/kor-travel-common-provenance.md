@@ -1,3 +1,15 @@
+# Common 1.6.0 프런트(릴리스 전 임시) · Python 1.8.0 · vworld-map 1.1.0
+
+- **임시 pin이다.** common 릴리스(`ui-v1.6.0`·`tokens-v1.6.0`·`toast-v1.6.0`) 자산과 카탈로그가 나오면 그 자산으로 바꾼다.
+- 프런트 tgz: common `claude/release-py-1.8.0` head 7a6c193550fc4e905316aeb62b5dfa46ada08380(#257, main 06e972e로 머지)을 Linux 컨테이너(node 26.13.1)에서 `npm pack`한 것.
+- kor-travel-tokens-1.6.0.tgz sha512-80HP9wRyEj/+482Rn5coiD/0mfUktSFCQtiBbM6qE2k8jg0B13zCCYoOD8nyzqIHfqiDHObjs1nb8rMZ6tm+Ww==
+- kor-travel-ui-1.6.0.tgz sha512-z/57vPOYcmDqtPD3d8/wQsxSTSiedfLSVoeKO1MV/pIFdLkAs2HaGXZaH4//ncdIlyPMMTfc5knKmwYNk7QMTQ==
+- kor-travel-toast-1.6.0.tgz sha512-2/GNN4eJun5koePnCW3U3J1sRF3l+NJ2AZ7VXznxvLaceKDRpJk3kIEstXNq5ThAsyFomCuSZEXPvCIUsQ4tCA==
+- vworld-map-web·core 1.1.0: maplibre-vworld-react 34b6b8be 릴리스 자산(`vworld-map-web@1.1.0`) 그대로. integrity는 카탈로그와 같다.
+- Python 1.8.0 · main 06e972e(#257 머지)
+
+## 이전 적용 기록
+
 # Common 1.5.0 프런트 전환 · Python 1.7.0
 
 - 프런트 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (GitHub 릴리스 `ui-v1.5.0`·`tokens-v1.5.0`·`toast-v1.5.0`, 제작 실행 50096754889)

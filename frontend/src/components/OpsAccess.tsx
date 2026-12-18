@@ -16,6 +16,8 @@ export function OpsAccess({ required, children }: { required: readonly string[];
   const renew = useLiveSession();
   const publish = useContext(MenuAccessContext);
   const [access, setAccess] = useState<Access | null>(null);
+  // 권한을 읽었는데 모자랄 때 빠진 capability 이름(읽기 실패면 null). 거부 화면의 접힌 자세히에 보인다.
+  const [missing, setMissing] = useState<readonly string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
   const verify = useCallback(async (signal: AbortSignal) => {
     const next = await readAccess(AbortSignal.any([signal, AbortSignal.timeout(10_000)])).catch(() => null);
@@ -25,6 +27,7 @@ export function OpsAccess({ required, children }: { required: readonly string[];
     const allowed = next && required.every(name => capabilities.has(name));
     publish(next?.access.capabilities ?? []);
     setAccess(allowed ? next.access : null);
+    setMissing(next ? required.filter(name => !capabilities.has(name)) : null);
     renew(allowed && key
       ? { key, data: next.access, meta: next.meta } : null);
     return key;
@@ -33,7 +36,10 @@ export function OpsAccess({ required, children }: { required: readonly string[];
     <OpsSessionBoundary key={attempt} scopeKey={JSON.stringify(required)} verify={verify} subscribe={session.subscribe}>
       {access
         ? <AccessContext.Provider value={access}>{children}</AccessContext.Provider>
-        : <OpsScreenFallback slot="ops-access" error="이 운영 화면을 조회할 권한이 없습니다." onRetry={() => setAttempt(n => n + 1)} />}
+        : <OpsScreenFallback slot="ops-access" title="운영 화면 권한 없음"
+            error="이 운영 화면을 조회할 권한이 없습니다."
+            detail={missing?.length ? `필요한 권한: ${missing.join(", ")}` : undefined}
+            onRetry={() => setAttempt(n => n + 1)} />}
     </OpsSessionBoundary>
   );
 }

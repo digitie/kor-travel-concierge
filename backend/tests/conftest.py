@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import os
 
-import pytest
+# provider 키 암호화 key(시험 전용 고정값). 설정이 처음 읽히기 전에 넣어야 lru_cache된 설정에 들어간다.
+# key 없는 경로는 시험이 설정을 직접 바꿔 확인한다(test_provider_key_encryption.py).
+TEST_CREDENTIAL_KEY = "Q9Q-nQ10sfCx5Sa91n_cZdKKnWrQW_BxtHoxyhaq2ug="
+os.environ.setdefault("KTC_CREDENTIAL_ENCRYPTION_KEY", TEST_CREDENTIAL_KEY)
+
+import pytest  # noqa: E402
 import pytest_asyncio
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import event

@@ -1,14 +1,15 @@
 "use client";
 
-import { formatKst, OpsToneBadge } from "@kor-travel/ui/ops";
+import { formatKst, OpsStaticLog, OpsToneBadge } from "@kor-travel/ui/ops";
 
-import { keyedItems } from "@/lib/keyed-items";
 import type { RunStatusLog } from "@/lib/api";
 import { crawlLogLevel, crawlRunStatus } from "@/lib/crawl-run-status";
 import { CopyButton } from "@/components/CopyButton";
 
-// 작업(`crawl_runs`)의 상태·현재 메시지·오류·단계 로그를 보여주고 전체를 복사한다.
+// 작업(`crawl_runs`)의 상태·현재 메시지·오류·단계 로그를 보여준다.
 // 작업 상세(/jobs/{id})와 작업 상세 본문(JobDetailView)이 쓴다. 배지·시각은 Common 운영 화면과 같은 표기다.
+// 단계 로그는 Common `OpsStaticLog`(읽기 전용 줄 목록·가림·전체 복사)로 그리고, 작업 정보까지 묶은 보고서는
+// 따로 복사한다.
 
 export type JobLogLike = {
   job_id?: string | null;
@@ -20,9 +21,13 @@ export type JobLogLike = {
   status_logs: RunStatusLog[];
 };
 
-// 로그 줄은 시각만(KST HH:mm:ss) 보인다. 해석할 수 없는 값은 원문 그대로 둔다. 전체 시각은 복사 본문에 있다.
+// 로그 줄은 시각만(KST HH:mm:ss) 보인다. 해석할 수 없는 값은 원문 그대로 둔다. 전체 시각은 보고서 복사 본문에 있다.
 function logTime(value: string): string {
   return formatKst(value)?.slice(11) ?? value;
+}
+
+export function statusLogLines(logs: readonly RunStatusLog[]): string[] {
+  return logs.map((log) => `${logTime(log.timestamp)} [${crawlLogLevel(log.level).label}] ${log.message}`);
 }
 
 function buildJobReport(status: JobLogLike): string {
@@ -51,7 +56,7 @@ export function JobLogView({ status }: { status: JobLogLike }) {
             result: status.result ?? null,
           })}
         />
-        <CopyButton text={buildJobReport(status)} label="전체 복사" />
+        <CopyButton text={buildJobReport(status)} label="작업 보고 복사" />
       </div>
 
       {status.current_message ? (
@@ -77,33 +82,12 @@ export function JobLogView({ status }: { status: JobLogLike }) {
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-1">
-        <p className="text-xs text-muted-foreground">
-          상태 로그 ({status.status_logs.length})
-        </p>
-        <div
-          aria-label="상태 로그"
-          className="flex max-h-72 flex-col gap-1.5 overflow-y-auto rounded-panel border border-border p-2"
-          role="region"
-          tabIndex={0}
-        >
-          {status.status_logs.length === 0 ? (
-            <p className="text-xs text-muted-foreground">로그가 없습니다.</p>
-          ) : (
-            keyedItems(status.status_logs, (log) => JSON.stringify([log.timestamp, log.level, log.message])).map(({ item: log, key }) => (
-              <div key={key} className="flex flex-col gap-0.5 text-xs">
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <OpsToneBadge entry={crawlLogLevel(log.level)} />
-                  <time dateTime={log.timestamp}>{logTime(log.timestamp)}</time>
-                </span>
-                <span className="break-words whitespace-pre-wrap">
-                  {log.message}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
+      <OpsStaticLog
+        label="상태 로그"
+        lines={statusLogLines(status.status_logs)}
+        heightClassName="max-h-72"
+        testId="job-status-log"
+      />
     </div>
   );
 }

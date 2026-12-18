@@ -190,6 +190,11 @@ class Settings(BaseSettings):
     # 장소 심층 조사 전용. DB·일반 설정 API로 읽거나 수정하지 않는다.
     KTC_OPENAI_API_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
     KTC_ANTHROPIC_API_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
+    # 관리 화면에서 쓴 provider 키(`system_settings`)의 저장 시 암호화 key(`kortravelcommon.secrets`).
+    # 이름은 `credential_key_env_name("KTC_")`다. 쉼표로 구분한 Fernet key 목록이며 첫 key로 암호화하고
+    # 모든 key로 복호화한다(교체는 AC-16 네 단계). 없으면 provider 키 쓰기만 503 `SECRET_KEY_MISSING`이고,
+    # 이미 암호화된 값은 읽지 못한다(env 키로 대체하지 않는다). API·Dagster code server·migration이 같은 값을 쓴다.
+    KTC_CREDENTIAL_ENCRYPTION_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
 
     # --- AI 사전 프롬프트(모든 프롬프트 앞에 prepend). 비우면 AI_PREPROMPT_DEFAULT 사용 ---
     AI_PREPROMPT: str = ""

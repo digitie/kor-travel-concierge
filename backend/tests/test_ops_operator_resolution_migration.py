@@ -12,7 +12,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from kortravelcommon.ops.events import LedgerConfig
-from kortravelcommon.ops.store import store_patch_sql
+from kortravelcommon.ops.store import store_patch_downgrade_sql, store_patch_sql
 from ktc.core import ops_console
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -50,13 +50,20 @@ def test_frozen_sql_matches_common_patch(roles):
     assert migration.down_revision == "20261213_0037"
 
 
-def test_downgrade_restores_old_guard_before_dropping_columns():
+@pytest.mark.parametrize("roles", [{}, ROLES])
+def test_downgrade_is_common_store_patch_downgrade(roles):
     migration = _load()
-    statements = migration.downgrade_sql(_cfg(ROLES))
-    assert statements[0].startswith("CREATE OR REPLACE FUNCTION ops_console.ops_action_guard()")
-    assert "resolution_actor" not in statements[0]
-    assert "pg_has_role(current_user, 'ktc_maint', 'MEMBER')" in statements[0]
-    assert statements[-1].endswith("NOT VALID")
+    cfg = _cfg(roles)
+    statements = migration.downgrade_sql(cfg)
+    assert statements == store_patch_downgrade_sql(cfg)
+    # 운영자 확정 행 검사 → 옛 보호 함수 → 열 삭제 순서다.
+    assert statements[0].startswith("LOCK TABLE ops_console.ops_action")
+    guard = next(i for i, sql in enumerate(statements) if "ops_action_guard()" in sql)
+    drop = next(i for i, sql in enumerate(statements) if "DROP COLUMN" in sql)
+    assert guard < drop
+    assert "resolution_actor" not in statements[guard]
+    if roles:
+        assert "pg_has_role(current_user, 'ktc_maint', 'MEMBER')" in statements[guard]
 
 
 def test_partial_role_arguments_are_rejected(monkeypatch):
@@ -116,7 +123,7 @@ async def _resolve(conn, row_id: int, sets: str) -> None:
     ), {"id": row_id})
 
 
-async def test_round_trip_keeps_operator_resolution_rows(ops_engine):
+async def test_round_trip_refuses_to_drop_operator_resolution_rows(ops_engine):
     migration = _load()
     new_columns = {"resolution_actor", "resolution_reason"}
     async with ops_engine.begin() as conn:
@@ -142,13 +149,20 @@ async def test_round_trip_keeps_operator_resolution_rows(ops_engine):
             async with conn.begin_nested():
                 await _resolve(conn, await _unknown_action(conn), "resolved_by = 'operator'")
 
-        # 운영자 확정 행이 있어도 내릴 수 있고, 옛 보호 함수가 남은 열만 참조한다.
+        # 운영자 확정 행이 있으면 감사 기록을 잃지 않도록 내리기를 거절하고 아무것도 바꾸지 않는다.
+        with pytest.raises(Exception, match="운영자 확정 행"):
+            async with conn.begin_nested():
+                await conn.run_sync(lambda c: _run(c, migration, "downgrade", {}))
+        assert new_columns <= await _columns(conn)
+
+        # 운영자가 정리한 뒤에는 내릴 수 있고, 옛 보호 함수가 남은 열만 참조한다.
+        await conn.execute(text("DELETE FROM ops_console.ops_action WHERE id = :id"), {"id": operator})
         await conn.run_sync(lambda c: _run(c, migration, "downgrade", {}))
         assert not new_columns & await _columns(conn)
         await _resolve(conn, await _unknown_action(conn), "resolved_by = 'requery'")
         assert (await conn.execute(text(
             "SELECT resolved_by FROM ops_console.ops_action WHERE id = :id"
-        ), {"id": operator})).scalar_one() == "operator"
+        ), {"id": legacy})).scalar_one() == "requery"
 
 
 async def test_split_role_database_requires_role_arguments(ops_engine):

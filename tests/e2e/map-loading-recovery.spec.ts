@@ -43,7 +43,7 @@ async function ready(page: Page) {
   await expect(map.locator('canvas')).toBeVisible();
   // canvas 생성만으로 준비 완료로 오인하지 않는다. 실제 load 뒤 마커가 마운트된다.
   await expect.poll(() => map.locator('.maplibregl-marker').count(), { timeout: 30_000 }).toBeGreaterThan(0);
-  await expect(map.getByText('지도 로딩 중', { exact: true })).toHaveCount(0);
+  await expect(map.getByText('지도를 불러오는 중…', { exact: true })).toHaveCount(0);
   await expect(map.getByRole('button', { name: '지도 다시 시도' })).toHaveCount(0);
 }
 
@@ -100,8 +100,9 @@ test('응답 없는 지도는 지연을 알리고 수동 재시도로 복구한�
   await login(page);
   await expectVWorldBuild(page);
   const map = page.locator('#vworld-map-container');
-  await expect(map.getByText('지도 로딩 중', { exact: true })).toBeVisible();
-  await expect(map.getByRole('status')).toContainText('지도 응답이 지연되고 있습니다.', { timeout: 25_000 });
+  await expect(map.getByText('지도를 불러오는 중…', { exact: true })).toBeVisible();
+  // 스타일이 막히면 15초 load-timeout 실패 판, 스타일 뒤 타일이 막히면 20초 지연 안내다(둘 다 다시 시도를 준다).
+  await expect(map.getByText(/지도 응답이 (지연되고 있습니다|너무 늦어 불러오지 못했습니다)/)).toBeVisible({ timeout: 25_000 });
   const count = blockedRequests;
   await page.waitForTimeout(2_000);
   expect(blockedRequests).toBe(count); // 네트워크 장애 중 자동 요청 루프를 만들지 않는다.
@@ -170,6 +171,6 @@ for (const mode of ["missing-extension", "unconfirmed-loss"] as const) {
     await selectPlace(page); // 부모 rerender에도 검사 context를 추가 생성하지 않는다.
     await page.waitForTimeout(2_000);
     expect(await page.evaluate(() => (window as Window & { mapProbeCount?: number }).mapProbeCount)).toBe(before);
-    await expect(map.getByText('지도 로딩 중', { exact: true })).toHaveCount(0);
+    await expect(map.getByText('지도를 불러오는 중…', { exact: true })).toHaveCount(0);
   });
 }
