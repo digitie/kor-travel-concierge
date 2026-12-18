@@ -6,11 +6,12 @@ import type {
   UseInfiniteQueryResult,
 } from "@tanstack/react-query";
 
-import { FilterBar, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
+import { CursorPager, FilterBar, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
+import { RefreshButton } from "@kor-travel/ui/refresh-button";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ListChecksIcon, RefreshCwIcon } from "lucide-react";
+import { ListChecksIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -24,7 +25,7 @@ import {
   type RunActionFeedback,
 } from "@/components/RunActionButtons";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   listRunQueue,
   listRunsPage,
@@ -122,10 +123,7 @@ export function JobsDashboard() {
         <p className="text-[13px] text-text-secondary">
           진행 중·대기 작업과 종료된 작업 이력을 한 곳에서 관리합니다.
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={refresh}>
-          <RefreshCwIcon data-icon="inline-start" />
-          새로고침
-        </Button>
+        <RefreshButton onClick={refresh} />
       </div>
 
       {feedback ? <RunActionFeedbackNotice feedback={feedback} /> : null}
@@ -297,6 +295,7 @@ function RunStatusTable({
                   label="진행률"
                   text={progressPercent(run)}
                   tone={crawlRunStatus(run).tone}
+                  width="md"
                 />
               </>
             ),
@@ -486,6 +485,8 @@ function RunHistoryPanel({
           {
             kind: "select",
             name: "state",
+            id: "jobs-history-state",
+            testId: "jobs-history-state",
             label: "작업 상태",
             allLabel: "상태 전체",
             options: JOB_HISTORY_STATE_OPTIONS,
@@ -493,6 +494,8 @@ function RunHistoryPanel({
           {
             kind: "select",
             name: "type",
+            id: "jobs-history-type",
+            testId: "jobs-history-type",
             label: "작업 유형",
             allLabel: "유형 전체",
             options: jobTypeOptions.map((jobType) => ({
@@ -500,8 +503,15 @@ function RunHistoryPanel({
               label: jobTypeDisplayLabel(jobType),
             })),
           },
-          { kind: "toggle", name: "attention", label: "확인 필요만" },
+          {
+            kind: "toggle",
+            name: "attention",
+            id: "jobs-history-attention",
+            testId: "jobs-history-attention",
+            label: "확인 필요만",
+          },
         ]}
+        resetTestId="jobs-history-filter-reset"
         values={{ state: stateFilter, type: typeFilter, attention: attentionOnly }}
         onChange={(values) => {
           setStateFilter(
@@ -583,20 +593,18 @@ function RunHistoryContent({
           다음 작업 이력을 불러오지 못했습니다. 다시 시도해 주세요.
         </p>
       ) : null}
-      {runsQuery.hasNextPage ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="mt-3 w-full"
-          disabled={runsQuery.isFetchingNextPage}
-          onClick={() => void runsQuery.fetchNextPage({ cancelRefetch: false })}
-        >
-          {runsQuery.isFetchingNextPage
-            ? "작업 이력 불러오는 중"
-            : `다음 작업 이력 불러오기 (${historyRuns.length}/${historyTotal})`}
-        </Button>
-      ) : null}
+      {/* 다음 쪽은 지금 목록 뒤에 붙인다(cursor는 react-query가 들고 있어 표시용 값만 넘긴다). */}
+      <CursorPager
+        mode="append"
+        className="mt-3"
+        hasPrev={false}
+        nextCursor={runsQuery.hasNextPage ? "next" : null}
+        onFirst={() => undefined}
+        onNext={() => void runsQuery.fetchNextPage({ cancelRefetch: false })}
+        loading={runsQuery.isFetchingNextPage}
+        loadedCount={historyRuns.length}
+        total={historyTotal}
+      />
     </>
   );
 }

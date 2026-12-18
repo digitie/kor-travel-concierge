@@ -17,7 +17,8 @@ from ktc.etl.media_store import InMemoryMediaStore
 from ktc.etl.transcript import TranscriptAttempt, TranscriptResult, TranscriptSegment
 from ktc.models import RunState, YoutubeVideo, utcnow
 from ktc.services import crawl_run_service
-from scheduler import worker
+from ktc.jobs import handlers
+from tests.crawl_harness import claim_pending
 
 
 @pytest.mark.parametrize(
@@ -32,7 +33,7 @@ from scheduler import worker
     ],
 )
 def test_quota_deferred_requires_explicit_boolean_true(value, expected):
-    assert worker._is_quota_deferred({"quota_deferred": value}) is expected
+    assert handlers._is_quota_deferred({"quota_deferred": value}) is expected
 
 
 async def test_record_stage_event_persists_and_computes_elapsed(session):
@@ -192,9 +193,9 @@ async def test_poi_batch_handler_records_stage_events_in_order(monkeypatch, sess
     run = await crawl_run_service.create_run(
         session, job_type="poi_batch", source="web", payload={"video_ids": ["v1"]}
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.poi_batch_handler(session, claimed)
+    result = await handlers.poi_batch_handler(session, claimed)
 
     assert result["processed_videos"] == 1
     assert result["created_candidates"] == 2
@@ -259,9 +260,9 @@ async def test_poi_batch_handler_records_deferred_on_quota(monkeypatch, session)
     run = await crawl_run_service.create_run(
         session, job_type="poi_batch", source="web", payload={"video_ids": ["v2"]}
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.poi_batch_handler(session, claimed)
+    result = await handlers.poi_batch_handler(session, claimed)
 
     assert result["quota_deferred"] is True
     events = await crawl_run_service.list_stage_events(session, run.id)
@@ -293,9 +294,9 @@ async def test_poi_batch_handler_records_transcript_failure(monkeypatch, session
     run = await crawl_run_service.create_run(
         session, job_type="poi_batch", source="web", payload={"video_ids": ["v3"]}
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.poi_batch_handler(session, claimed)
+    result = await handlers.poi_batch_handler(session, claimed)
 
     assert result["failed_videos"] == 1
     events = await crawl_run_service.list_stage_events(session, run.id)
@@ -317,7 +318,7 @@ async def _claimed_harvest_run(session, target_id: str = "부산 맛집"):
         target_id=target_id,
         payload={"query": target_id, "max_videos": 1},
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
     return run, claimed
 
 
@@ -333,10 +334,10 @@ async def test_harvest_handler_records_search_and_ingest_stages(monkeypatch, ses
             "target_id": "부산 맛집",
         }
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     run, claimed = await _claimed_harvest_run(session)
 
-    result = await worker.harvest_handler(session, claimed)
+    result = await handlers.harvest_handler(session, claimed)
 
     assert len(result["poi_batch_runs"]) == 1
     events = await crawl_run_service.list_stage_events(session, run.id)
@@ -350,11 +351,11 @@ async def test_harvest_handler_attributes_ingest_failure_stage(monkeypatch, sess
         await kwargs["stage_reporter"]("harvest_search", outcome="success")
         raise RuntimeError("ingest boom")
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     run, claimed = await _claimed_harvest_run(session)
 
     with pytest.raises(RuntimeError, match="ingest boom"):
-        await worker.harvest_handler(session, claimed)
+        await handlers.harvest_handler(session, claimed)
 
     events = await crawl_run_service.list_stage_events(session, run.id)
     assert [(e.stage, e.outcome) for e in events] == [
@@ -368,11 +369,11 @@ async def test_harvest_handler_attributes_search_failure_stage(monkeypatch, sess
     async def fake_run_harvest(session_, client, **kwargs):
         raise RuntimeError("search boom")
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     run, claimed = await _claimed_harvest_run(session)
 
     with pytest.raises(RuntimeError, match="search boom"):
-        await worker.harvest_handler(session, claimed)
+        await handlers.harvest_handler(session, claimed)
 
     events = await crawl_run_service.list_stage_events(session, run.id)
     assert [(e.stage, e.outcome) for e in events] == [("harvest_search", "failure")]

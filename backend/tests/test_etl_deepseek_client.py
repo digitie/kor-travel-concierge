@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
+import requests
 
-from ktc.etl import deepseek_client
 from ktc.etl.deepseek_client import DeepSeekRequestError, post_chat_completion_payload
 
 
@@ -28,7 +28,7 @@ def test_retries_transient_then_succeeds(monkeypatch):
         return _Resp(200, {"choices": [{"message": {"content": "ok"}}]})
 
     slept: list[float] = []
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     data = post_chat_completion_payload(
         api_key="k", model="m", prompt="p", base_delay_seconds=0.0, sleep=slept.append
     )
@@ -44,7 +44,7 @@ def test_non_retryable_status_raises_immediately(monkeypatch):
         calls["n"] += 1
         return _Resp(400)
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(api_key="k", model="m", prompt="p", sleep=lambda _s: None)
     assert calls["n"] == 1
@@ -55,7 +55,7 @@ def test_non_retryable_status_includes_response_message_detail(monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
         return _Resp(401, {"error": {"message": "Authentication Fails"}})
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(api_key="k", model="m", prompt="p", sleep=lambda _s: None)
     assert exc.value.status_code == 401
@@ -66,7 +66,7 @@ def test_exhausts_retries_on_persistent_503(monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
         return _Resp(503)
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(
             api_key="k", model="m", prompt="p", max_attempts=3, sleep=lambda _s: None
@@ -83,12 +83,12 @@ def test_retries_chunked_encoding_error_then_succeeds(monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
         calls["n"] += 1
         if calls["n"] < 2:
-            raise deepseek_client.requests.exceptions.ChunkedEncodingError(
+            raise requests.exceptions.ChunkedEncodingError(
                 "Response ended prematurely"
             )
         return _Resp(200, {"choices": [{"message": {"content": "ok"}}]})
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     data = post_chat_completion_payload(
         api_key="k", model="m", prompt="p", base_delay_seconds=0.0, sleep=lambda _s: None
     )
@@ -98,11 +98,11 @@ def test_retries_chunked_encoding_error_then_succeeds(monkeypatch):
 
 def test_exhausted_network_retries_include_exception_detail(monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
-        raise deepseek_client.requests.exceptions.ChunkedEncodingError(
+        raise requests.exceptions.ChunkedEncodingError(
             "Response ended prematurely"
         )
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(
             api_key="k", model="m", prompt="p", max_attempts=2, base_delay_seconds=0.0,
@@ -125,10 +125,10 @@ def test_invalid_url_fails_fast_without_retry(monkeypatch):
 
     def fake_post(url, headers=None, json=None, timeout=None):
         calls["n"] += 1
-        raise deepseek_client.requests.exceptions.MissingSchema("Invalid URL")
+        raise requests.exceptions.MissingSchema("Invalid URL")
 
     slept: list[float] = []
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(
             api_key="k", model="m", prompt="p", max_attempts=5, sleep=slept.append
@@ -142,7 +142,7 @@ def test_response_message_detail_masks_api_key(monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
         return _Resp(401, {"error": {"message": "invalid Authorization: Bearer secret-key-123"}})
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(
             api_key="secret-key-123", model="m", prompt="p", sleep=lambda _s: None
@@ -152,11 +152,11 @@ def test_response_message_detail_masks_api_key(monkeypatch):
 
 def test_exhausted_network_retry_detail_masks_api_key(monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
-        raise deepseek_client.requests.exceptions.ChunkedEncodingError(
+        raise requests.exceptions.ChunkedEncodingError(
             "broken pipe while sending Authorization: Bearer secret-key-123"
         )
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     with pytest.raises(DeepSeekRequestError) as exc:
         post_chat_completion_payload(
             api_key="secret-key-123", model="m", prompt="p", max_attempts=1,

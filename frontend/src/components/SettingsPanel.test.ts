@@ -19,7 +19,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(saveStatus: number) {
+async function render(saveStatus: number, identity: unknown = { actor: "admin", roles: ["viewer", "operator", "admin"] }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class {
     observe = vi.fn();
@@ -50,7 +50,7 @@ async function render(saveStatus: number) {
   client.setQueryData(["public-api-keys"], []);
   client.setQueryData(["runtime-settings"], settings);
   // 설정 편집은 admin 역할에서만 열린다.
-  client.setQueryData(["admin-identity"], { actor: "admin", roles: ["viewer", "operator", "admin"] });
+  client.setQueryData(["admin-identity"], identity);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -96,4 +96,13 @@ it("저장에 실패하면 완료 안내 대신 오류를 보인다", async () =
   expect(aiSection()?.querySelector('[data-slot="settings-notice"][role="alert"]')?.textContent)
     .toContain("API 요청 실패(503)");
   expect(document.body.textContent).not.toContain("저장했습니다.");
+});
+
+it("identity 응답에 roles가 없으면 관리자로 보지 않고 편집을 잠근다(Common AC-17)", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  await render(200, { actor: "admin" });
+  const button = aiSection()?.querySelector<HTMLButtonElement>('[data-slot="settings-save-bar"] button');
+  expect(button == null || button.disabled).toBe(true);
+  expect(aiSection()?.querySelector("select, [role=combobox]")?.hasAttribute("disabled") ?? true).toBe(true);
+  warn.mockRestore();
 });

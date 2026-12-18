@@ -1,10 +1,11 @@
 import type { CrawlRunSummary, RunQueueSnapshot } from "./api";
-import { runStateLabel } from "./display-labels";
+import { crawlRunStatus } from "./crawl-run-status";
 
 function targetLabel(run: CrawlRunSummary): string {
   return run.target_label ?? run.target_id ?? run.source ?? "작업";
 }
 
+// 작업 상태 라벨은 /jobs·/status와 같은 Common 운영 상태 레지스트리(crawl-run-status)를 쓴다.
 export function buildRunQueueDisplay(
   snapshot: RunQueueSnapshot | undefined,
   isError: boolean,
@@ -21,7 +22,7 @@ export function buildRunQueueDisplay(
   const summary = isError
     ? "작업 상태 오류"
     : current
-      ? `${runStateLabel(current.state)} · ${targetLabel(current)} · ${
+      ? `${crawlRunStatus(current).label} · ${targetLabel(current)} · ${
           current.current_message ?? "로그 대기 중"
         }`
       : "유휴 상태";

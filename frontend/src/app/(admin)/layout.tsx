@@ -1,9 +1,9 @@
 import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
+import { VWorldKeyProvider } from "@kor-travel/ui/map-engine";
 
 import { AppShell } from "@/components/AppShell";
 import { OpsLiveProvider } from "@/components/OpsLive";
-import { VWorldKeyProvider } from "@/components/VWorldKeyProvider";
 import { readOpsLiveUrl, readTicketSecret } from "@/lib/ops-live";
 import { readVWorldBrowserKey } from "@/lib/vworld-browser-key";
 

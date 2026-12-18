@@ -43,7 +43,7 @@ from ktc.models.feature_export import (
     FeatureExportOperation,
     feature_export_sequence,
 )
-from ktc.models.gemini_rate_state import GeminiRateState
+from ktc.models.llm_rate_state import LlmRateState
 from ktc.models.geocode_cache import GeocodeCache
 from ktc.models.login_event import LoginEvent
 from ktc.models.media_asset import AssetType, MediaAsset
@@ -97,7 +97,7 @@ __all__ = [
     "TranscriptAttemptRecord",
     "AuditLog",
     "SystemSetting",
-    "GeminiRateState",
+    "LlmRateState",
     "GeocodeCache",
     "LoginEvent",
     "PublicApiKey",

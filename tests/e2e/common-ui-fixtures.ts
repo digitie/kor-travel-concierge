@@ -28,7 +28,8 @@ export const places: DestinationSummary[] = [1, 2].map(number => ({
 export function envelope(items: unknown[]) {
   return { items, next_cursor: null, has_more: false, total: items.length, newest_id: 2, newer_than: 0 };
 }
-export async function mockApi(page: Page) {
+export async function mockApi(page: Page, options: { identity?: unknown } = {}) {
+  const identity = "identity" in options ? options.identity : { actor: "test-operator", roles: ["viewer", "operator", "admin"] };
   const calls: string[] = [];
   await page.route("**/api/v1/**", async route => {
     const request = route.request();
@@ -46,7 +47,7 @@ export async function mockApi(page: Page) {
     else if (pathname.endsWith("/transcript")) data = { text: "공통 확장행 자막입니다.", source: "test", segments: [] };
     else if (pathname === "/api/v1/destinations/reprocess") data = { enqueued_jobs: 1, videos: 1, job_ids: ["reprocess-test"], start_stage: "transcript" };
     else if (pathname === "/api/v1/place-search") data = { query: new URL(request.url()).searchParams.get("q") ?? "", searched_at: "2026-11-11T00:00:00Z", google: [], kakao: [], naver: [], errors: {} };
-    else if (pathname === "/api/v1/admin/me") data = { actor: "test-operator", roles: ["viewer", "operator", "admin"] };
+    else if (pathname === "/api/v1/admin/me") data = identity;
     else if (pathname === "/api/v1/destinations") data = envelope(places);
     else if (/\/destinations\/\d+\/detail$/.test(pathname)) {
       await route.fulfill({ status: 503, json: { detail: "격리 검증의 장소 상세 오류" } });

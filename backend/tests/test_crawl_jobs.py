@@ -1,4 +1,4 @@
-"""APScheduler 단일 실행자 worker 테스트."""
+"""crawl_runs 작업 handler와 실행 코어(`ktc.jobs`) 시험. claim은 `tests.crawl_harness`가 흉내 낸다."""
 
 from __future__ import annotations
 
@@ -10,7 +10,9 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
+from ktc.jobs import execution, handlers
 from ktc.models import (
+    LANE_BATCH,
     AuditStatus,
     CrawlRun,
     ExtractedPlaceCandidate,
@@ -26,7 +28,7 @@ from ktc.models import (
     utcnow,
 )
 from ktc.services import crawl_run_service, place_service, settings_service
-from scheduler import worker
+from tests.crawl_harness import claim_pending, run_pending
 
 
 async def _fresh_run(session_factory, run_id):
@@ -43,7 +45,7 @@ async def _running_video_analysis_parent(session, *, video_id, run_types):
         target_id=video_id,
         payload={"video_id": video_id, "analysis_run_types": run_types},
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
     assert claimed is not None and claimed.id == run.id
     return run.id
 
@@ -52,7 +54,7 @@ async def _invoke_video_analysis_handler(session_factory, parent_id):
     async with session_factory() as worker_session:
         parent = await worker_session.get(CrawlRun, parent_id)
         assert parent is not None
-        return await worker.video_analysis_handler(worker_session, parent)
+        return await handlers.video_analysis_handler(worker_session, parent)
 
 
 async def _ok_handler(session, run):
@@ -69,22 +71,7 @@ async def _yielding_ok_handler(session, run):
     return {"handled_run_id": run.id}
 
 
-def test_scheduler_jobstore_url_converts_asyncpg_to_psycopg():
-    url = worker.scheduler_jobstore_url(
-        "postgresql+asyncpg://addr:addr@localhost:5432/kor_travel_concierge"
-    )
-    assert url == "postgresql+psycopg://addr:addr@localhost:5432/kor_travel_concierge"
-
-
-def test_scheduler_jobstore_url_prefers_explicit_url():
-    url = worker.scheduler_jobstore_url(
-        "postgresql+asyncpg://addr:addr@localhost:5432/kor_travel_concierge",
-        "postgresql+psycopg://addr:addr@localhost:5432/scheduler_jobs",
-    )
-    assert url == "postgresql+psycopg://addr:addr@localhost:5432/scheduler_jobs"
-
-
-async def test_run_once_claims_executes_and_marks_done(session, session_factory):
+async def test_execute_claims_executes_and_marks_done(session, session_factory):
     run = await crawl_run_service.create_run(
         session,
         job_type="harvest",
@@ -94,7 +81,7 @@ async def test_run_once_claims_executes_and_marks_done(session, session_factory)
         payload={"query": "제주도 맛집", "max_videos": 5},
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         handlers={"harvest": _ok_handler},
         heartbeat_interval_seconds=999,
@@ -113,16 +100,16 @@ async def test_run_once_claims_executes_and_marks_done(session, session_factory)
     assert logs[-1]["message"] == "작업을 완료했습니다."
 
 
-async def test_run_once_returns_none_when_no_pending(session_factory):
-    assert await worker.run_once(session_factory) is None
+async def test_execute_returns_none_when_no_pending(session_factory):
+    assert await run_pending(session_factory) is None
 
 
-async def test_run_once_marks_failed_when_handler_raises(session, session_factory):
+async def test_execute_marks_failed_when_handler_raises(session, session_factory):
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="web", target_type="keyword", target_id="부산"
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         handlers={"harvest": _boom_handler},
         heartbeat_interval_seconds=999,
@@ -141,13 +128,13 @@ async def test_execute_run_logs_heartbeat_task_exception(
     async def broken_heartbeat_loop(*args, **kwargs):
         raise RuntimeError("heartbeat task boom")
 
-    monkeypatch.setattr(worker, "_heartbeat_and_cancel_watch", broken_heartbeat_loop)
-    caplog.set_level(logging.ERROR, logger=worker.logger.name)
+    monkeypatch.setattr(execution, "_heartbeat_and_cancel_watch", broken_heartbeat_loop)
+    caplog.set_level(logging.ERROR, logger=execution.logger.name)
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="web", target_type="keyword", target_id="부산"
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         handlers={"harvest": _yielding_ok_handler},
         heartbeat_interval_seconds=999,
@@ -173,7 +160,7 @@ async def test_execute_run_cooperative_cancel(session, session_factory):
     # 실행 중 중지 신호를 시뮬레이션: claim되면 running 전이 후 watcher가 신호를 본다.
     await crawl_run_service.request_cancel(session, run.id)
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         handlers={"harvest": slow_handler},
         heartbeat_interval_seconds=0.05,
@@ -185,10 +172,10 @@ async def test_execute_run_cooperative_cancel(session, session_factory):
     assert refreshed.cancel_requested is True
 
 
-async def test_run_once_marks_failed_for_unknown_job_type(session, session_factory):
+async def test_execute_marks_failed_for_unknown_job_type(session, session_factory):
     run = await crawl_run_service.create_run(session, job_type="unknown", source="web")
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         handlers={"harvest": _ok_handler},
         heartbeat_interval_seconds=999,
@@ -200,51 +187,6 @@ async def test_run_once_marks_failed_for_unknown_job_type(session, session_facto
     assert "지원하지 않는 job_type" in refreshed.last_error
 
 
-async def test_run_once_requeues_stale_before_claim(session, session_factory):
-    run = await crawl_run_service.create_run(
-        session, job_type="harvest", source="web", target_type="keyword", target_id="서울"
-    )
-    await crawl_run_service.claim_next_pending(session)
-    running = await crawl_run_service.get_run(session, run.id)
-    running.heartbeat_at = utcnow() - timedelta(seconds=600)
-    await session.commit()
-
-    executed_id = await worker.run_once(
-        session_factory,
-        handlers={"harvest": _ok_handler},
-        stale_threshold_seconds=1,
-        max_retries=3,
-        heartbeat_interval_seconds=999,
-    )
-
-    assert executed_id == run.id
-    refreshed = await _fresh_run(session_factory, run.id)
-    assert refreshed.state == RunState.DONE
-    assert refreshed.retry_count == 1
-
-
-async def test_run_once_isolates_stale_when_retries_exhausted(session, session_factory):
-    run = await crawl_run_service.create_run(session, job_type="harvest", source="web")
-    await crawl_run_service.claim_next_pending(session)
-    running = await crawl_run_service.get_run(session, run.id)
-    running.retry_count = 3
-    running.heartbeat_at = utcnow() - timedelta(seconds=600)
-    await session.commit()
-
-    executed_id = await worker.run_once(
-        session_factory,
-        handlers={"harvest": _ok_handler},
-        stale_threshold_seconds=1,
-        max_retries=3,
-        heartbeat_interval_seconds=999,
-    )
-
-    assert executed_id is None
-    refreshed = await _fresh_run(session_factory, run.id)
-    assert refreshed.state == RunState.FAILED
-    assert "max retries" in refreshed.last_error
-
-
 async def test_harvest_handler_passes_channel_target(monkeypatch, session):
     captured = {}
 
@@ -252,7 +194,7 @@ async def test_harvest_handler_passes_channel_target(monkeypatch, session):
         captured.update(kwargs)
         return {"ok": True, "target_type": "channel", "video_ids": ["v1"]}
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     await crawl_run_service.create_run(
         session,
         job_type="harvest",
@@ -261,9 +203,9 @@ async def test_harvest_handler_passes_channel_target(monkeypatch, session):
         target_id="UC123",
         payload={"channel_id": "UC123"},
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.harvest_handler(session, claimed)
+    result = await handlers.harvest_handler(session, claimed)
 
     # 자막·POI는 묶음 poi_batch 작업으로 분리 enqueue된다.
     assert result["ok"] is True
@@ -280,7 +222,7 @@ async def test_harvest_handler_passes_playlist_target(monkeypatch, session):
         captured.update(kwargs)
         return {"ok": True, "target_type": "playlist", "video_ids": ["v1"]}
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     await crawl_run_service.create_run(
         session,
         job_type="harvest",
@@ -289,9 +231,9 @@ async def test_harvest_handler_passes_playlist_target(monkeypatch, session):
         target_id="PL123",
         payload={"playlist_id": "PL123"},
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.harvest_handler(session, claimed)
+    result = await handlers.harvest_handler(session, claimed)
 
     assert result["ok"] is True
     assert len(result["poi_batch_runs"]) == 1
@@ -314,7 +256,7 @@ async def test_harvest_handler_enqueues_poi_batch_after_ingest(monkeypatch, sess
             "target_id": "부산 맛집",
         }
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     await crawl_run_service.create_run(
         session,
         job_type="harvest",
@@ -327,9 +269,9 @@ async def test_harvest_handler_enqueues_poi_batch_after_ingest(monkeypatch, sess
             "default_category_code": "01050100",
         },
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.harvest_handler(session, claimed)
+    result = await handlers.harvest_handler(session, claimed)
 
     assert captured["harvest"]["seed_keyword"] == "부산 맛집"
     assert result["inserted"] == 1
@@ -353,7 +295,7 @@ async def test_harvest_handler_skips_transcript_when_flagged(monkeypatch, sessio
             "target_id": "제주 6월 여행",
         }
 
-    monkeypatch.setattr(worker, "run_harvest", fake_run_harvest)
+    monkeypatch.setattr(handlers, "run_harvest", fake_run_harvest)
     await crawl_run_service.create_run(
         session,
         job_type="harvest",
@@ -362,9 +304,9 @@ async def test_harvest_handler_skips_transcript_when_flagged(monkeypatch, sessio
         target_id="제주 6월 여행",
         payload={"query": "제주 6월 여행", "max_videos": 2, "skip_transcript": True},
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.harvest_handler(session, claimed)
+    result = await handlers.harvest_handler(session, claimed)
 
     assert result["transcript_skipped"] is True
     assert result["video_ids"] == ["v1", "v2"]
@@ -386,9 +328,9 @@ async def test_transcript_handler_enqueues_poi_batch(session):
         target_id="제주 6월 여행",
         payload={"video_ids": ["v1", "v2"], "source_job_id": 1},
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
 
-    result = await worker.transcript_handler(session, claimed)
+    result = await handlers.transcript_handler(session, claimed)
 
     assert result["video_ids"] == ["v1", "v2"]
     assert len(result["poi_batch_runs"]) == 1  # ≤10 → 한 묶음
@@ -401,11 +343,11 @@ async def test_transcript_handler_enqueues_poi_batch(session):
     # T-163: transcript splitter가 낳는 poi_batch child는 배치 레인이고
     # payload에 부모 job_id(source_job_id) lineage가 실린다.
     child = poi_runs[0]
-    assert child.lane == worker.LANE_BATCH
+    assert child.lane == LANE_BATCH
     assert json.loads(child.payload_json)["source_job_id"] == claimed.id
 
 
-async def test_run_once_executes_deep_research_default_handler(
+async def test_execute_executes_deep_research_default_handler(
     monkeypatch, session, session_factory
 ):
     captured = {}
@@ -427,7 +369,7 @@ async def test_run_once_executes_deep_research_default_handler(
         captured_model["model"] = runtime.model
         return fake_llm
 
-    monkeypatch.setattr(worker.deep_research_service, "make_llm", fake_make_llm)
+    monkeypatch.setattr(handlers.deep_research_service, "make_llm", fake_make_llm)
     place = TravelPlace(
         name="감천문화마을",
         description="부산 사하구의 골목 여행지",
@@ -447,7 +389,7 @@ async def test_run_once_executes_deep_research_default_handler(
         payload={"prompt": "역사와 포토존 중심", "max_sources": 5},
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         heartbeat_interval_seconds=999,
     )
@@ -490,7 +432,7 @@ async def test_source_scan_handler_enqueues_due_harvest(session, session_factory
         payload={"limit": 10, "default_interval_minutes": 60, "max_videos": 3},
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         heartbeat_interval_seconds=999,
     )
@@ -567,7 +509,7 @@ async def test_source_scan_skips_existing_active_run(session, session_factory):
         payload={"playlist_id": "PL123"},
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         heartbeat_interval_seconds=999,
     )
@@ -619,12 +561,12 @@ async def test_video_analysis_handler_executes_pending_analysis_runs(
         }
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         fake_url_summary,
     )
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_reconcile_analysis",
         fake_reconcile,
     )
@@ -650,7 +592,7 @@ async def test_video_analysis_handler_executes_pending_analysis_runs(
         },
     )
 
-    executed_id = await worker.run_once(
+    executed_id = await run_pending(
         session_factory,
         heartbeat_interval_seconds=999,
     )
@@ -709,7 +651,7 @@ async def test_video_analysis_handler_supersedes_duplicate_pending_after_first_d
             "stale_input": False,
         }
 
-    monkeypatch.setattr(worker.video_analysis_service, runner_name, fake_runner)
+    monkeypatch.setattr(handlers.video_analysis_service, runner_name, fake_runner)
     session.add(YoutubeChannel(channel_id=f"UC-duplicate-{run_type}", title="여행채널"))
     video = YoutubeVideo(
         video_id=f"v-duplicate-{run_type}",
@@ -747,7 +689,7 @@ async def test_video_analysis_handler_supersedes_duplicate_pending_after_first_d
         ),
     )
     async with session_factory() as worker_session:
-        result = await worker.video_analysis_handler(worker_session, fake_run)
+        result = await handlers.video_analysis_handler(worker_session, fake_run)
 
     assert calls == [first_run_id]
     assert result["created_analysis_runs"] == 0
@@ -796,7 +738,7 @@ async def test_video_analysis_handler_retries_existing_stale_pending_run(
         }
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         fake_url_summary,
     )
@@ -830,7 +772,7 @@ async def test_video_analysis_handler_retries_existing_stale_pending_run(
         },
     )
 
-    assert await worker.run_once(
+    assert await run_pending(
         session_factory,
         heartbeat_interval_seconds=999,
     ) == run.id
@@ -942,7 +884,7 @@ async def test_reconcile_bounded_retry_preserves_human_review_fields(
             return reconcile_payload("사람 판정 전에 생성한 stale 결과")
         return reconcile_payload("사람 판정 뒤 최신 입력으로 생성한 결과")
 
-    real_runner = worker.video_analysis_service.run_reconcile_analysis
+    real_runner = handlers.video_analysis_service.run_reconcile_analysis
 
     async def controlled_runner(worker_session, worker_video, worker_analysis_run):
         return await real_runner(
@@ -954,7 +896,7 @@ async def test_reconcile_bounded_retry_preserves_human_review_fields(
         )
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_reconcile_analysis",
         controlled_runner,
     )
@@ -971,7 +913,7 @@ async def test_reconcile_bounded_retry_preserves_human_review_fields(
 
     async def invoke_handler():
         async with session_factory() as worker_session:
-            return await worker.video_analysis_handler(worker_session, fake_run)
+            return await handlers.video_analysis_handler(worker_session, fake_run)
 
     handler_task = asyncio.create_task(invoke_handler())
     try:
@@ -1064,7 +1006,7 @@ async def test_concurrent_video_analysis_handlers_create_and_claim_once(
         }
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         paused_url_summary,
     )
@@ -1093,7 +1035,7 @@ async def test_concurrent_video_analysis_handlers_create_and_claim_once(
     async def invoke_handler():
         async with session_factory() as worker_session:
             await start.wait()
-            return await worker.video_analysis_handler(worker_session, fake_run)
+            return await handlers.video_analysis_handler(worker_session, fake_run)
 
     first = asyncio.create_task(invoke_handler())
     second = asyncio.create_task(invoke_handler())
@@ -1164,7 +1106,7 @@ async def test_rotated_parent_attempt_fences_late_analysis_owner(
             "analysis_run_types": [VideoAnalysisRunType.URL_SUMMARY.value],
         },
     )
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
     assert claimed is not None and claimed.id == parent.id
     parent_id = parent.id
 
@@ -1172,7 +1114,7 @@ async def test_rotated_parent_attempt_fences_late_analysis_owner(
     release_old_llm = asyncio.Event()
     runner_calls = 0
     claim_snapshots: list[tuple[str | None, int | None]] = []
-    real_runner = worker.video_analysis_service.run_url_summary_analysis
+    real_runner = handlers.video_analysis_service.run_url_summary_analysis
 
     async def old_llm(_prompt: str, _video_url: str) -> str:
         old_llm_started.set()
@@ -1205,7 +1147,7 @@ async def test_rotated_parent_attempt_fences_late_analysis_owner(
         )
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         routed_runner,
     )
@@ -1214,7 +1156,7 @@ async def test_rotated_parent_attempt_fences_late_analysis_owner(
         async with session_factory() as worker_session:
             current_parent = await worker_session.get(CrawlRun, parent_id)
             assert current_parent is not None
-            return await worker.video_analysis_handler(worker_session, current_parent)
+            return await handlers.video_analysis_handler(worker_session, current_parent)
 
     old_task = asyncio.create_task(invoke_handler())
     try:
@@ -1302,7 +1244,7 @@ async def test_parent_retry_pending_fences_old_url_before_child_reclaim(
 
     llm_started = asyncio.Event()
     release_llm = asyncio.Event()
-    real_runner = worker.video_analysis_service.run_url_summary_analysis
+    real_runner = handlers.video_analysis_service.run_url_summary_analysis
 
     async def paused_llm(_prompt: str, _video_url: str) -> str:
         llm_started.set()
@@ -1322,7 +1264,7 @@ async def test_parent_retry_pending_fences_old_url_before_child_reclaim(
         )
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         controlled_runner,
     )
@@ -1432,7 +1374,7 @@ async def test_old_url_generation_cannot_claim_pending_reconcile_after_ownership
     llm_started = asyncio.Event()
     release_llm = asyncio.Event()
     reconcile_calls = 0
-    real_url_runner = worker.video_analysis_service.run_url_summary_analysis
+    real_url_runner = handlers.video_analysis_service.run_url_summary_analysis
 
     async def paused_url_llm(_prompt: str, _video_url: str) -> str:
         llm_started.set()
@@ -1457,12 +1399,12 @@ async def test_old_url_generation_cannot_claim_pending_reconcile_after_ownership
         raise AssertionError("old generation이 reconcile을 실행했습니다")
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         controlled_url_runner,
     )
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_reconcile_analysis",
         forbidden_reconcile_runner,
     )
@@ -1575,7 +1517,7 @@ async def test_done_url_without_pending_allows_normal_reconcile_completion(
 
     url_calls = 0
     reconcile_calls = 0
-    real_reconcile_runner = worker.video_analysis_service.run_reconcile_analysis
+    real_reconcile_runner = handlers.video_analysis_service.run_reconcile_analysis
 
     async def forbidden_url_runner(_session, _video, _analysis_run):
         nonlocal url_calls
@@ -1604,12 +1546,12 @@ async def test_done_url_without_pending_allows_normal_reconcile_completion(
         )
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         forbidden_url_runner,
     )
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_reconcile_analysis",
         controlled_reconcile_runner,
     )
@@ -1670,7 +1612,7 @@ async def test_video_analysis_handler_reclaims_expired_running_lease(
         }
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         fake_url_summary,
     )
@@ -1688,7 +1630,7 @@ async def test_video_analysis_handler_reclaims_expired_running_lease(
         run_type="url_summary",
         state="running",
         started_at=utcnow()
-        - timedelta(seconds=worker.VIDEO_ANALYSIS_RUNNING_LEASE_SECONDS + 1),
+        - timedelta(seconds=handlers.VIDEO_ANALYSIS_RUNNING_LEASE_SECONDS + 1),
         last_error="worker가 중단되기 전 상태",
     )
     session.add(analysis_run)
@@ -1706,7 +1648,7 @@ async def test_video_analysis_handler_reclaims_expired_running_lease(
         ),
     )
     async with session_factory() as worker_session:
-        result = await worker.video_analysis_handler(worker_session, fake_run)
+        result = await handlers.video_analysis_handler(worker_session, fake_run)
 
     assert result["created_analysis_runs"] == 0
     assert result["executed_analysis_runs"] == 1
@@ -1733,7 +1675,7 @@ async def test_video_analysis_runner_apply_exception_marks_run_failed(
         raise RuntimeError("apply transaction failed")
 
     monkeypatch.setattr(
-        worker.video_analysis_service,
+        handlers.video_analysis_service,
         "run_url_summary_analysis",
         broken_apply,
     )
@@ -1760,7 +1702,7 @@ async def test_video_analysis_runner_apply_exception_marks_run_failed(
 
     async with session_factory() as worker_session:
         with pytest.raises(RuntimeError, match="apply transaction failed"):
-            await worker.video_analysis_handler(worker_session, fake_run)
+            await handlers.video_analysis_handler(worker_session, fake_run)
 
     async with session_factory() as verify_session:
         rows = (
@@ -1776,155 +1718,27 @@ async def test_video_analysis_runner_apply_exception_marks_run_failed(
         assert rows[0].last_error == "runner_apply_failed: apply transaction failed"
 
 
-async def test_enqueue_source_scan_once_deduplicates(session_factory):
-    first_id = await worker.enqueue_source_scan_once(session_factory)
-    second_id = await worker.enqueue_source_scan_once(session_factory)
-
-    assert first_id is not None
-    assert second_id is None
-    async with session_factory() as session:
-        runs = (
-            await session.execute(
-                select(CrawlRun).where(CrawlRun.job_type == "source_scan")
-            )
-        ).scalars().all()
-    assert len(runs) == 1
-
-
 async def test_load_payload_rejects_invalid_json(session):
     run = await crawl_run_service.create_run(session, job_type="harvest", source="web")
     run.payload_json = "["
     await session.commit()
 
     with pytest.raises(ValueError, match="payload_json"):
-        worker.load_payload(run)
+        handlers.load_payload(run)
 
 
-# ---------------------------------------------------------------------------
-# T-163: 워커 레인 job 등록 (구 job id 제거·레인당 1 job)
-# ---------------------------------------------------------------------------
 
 
-class _FakeScheduler:
-    """add_job/remove_job 호출만 기록하는 경량 스케줄러 더블(APScheduler 미설치 환경).
+async def _sync_feature_exports(session_factory):
+    # Dagster `concierge_feature_exports` job이 부르는 전량 sync(T-171 안전망).
+    from ktc.services import feature_export_service
 
-    실제 AsyncIOScheduler는 이벤트 루프·apscheduler 의존이 필요하므로, 등록 로직만
-    검증하려고 호출을 캡처한다. remove_job은 없는 id면 실제처럼 예외를 던진다.
-    """
-
-    def __init__(self, existing_job_ids=()):
-        self.jobs: dict[str, dict] = {}
-        self.removed: list[str] = []
-        self._existing = set(existing_job_ids)
-
-    def remove_job(self, job_id, jobstore=None):
-        if job_id in self.jobs or job_id in self._existing:
-            self.removed.append(job_id)
-            self.jobs.pop(job_id, None)
-            self._existing.discard(job_id)
-            return
-        raise LookupError(f"job not found: {job_id}")
-
-    def add_job(self, func, trigger=None, **kwargs):
-        self.jobs[kwargs["id"]] = {"func": func, "trigger": trigger, **kwargs}
+    async with session_factory() as s:
+        return await feature_export_service.sync_feature_exports(s)
 
 
-def _fake_settings(*, source_scan_enabled=True, feature_export_reconcile_enabled=True):
-    from types import SimpleNamespace
-
-    return SimpleNamespace(
-        SCHEDULER_POLL_INTERVAL_SECONDS=5,
-        SOURCE_SCAN_ENABLED=source_scan_enabled,
-        SOURCE_SCAN_INTERVAL_SECONDS=60,
-        FEATURE_EXPORT_RECONCILE_ENABLED=feature_export_reconcile_enabled,
-        FEATURE_EXPORT_RECONCILE_INTERVAL_SECONDS=3600,
-    )
-
-
-def test_register_worker_jobs_drops_legacy_and_registers_two_lanes():
-    sentinel_factory = object()
-    scheduler = _FakeScheduler(existing_job_ids={worker.LEGACY_WORKER_JOB_ID})
-
-    worker.register_worker_jobs(
-        scheduler,
-        session_factory=sentinel_factory,
-        handlers={},
-        use_persistent_jobstore=False,
-        settings=_fake_settings(),
-    )
-
-    # 구 단일 워커 job은 제거된다(lane 미지정 run_once 잔존 방지).
-    assert worker.LEGACY_WORKER_JOB_ID in scheduler.removed
-    assert worker.LEGACY_WORKER_JOB_ID not in scheduler.jobs
-
-    assert set(scheduler.jobs) == {
-        "crawl-run-worker-interactive",
-        "crawl-run-worker-batch",
-        "source-scan-enqueue",
-        "feature-export-reconcile",
-    }
-
-    interactive = scheduler.jobs["crawl-run-worker-interactive"]
-    batch = scheduler.jobs["crawl-run-worker-batch"]
-    assert interactive["func"] is worker.run_once
-    assert batch["func"] is worker.run_once
-    assert interactive["kwargs"]["lane"] == worker.LANE_INTERACTIVE
-    assert batch["kwargs"]["lane"] == worker.LANE_BATCH
-    # 각 레인 1 인스턴스.
-    assert interactive["max_instances"] == 1
-    assert batch["max_instances"] == 1
-    # 비-persistent 분기는 session_factory/handlers도 함께 넘긴다.
-    assert interactive["kwargs"]["session_factory"] is sentinel_factory
-    assert "handlers" in interactive["kwargs"]
-
-    source_scan = scheduler.jobs["source-scan-enqueue"]
-    assert source_scan["func"] is worker.enqueue_source_scan_once
-
-    # feature export 안전망 job(T-171): 비-persistent 분기는 session_factory를 넘긴다.
-    reconcile = scheduler.jobs["feature-export-reconcile"]
-    assert reconcile["func"] is worker.reconcile_feature_exports_once
-    assert reconcile["max_instances"] == 1
-    assert reconcile["kwargs"]["session_factory"] is sentinel_factory
-
-
-def test_register_worker_jobs_legacy_absent_is_ignored():
-    scheduler = _FakeScheduler()  # 구 job 없음
-
-    # remove_job이 LookupError를 던져도 등록은 계속된다.
-    worker.register_worker_jobs(
-        scheduler,
-        session_factory=object(),
-        handlers=None,
-        use_persistent_jobstore=False,
-        settings=_fake_settings(),
-    )
-    assert "crawl-run-worker-interactive" in scheduler.jobs
-    assert "crawl-run-worker-batch" in scheduler.jobs
-
-
-def test_register_worker_jobs_persistent_kwargs_are_serializable():
-    scheduler = _FakeScheduler()
-
-    worker.register_worker_jobs(
-        scheduler,
-        session_factory=object(),
-        handlers=None,
-        use_persistent_jobstore=True,
-        settings=_fake_settings(),
-    )
-
-    # persistent 분기: 직렬화 불가한 session_factory/handlers 없이 lane만 넘긴다.
-    interactive = scheduler.jobs["crawl-run-worker-interactive"]
-    assert interactive["kwargs"] == {"lane": worker.LANE_INTERACTIVE}
-    batch = scheduler.jobs["crawl-run-worker-batch"]
-    assert batch["kwargs"] == {"lane": worker.LANE_BATCH}
-    assert scheduler.jobs["source-scan-enqueue"]["kwargs"] == {}
-    # persistent 분기: 안전망 job도 직렬화 불가 인자 없이 등록된다.
-    assert scheduler.jobs["feature-export-reconcile"]["kwargs"] == {}
-
-
-async def test_reconcile_feature_exports_once_heals_unwired_candidate(session_factory):
-    """안전망 coroutine(T-171): dirty 마킹 없이 export 대상이 된 후보를 전량 sync로 보정한다."""
+async def test_feature_export_full_sync_heals_unwired_candidate(session_factory):
+    """안전망(T-171): dirty 마킹 없이 export 대상이 된 후보를 전량 sync로 보정한다."""
     from ktc.models import (
         ExtractedPlaceCandidate,
         FeatureExport,
@@ -1970,7 +1784,7 @@ async def test_reconcile_feature_exports_once_heals_unwired_candidate(session_fa
         )
         await s.commit()
 
-    changed = await worker.reconcile_feature_exports_once(session_factory)
+    changed = await _sync_feature_exports(session_factory)
     assert changed == 1
 
     async with session_factory() as s:
@@ -1979,35 +1793,10 @@ async def test_reconcile_feature_exports_once_heals_unwired_candidate(session_fa
         assert rows[0].operation == "upsert"
 
     # 재실행은 fixpoint(추가 변경 없음).
-    assert await worker.reconcile_feature_exports_once(session_factory) == 0
+    assert await _sync_feature_exports(session_factory) == 0
 
 
-def test_register_worker_jobs_omits_source_scan_when_disabled():
-    scheduler = _FakeScheduler()
-
-    worker.register_worker_jobs(
-        scheduler,
-        session_factory=object(),
-        handlers={},
-        use_persistent_jobstore=False,
-        settings=_fake_settings(source_scan_enabled=False),
-    )
-    assert "source-scan-enqueue" not in scheduler.jobs
-    # source_scan을 꺼도 feature export 안전망 job은 별도 플래그라 유지된다(T-171).
-    assert set(scheduler.jobs) == {
-        "crawl-run-worker-interactive",
-        "crawl-run-worker-batch",
-        "feature-export-reconcile",
-    }
-
-
-@pytest.mark.parametrize("database_retry", [False, True])
-async def test_requeue_cleans_owned_analysis_after_handler_cleanup(
-    session, session_factory, monkeypatch, database_retry,
-):
-    from sqlalchemy.exc import OperationalError
-
-    monkeypatch.setattr(worker, "retry_delay", lambda attempt: 0)
+async def _seed_owned_analysis(session):
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="scheduler", target_type="keyword",
         target_id="종료 검증",
@@ -2020,52 +1809,86 @@ async def test_requeue_cleans_owned_analysis_after_handler_cleanup(
     )
     session.add(child)
     await session.commit()
-    child_id = child.id
+    return run, child.id
+
+
+async def test_database_retry_requeue_cleans_owned_analysis_after_handler_cleanup(
+    session, session_factory, monkeypatch,
+):
+    from sqlalchemy.exc import OperationalError
+
+    monkeypatch.setattr(execution, "retry_delay", lambda attempt: 0)
+    run, child_id = await _seed_owned_analysis(session)
+    cleaned = asyncio.Event()
+
+    async def handler(session, run):
+        try:
+            raise OperationalError(None, None, RuntimeError("connection lost"))
+        finally:
+            await asyncio.sleep(0.01)
+            cleaned.set()
+
+    await asyncio.wait_for(run_pending(
+        session_factory, handlers={"harvest": handler}, heartbeat_interval_seconds=999,
+    ), 5)
+    assert cleaned.is_set()
+    refreshed = await _fresh_run(session_factory, run.id)
+    assert refreshed.state == RunState.PENDING
+    assert refreshed.retry_count == 1
+    assert refreshed.started_at is None
+    assert refreshed.heartbeat_at is None
+    assert "재시도 대기열" in refreshed.current_message
+    async with session_factory() as check:
+        analysis = await check.get(YoutubeVideoAnalysisRun, child_id)
+        assert analysis.state == VideoAnalysisRunState.PENDING
+        assert analysis.owner_crawl_run_id is None
+        assert analysis.claim_token is None
+    assert await run_pending(
+        session_factory, handlers={"harvest": _ok_handler},
+    ) == run.id
+    assert (await _fresh_run(session_factory, run.id)).state == RunState.DONE
+
+
+async def test_external_cancel_keeps_lease_for_dagster_handover(session, session_factory):
+    """run worker 종료 취소는 handler만 정리하고 행·분석 lease를 그대로 둔다.
+
+    재투입·attempt 증가는 Dagster 상태와 시간 상한을 본 `runtime.finish_interrupt`가 맡는다
+    (옛 legacy 실행자의 자체 재투입 분기는 퇴역했다).
+    """
+    run, child_id = await _seed_owned_analysis(session)
     started = asyncio.Event()
     cleaned = asyncio.Event()
 
     async def handler(session, run):
         started.set()
         try:
-            if database_retry:
-                raise OperationalError(None, None, RuntimeError("connection lost"))
             await asyncio.sleep(3600)
         finally:
             await asyncio.sleep(0.01)
             cleaned.set()
 
-    task = asyncio.create_task(worker.run_once(
+    task = asyncio.create_task(run_pending(
         session_factory, handlers={"harvest": handler}, heartbeat_interval_seconds=999,
     ))
     await asyncio.wait_for(started.wait(), 5)
-    if database_retry:
-        await asyncio.wait_for(task, 5)
-    else:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
     assert cleaned.is_set()
     refreshed = await _fresh_run(session_factory, run.id)
-    assert refreshed.state == RunState.PENDING
-    assert refreshed.retry_count == int(database_retry)
-    assert refreshed.started_at is None
-    assert refreshed.heartbeat_at is None
-    assert ("재시도 대기열" if database_retry else "다음 기동") in refreshed.current_message
+    assert refreshed.state == RunState.RUNNING
+    assert refreshed.orchestrator_run_id is not None
+    assert refreshed.retry_count == 0
     async with session_factory() as check:
         analysis = await check.get(YoutubeVideoAnalysisRun, child_id)
-        assert analysis.state == VideoAnalysisRunState.PENDING
-        assert analysis.owner_crawl_run_id is None
-        assert analysis.claim_token is None
-    assert await worker.run_once(
-        session_factory, handlers={"harvest": _ok_handler},
-    ) == run.id
-    assert (await _fresh_run(session_factory, run.id)).state == RunState.DONE
+        assert analysis.state == VideoAnalysisRunState.RUNNING
 
 
-async def test_memory_high_water_defers_claim_without_touching_database(monkeypatch):
-    monkeypatch.setattr(worker, "_worker_memory_mb", lambda: 2048)
-    # DB를 열거나 claim했다면 object()는 session_factory로 호출할 수 없어 실패한다.
-    assert await worker.run_once(session_factory=object()) is None
+async def test_execute_run_rejects_unowned_row(session, session_factory):
+    run = await crawl_run_service.create_run(session, job_type="harvest", source="web")
+    with pytest.raises(ValueError, match="orchestrator_run_id"):
+        await execution.execute_run(session_factory, run, handlers={"harvest": _ok_handler})
+    assert (await _fresh_run(session_factory, run.id)).state == RunState.PENDING
 
 
 @pytest.mark.parametrize("code,expected_retries", [("08006", 3), ("28P01", 0)])
@@ -2074,8 +1897,8 @@ async def test_database_job_retry_is_bounded_and_auth_errors_fail_once(
 ):
     from sqlalchemy.exc import OperationalError
 
-    monkeypatch.setattr(worker, "retry_delay", lambda attempt: 0)
-    monkeypatch.setattr(worker.get_settings(), "SCHEDULER_MAX_RETRIES", 3)
+    monkeypatch.setattr(execution, "retry_delay", lambda attempt: 0)
+    monkeypatch.setattr(execution.get_settings(), "SCHEDULER_MAX_RETRIES", 3)
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="scheduler"
     )
@@ -2089,7 +1912,7 @@ async def test_database_job_retry_is_bounded_and_auth_errors_fail_once(
         raise OperationalError(None, None, original)
 
     for attempt in range(expected_retries + 1):
-        await worker.run_once(session_factory, handlers={"harvest": handler})
+        await run_pending(session_factory, handlers={"harvest": handler})
         fresh = await _fresh_run(session_factory, run.id)
         if attempt < expected_retries:
             assert fresh.state == RunState.PENDING
@@ -2105,7 +1928,7 @@ async def test_database_job_retry_uses_new_session_then_completes(
 ):
     from sqlalchemy.exc import OperationalError
 
-    monkeypatch.setattr(worker, "retry_delay", lambda attempt: 0)
+    monkeypatch.setattr(execution, "retry_delay", lambda attempt: 0)
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="scheduler"
     )
@@ -2124,9 +1947,9 @@ async def test_database_job_retry_uses_new_session_then_completes(
                 raise OperationalError(None, None, original) from None
         return {"recovered": True}
 
-    await worker.run_once(session_factory, handlers={"harvest": handler})
+    await run_pending(session_factory, handlers={"harvest": handler})
     assert (await _fresh_run(session_factory, run.id)).state == RunState.PENDING
-    await worker.run_once(session_factory, handlers={"harvest": handler})
+    await run_pending(session_factory, handlers={"harvest": handler})
     fresh = await _fresh_run(session_factory, run.id)
     assert fresh.state == RunState.DONE
     assert fresh.retry_count == 1
@@ -2139,7 +1962,7 @@ async def test_cancel_during_database_job_backoff_does_not_retry(
 ):
     from sqlalchemy.exc import OperationalError
 
-    monkeypatch.setattr(worker, "retry_delay", lambda attempt: 30)
+    monkeypatch.setattr(execution, "retry_delay", lambda attempt: 30)
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="scheduler"
     )
@@ -2149,7 +1972,7 @@ async def test_cancel_during_database_job_backoff_does_not_retry(
         failed.set()
         raise OperationalError(None, None, RuntimeError("connection lost"))
 
-    task = asyncio.create_task(worker.run_once(
+    task = asyncio.create_task(run_pending(
         session_factory, handlers={"harvest": handler},
         heartbeat_interval_seconds=0.02,
     ))
@@ -2167,7 +1990,7 @@ async def test_shutdown_during_database_job_backoff_preserves_retry_budget(
 ):
     from sqlalchemy.exc import OperationalError
 
-    monkeypatch.setattr(worker, "retry_delay", lambda attempt: 30)
+    monkeypatch.setattr(execution, "retry_delay", lambda attempt: 30)
     run = await crawl_run_service.create_run(
         session, job_type="harvest", source="scheduler"
     )
@@ -2177,7 +2000,7 @@ async def test_shutdown_during_database_job_backoff_preserves_retry_budget(
         failed.set()
         raise OperationalError(None, None, RuntimeError("connection lost"))
 
-    task = asyncio.create_task(worker.run_once(
+    task = asyncio.create_task(run_pending(
         session_factory, handlers={"harvest": handler},
     ))
     await asyncio.wait_for(failed.wait(), 5)
@@ -2187,5 +2010,6 @@ async def test_shutdown_during_database_job_backoff_preserves_retry_budget(
     with pytest.raises(asyncio.CancelledError):
         await task
     fresh = await _fresh_run(session_factory, run.id)
-    assert fresh.state == RunState.PENDING
+    # 백오프 중 종료는 재시도 예산을 쓰지 않는다. 행은 running으로 남아 runtime.finish_interrupt가 인계한다.
+    assert fresh.state == RunState.RUNNING
     assert fresh.retry_count == 0

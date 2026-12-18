@@ -2,7 +2,7 @@
 
 `docs/architecture.md` 3.1의 웹 UX 계약을 노출한다. 장시간 작업은 직접 수행하지
 않고 `crawl_runs` 작업만 생성한 뒤 `job_id`를 즉시 반환한다(ADR-13).
-실제 ETL 실행은 scheduler 단일 실행자가 담당한다.
+실제 ETL 실행은 Dagster code location(`ktc.dagster.definitions`)이 claim해 담당한다.
 """
 
 from __future__ import annotations
@@ -559,7 +559,7 @@ async def trigger_poi_batch(
     """미처리(discovered) 영상을 묶음(≤10) POI 작업으로 등록한다(수동, job 단위).
 
     POI 추출은 묶음 단위라 개별 영상이 아닌 job 단위로만 실행한다. 각 묶음이 하나의
-    `poi_batch` 작업이 되어 scheduler가 순차 처리한다(자막 교정→배치 추출→지오코딩).
+    `poi_batch` 작업이 되어 Dagster 실행자가 순차 처리한다(자막 교정→배치 추출→지오코딩).
     """
     rows = await session.execute(
         select(YoutubeVideo.video_id)
@@ -1074,17 +1074,21 @@ async def place_search_endpoint(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=400, detail="검색어 q가 필요합니다")
-    google_key = await settings_service.get_secret(session, "google_places_api_key")
-    kakao_key = await settings_service.get_secret(session, "kakao_rest_api_key")
-    naver_id = await settings_service.get_secret(session, "naver_search_client_id")
-    naver_secret = await settings_service.get_secret(
+    # 저장한 키 하나를 못 읽어도(key 없음·복호화 실패) 그 provider만 오류로 두고 나머지는 검색한다(AC-16: `.env` 대체 없음).
+    google_key, google_error = await settings_service.try_get_secret(session, "google_places_api_key")
+    kakao_key, kakao_error = await settings_service.try_get_secret(session, "kakao_rest_api_key")
+    naver_id, naver_id_error = await settings_service.try_get_secret(session, "naver_search_client_id")
+    naver_secret, naver_secret_error = await settings_service.try_get_secret(
         session, "naver_search_client_secret"
     )
+    naver_error = naver_id_error or naver_secret_error
     errors: dict[str, str] = {}
 
     async with ops_console.http_client(timeout=PLACE_SEARCH_PROVIDER_TIMEOUT_SECONDS) as client:
 
         async def google() -> list[dict[str, Any]]:
+            if google_error is not None:
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(google_error)})")
             if not google_key:
                 raise RuntimeError("GOOGLE_PLACES_API_KEY 미설정")
             return await place_search.search_google_places(
@@ -1092,6 +1096,8 @@ async def place_search_endpoint(
             )
 
         async def kakao() -> list[dict[str, Any]]:
+            if kakao_error is not None:
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(kakao_error)})")
             if not kakao_key:
                 raise RuntimeError("KAKAO_REST_API_KEY 미설정")
             return await place_search.search_kakao(
@@ -1099,6 +1105,8 @@ async def place_search_endpoint(
             )
 
         async def naver() -> list[dict[str, Any]]:
+            if naver_error is not None:
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(naver_error)})")
             if not (naver_id and naver_secret):
                 raise RuntimeError("NAVER_SEARCH_CLIENT_ID/SECRET 미설정")
             return await place_search.search_naver_local(
@@ -3661,6 +3669,7 @@ async def update_settings_endpoint(
         await settings_service.set_many(session, values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # 암호화 key가 없어 provider 키를 쓸 수 없으면 `SecretKeyMissing` → 앱 처리기가 503 `SECRET_KEY_MISSING`.
     # 비밀 값(API 키 등)은 감사 로그에 평문으로 남기지 않는다(공용 가림 규칙, `[REDACTED]`).
     audit_payload = redact_secrets(settings, settings_service.SECRET_ENV_ATTRS)
     await audit_service.record(

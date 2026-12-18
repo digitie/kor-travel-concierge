@@ -31,6 +31,7 @@ it("세션을 검증하고 기존 형식의 비교값만 반환하며 같은 계
 it.each([
   ["invalid", "sample", 401],
   ["unavailable", "sample", 503],
+  ["misconfigured", "sample", 503],
   ["valid", undefined, 401],
 ] as const)("세션 검증 실패 시 비교값을 노출하지 않는다 (%s)", async (status, value, code) => {
   vi.mocked(requestSessionStatus).mockResolvedValue(status);

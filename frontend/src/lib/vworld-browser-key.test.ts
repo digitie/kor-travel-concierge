@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { parseVWorldBrowserKey } from "@kor-travel/ui/vworld-key";
+
 import {
-  parseVWorldBrowserKey,
   readVWorldBrowserKey,
   VWORLD_BROWSER_KEY_ENV,
   vworldBrowserKeyWarning,
@@ -46,10 +47,9 @@ describe("브라우저 지도 키 실행 시 판정(T-212)", () => {
     for (const raw of ["", "your_vworld_browser_key_here", `"${KEY}"`]) {
       const warning = vworldBrowserKeyWarning(parseVWorldBrowserKey(raw));
       expect(warning).toMatch(/KTC_VWORLD_BROWSER_KEY/);
-      expect(warning).toMatch(/VWorld 지도 키 없음/);
+      expect(warning).toMatch(/^\[ktc-ui\] 경고: /);
+      expect(warning).toMatch(/키 없는 배경/);
       expect(warning).not.toContain(KEY);
     }
-    // 옛 build 입력 이름에만 값을 둔 .env를 위한 안내.
-    expect(vworldBrowserKeyWarning(parseVWorldBrowserKey(""))).toMatch(/옛 이름 NEXT_PUBLIC_VWORLD_SERVICE_KEY는 더 이상 읽지 않습니다/);
   });
 });

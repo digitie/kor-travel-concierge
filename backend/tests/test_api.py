@@ -656,7 +656,7 @@ async def test_stop_pending_and_running_response_contract(client, session):
     from sqlalchemy import select
 
     from ktc.models import AuditLog, CrawlRun, RunState
-    from ktc.services import crawl_run_service
+    from tests.crawl_harness import claim_pending
 
     pending_response = await client.post(
         "/api/v1/harvest", json={"query": "대기 취소", "max_videos": 1}
@@ -670,7 +670,7 @@ async def test_stop_pending_and_running_response_contract(client, session):
         "/api/v1/harvest", json={"query": "실행 중지", "max_videos": 1}
     )
     running_id = int(running_response.json()["job_id"])
-    claimed = await crawl_run_service.claim_next_pending(session)
+    claimed = await claim_pending(session)
     assert claimed.id == running_id
 
     running_stop = await client.post(f"/api/v1/runs/{running_id}/stop")
@@ -2878,9 +2878,9 @@ async def test_settings_post_saves_api_key_and_exposes_set_flag(settings_client,
     assert resp.status_code == 200
     body = resp.json()
     assert body["settings"]["api_keys"]["google_places_api_key"]["set"] is True
-    # 값은 system_settings에 저장되지만 GET 응답에는 노출되지 않는다.
+    # 값은 system_settings에 암호문으로 저장되고 GET 응답에는 노출되지 않는다.
     assert (
-        await settings_service.get_setting(session, "google_places_api_key")
+        await settings_service.get_secret(session, "google_places_api_key")
         == "g-secret-123"
     )
     got = await settings_client.get("/api/v1/settings")
@@ -2894,7 +2894,7 @@ async def test_settings_post_empty_key_does_not_overwrite(settings_client, sessi
     assert resp.status_code == 200
     # 빈 값으로 덮어쓰지 않는다(미입력=변경 없음).
     assert (
-        await settings_service.get_setting(session, "google_places_api_key")
+        await settings_service.get_secret(session, "google_places_api_key")
         == "kept-value"
     )
 

@@ -100,6 +100,8 @@ _OPERATIONS = {
     """,
 }
 _FAILURE = "Dagster에서 운영 정보를 확인하지 못했습니다."
+# 목록 cursor 종류별 길이 상한(query 매개변수 `CURSOR`의 2048과 같다). Dagster 원 cursor가 길어지면 여기만 늘린다.
+CURSOR_MAX_LENGTHS = {"dagster-runs": 2048, "dagster-events": 2048}
 _STEP_STATUSES = {
     "IN_PROGRESS": "RUNNING", "SUCCESS": "SUCCEEDED", "FAILURE": "FAILED", "SKIPPED": "SKIPPED",
 }
@@ -130,7 +132,8 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
     location = settings.KTC_DAGSTER_LOCATION
     secret = settings.KTC_ADMIN_PROXY_SECRET
     key = digest(secret.encode(), b"concierge-ops-dagster-cursors", "sha256") if secret else token_bytes(32)
-    codec = CursorCodec({"v1": key}, "v1")
+    # 종류별 cursor 상한. `encode`가 넘는 cursor를 내보내지 않고(ValueError), `decode`도 같은 상한으로 거절한다.
+    codec = CursorCodec({"v1": key}, "v1", max_lengths=CURSOR_MAX_LENGTHS)
     selector = {"repositoryName": REPOSITORY, "repositoryLocationName": location}
     repository_tag = {"key": ".dagster/repository", "value": f"{REPOSITORY}@{location}"}
 
@@ -398,12 +401,13 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
                 ))
         except (TypeError, ValueError, OverflowError, OSError) as exc:
             raise HTTPException(status_code=503, detail=_FAILURE) from exc
-        next_cursor = (
-            codec.encode(kind="dagster-events", fingerprint=fp, key=position)
-            if position is not None else None
-        )
-        if next_cursor is not None and len(next_cursor) > 2048:
-            raise HTTPException(status_code=503, detail=_FAILURE)
+        try:
+            next_cursor = (
+                codec.encode(kind="dagster-events", fingerprint=fp, key=position)
+                if position is not None else None
+            )
+        except ValueError as exc:  # 상한(CURSOR_MAX_LENGTHS)을 넘는 Dagster 원 cursor
+            raise HTTPException(status_code=503, detail=_FAILURE) from exc
         return envelope({"items": items}, started, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
 
     @router.get("/schedules")

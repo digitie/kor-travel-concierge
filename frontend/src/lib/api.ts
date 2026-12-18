@@ -1,3 +1,4 @@
+import type { SecretStatus } from "@kor-travel/ui/settings";
 import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
 import {
   parseAiSearchSettings,
@@ -346,8 +347,11 @@ export type RuntimeSettings = {
   // DeepSeek 키는 평문으로 내려주지 않고 설정 여부만 노출한다.
   deepseek_api_key_set: boolean;
   // 각 API 키의 설정 여부(값은 내려주지 않는다). DB→.env 순으로 판정.
-  // configured·hint는 공용 SecretStatus 형식이다(hint는 끝 4자, 짧은 값이면 null).
-  api_keys?: Record<string, { set: boolean; configured?: boolean; hint?: string | null }>;
+  // configured·hint·error는 공용 SecretStatus 형식이다(hint는 끝 4자, 짧은 값이면 null).
+  // error는 저장한 값을 읽지 못할 때(암호화 key 없음·복호화 실패)만 온다 — 그 키는 읽기 전용이다.
+  api_keys?: Record<string, { set: boolean } & Partial<SecretStatus>>;
+  // provider 키 저장 가능 여부. 암호화 key(KTC_CREDENTIAL_ENCRYPTION_KEY)가 없으면 쓰기가 503이다.
+  secret_storage?: { writable: boolean; error: string | null; key_env: string };
 };
 
 // UI에서 관리하는 API 키 이름(라벨은 컴포넌트에서 매핑).
@@ -1257,14 +1261,12 @@ export async function listLoginEvents(): Promise<LoginEventSummary[]> {
   return requestJson<LoginEventSummary[]>("/api/v1/admin/login-events?limit=20");
 }
 
-/** 공용 AdminIdentity footer용 현재 actor와 실효 기준 역할(낮은 순). */
-export type AdminIdentity = {
-  actor: string;
-  roles: ("viewer" | "operator" | "admin")[];
-};
-
-export async function getAdminIdentity(): Promise<AdminIdentity> {
-  return requestJson<AdminIdentity>("/api/v1/admin/me");
+/**
+ * 현재 actor와 실효 기준 역할(낮은 순, `{actor, roles}`). 본문은 해석하지 않고 그대로 돌려준다 — 역할은 Common
+ * `useAdminRoles`/`hasAdminRole`로만 읽는다(AC-17, `@/lib/admin-identity`).
+ */
+export async function getAdminIdentity(): Promise<unknown> {
+  return requestJson<unknown>("/api/v1/admin/me");
 }
 
 export async function resolveCandidate(

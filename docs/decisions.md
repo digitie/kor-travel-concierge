@@ -147,9 +147,14 @@ FastAPI 백엔드의 도메인 서비스를 재사용하는 **MCP 서버**를 �
 
 ## ADR-13: 전면 asyncio와 APScheduler 단일 실행자 채택
 
-- 상태: accepted
+- 상태: 실행자 부분은 superseded by ADR-48(2026-12-17 APScheduler 코드 퇴역). 전면 `asyncio`·`crawl_runs` 단일 정본·
+  API/MCP는 `job_id`만 반환한다는 부분은 유효하다.
 - 날짜: 2026-06-05
 - 결정자: AI agent, human
+
+> 2026-12-17: 아래 APScheduler 실행자(`scheduler/worker.py`, interval job·SQLAlchemyJobStore·`run_once`)는
+> 코드에서 지웠다. handler와 실행 코어는 `ktc.jobs.handlers`/`ktc.jobs.execution`으로 옮겨 Dagster run worker만
+> 부른다. 본문은 이력으로 남긴다.
 
 ### 컨텍스트
 YouTube API, Gemini, 지오코딩, DB 접근은 대부분 네트워크 또는 파일 I/O 대기다. 기존 문서에는 작업 상태 추적과 stale 재시도는 있었지만, 실행 주체가 API 서버, MCP 서버, 스케줄러 사이에서 어떻게 일원화되는지가 명확하지 않았다.
@@ -1520,6 +1525,16 @@ CAS로 두 실행 방식의 중복 claim과 늦은 쓰기를 차단한다. provi
 [설계](dagster-migration-plan.md)와 [적용 가이드](dagster-adoption.md)에 기록한다.
 운영 전환은 별도 drain 창이다. APScheduler는 rollback profile로 보존한다(2026-11-02 갱신: 소유자 지시로
 Manager #578이 그 profile 서비스를 지웠다 — rollback은 이전 이미지 재활성화, [적용 가이드](dagster-adoption.md#장애와-rollback)).
+
+**퇴역 완료(2026-12-17).** 앱 코드의 APScheduler 실행자도 지웠다. handler·실행 lease·heartbeat/취소·DB 일시 오류
+재투입은 Dagster 비의존 `ktc.jobs.handlers`/`ktc.jobs.execution`으로, DB 재시도 판정은 `ktc.core.db_retry`(Common
+`pg_verdict`)로 옮겼다. `execute_run`은 `orchestrator_run_id` 없는 행을 거부하고, 외부 취소 때 스스로 재투입하지
+않는다(인계는 `runtime.finish_interrupt`). `crawl_run_service.claim_next_pending`/`requeue_stale`, `ktc.cli scheduler`,
+compose `scheduler` 서비스, `SCHEDULER_{POLL_INTERVAL,SHUTDOWN_GRACE}_SECONDS`·`SCHEDULER_JOBSTORE_*`, APScheduler와
+psycopg 3 선언(옛 jobstore 전용)을 함께 지웠다. ADR-46의 종료 drain·타이머 복구와 ADR-47의 기동·예약 등록 재시도도
+이 실행자와 함께 사라졌고, 작업 단위 DB 재시도(ADR-47)와 메모리 high-water(ADR-46)는 Dagster 경로에 남는다.
+`scheduler_control`의 `legacy` 값은 "claim할 실행자 없음(일시정지)"을 뜻한다. schema는 바꾸지 않았다
+(`apscheduler_jobs` 잔재 drop은 후속 T-341).
 
 ---
 

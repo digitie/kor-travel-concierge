@@ -83,7 +83,12 @@ async def test_get_all_falls_back_to_gemini_default_for_stale_deepseek_v4_flash_
 
 
 async def test_get_secret_db_override_and_env_fallback(session, monkeypatch):
-    fake = types.SimpleNamespace(YOUTUBE_API_KEY="env-youtube")
+    from ktc.core.config import get_settings
+
+    fake = types.SimpleNamespace(
+        YOUTUBE_API_KEY="env-youtube",
+        KTC_CREDENTIAL_ENCRYPTION_KEY=get_settings().KTC_CREDENTIAL_ENCRYPTION_KEY,
+    )
     monkeypatch.setattr(settings_service, "get_settings", lambda: fake)
     # DB 미저장 → .env 폴백.
     assert await settings_service.get_secret(session, "youtube_api_key") == "env-youtube"

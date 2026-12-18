@@ -16,6 +16,13 @@ from kortravelcommon.health import ProbeSuccess, bounded_probe, liveness, readin
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import RequestLogMiddleware
 from kortravelcommon.prometheus_http import HttpObservation, instrument_http
+from kortravelcommon.secrets import (
+    SECRET_DECRYPT_FAILED,
+    SECRET_KEY_MISSING,
+    SECRET_KEY_MISSING_STATUS,
+    SecretDecryptError,
+    SecretKeyMissing,
+)
 from kortravelcommon.validation import safe_validation_errors
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
@@ -29,6 +36,7 @@ from ktc.core.config import get_settings
 from ktc.core import database
 from ktc.core.database import init_db
 from ktc.core.security import require_prometheus_access
+from ktc.services import settings_service
 
 
 def _warn_on_risky_auth_config() -> None:
@@ -45,6 +53,13 @@ def _warn_on_risky_auth_config() -> None:
         logger.warning(
             "auth_required 환경이지만 KTC_ADMIN_PROXY_SECRET이 비어 있어 관리자 API가 "
             "모두 403으로 차단된다(fail-closed). 관리자 기능을 쓰려면 비밀을 설정하라."
+        )
+    # 형식이 틀린 key는 여기서 SecretKeyInvalid로 기동을 멈춘다(조용히 "key 없음"으로 넘기지 않는다).
+    if settings_service.credential_cipher(settings) is None:
+        logger.warning(
+            "%s가 없어 설정 화면의 provider 키 쓰기가 503(SECRET_KEY_MISSING)이고, "
+            "이미 암호화해 저장한 키는 읽지 못한다.",
+            settings_service.CREDENTIAL_KEY_ENV,
         )
 
 
@@ -113,6 +128,23 @@ def create_app() -> FastAPI:
             exc.errors(), request=request, public_value_errors=SELECTED_HIT_ERRORS
         )
         return JSONResponse(status_code=422, content={"detail": detail})
+
+    # provider 키 저장·복호화 실패(AC-16). 메시지에는 변수 이름만 있고 값·암호문은 없다.
+    @app.exception_handler(SecretKeyMissing)
+    async def secret_key_missing(request: Request, exc: SecretKeyMissing) -> JSONResponse:
+        return JSONResponse(
+            status_code=SECRET_KEY_MISSING_STATUS,
+            content={"detail": str(exc), "code": SECRET_KEY_MISSING},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(SecretDecryptError)
+    async def secret_decrypt_failed(request: Request, exc: SecretDecryptError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "code": SECRET_DECRYPT_FAILED},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/")
     def read_root() -> dict[str, str]:

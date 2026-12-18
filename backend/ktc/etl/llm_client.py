@@ -539,16 +539,16 @@ async def generate(
     )
 
 
-# Gemini의 기존 행(1)과 웹 검색용 공급자별 카운터를 분리한다.
+# Gemini 행(`gemini`)과 웹 검색용 공급자별 카운터 행(공급자 이름)을 분리한다.
 _SEARCH_PROVIDERS = {
-    "gpt-6-luna": ("openai", 2, "KTC_OPENAI_API_KEY"),
-    "claude-haiku-5-5": ("anthropic", 3, "KTC_ANTHROPIC_API_KEY"),
+    "gpt-6-luna": ("openai", "KTC_OPENAI_API_KEY"),
+    "claude-haiku-5-5": ("anthropic", "KTC_ANTHROPIC_API_KEY"),
 }
 
 
 def search_key(model: str, settings: Settings) -> str:
     provider = _SEARCH_PROVIDERS.get(model)
-    return getattr(settings, provider[2]).get_secret_value().strip() if provider else ""
+    return getattr(settings, provider[1]).get_secret_value().strip() if provider else ""
 
 
 async def search_place(*, model: str, prompt: str, max_sources: int) -> ai_search.SearchResult:
@@ -556,13 +556,13 @@ async def search_place(*, model: str, prompt: str, max_sources: int) -> ai_searc
     key = search_key(model, get_settings())
     if not key:
         raise LlmRequestError("심층 조사 모델 설정을 확인하세요.")
-    provider, state_id, _ = _SEARCH_PROVIDERS[model]
+    provider, _ = _SEARCH_PROVIDERS[model]
     estimated = gemini_rate_limiter.estimate_tokens(prompt)
     started = time.monotonic()
     outcome = "error"
     try:
         await gemini_rate_limiter.acquire(
-            estimated_tokens=estimated, max_wait_seconds=0, state_id=state_id
+            estimated_tokens=estimated, max_wait_seconds=0, key=provider
         )
         result = await ai_search.search(
             model=model, api_key=key, prompt=prompt, max_sources=max_sources

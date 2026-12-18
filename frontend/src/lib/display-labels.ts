@@ -1,6 +1,5 @@
 import type {
   CandidateReviewState,
-  CrawlRunSummary,
   ReviewGroundingStatus,
   RunOutcome,
 } from "./api";
@@ -14,20 +13,7 @@ const HIGH_PRIORITY_QUEUE_REASONS = new Set([
   "source_uncertain",
 ]);
 
-export function runStateLabel(state: string | null | undefined): string {
-  const key = normalizeKey(state);
-  const labels: Record<string, string> = {
-    pending: "대기",
-    running: "실행",
-    done: "완료",
-    failed: "실패",
-    cancelled: "취소",
-    canceled: "취소",
-    stale: "지연",
-  };
-  return labels[key] ?? fallbackLabel(state, "상태 없음");
-}
-
+// 작업 상태·결과 라벨과 tone은 `crawl-run-status`(Common 운영 상태 레지스트리)가 정본이다.
 export function isTerminalRun(state: string | null | undefined): boolean {
   const key = normalizeKey(state);
   return key === "done" || key === "failed" || key === "cancelled";
@@ -46,40 +32,6 @@ export function runOutcome(run: {
   if (state === "failed") return "failed";
   if (state === "cancelled") return "cancelled";
   return "active";
-}
-
-export function runOutcomeLabel(
-  run: Pick<CrawlRunSummary, "state" | "result">,
-): string {
-  const labels: Record<RunOutcome, string> = {
-    active: runStateLabel(run.state),
-    succeeded: "완료",
-    quota_deferred: "쿼터 보류",
-    failed: "실패",
-    cancelled: "취소",
-  };
-  return labels[runOutcome(run)];
-}
-
-export function runOutcomeBadgeVariant(
-  run: Pick<CrawlRunSummary, "state" | "result">,
-): "outline" | "secondary" | "destructive" {
-  const outcome = runOutcome(run);
-  if (outcome === "failed" || outcome === "quota_deferred") {
-    return "destructive";
-  }
-  if (outcome === "succeeded") return "secondary";
-  return "outline";
-}
-
-// 작업 상태 → Badge variant(수집 화면). 작업 화면(/jobs)은 `crawl-run-status`의 Common 레지스트리 tone을 쓴다.
-export function runStateBadgeVariant(
-  state: string | null | undefined,
-): "outline" | "secondary" | "destructive" {
-  const key = normalizeKey(state);
-  if (key === "failed") return "destructive";
-  if (key === "running" || key === "done") return "secondary";
-  return "outline";
 }
 
 export function candidateStatusLabel(status: string | null | undefined): string {

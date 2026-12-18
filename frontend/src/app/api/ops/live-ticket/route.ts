@@ -32,8 +32,8 @@ function problem(status: number, code: string) {
 
 export async function POST(request: NextRequest): Promise<Response> {
   const session = await requestSessionStatus(request);
-  if (session === "unavailable") return problem(503, "AUTH_UNAVAILABLE");
-  if (session !== "valid") return problem(401, "AUTH_REQUIRED");
+  if (session === "invalid") return problem(401, "AUTH_REQUIRED");
+  if (session !== "valid") return problem(503, "AUTH_UNAVAILABLE");
   if (!requestHasSameOrigin(request)) return problem(403, "INVALID_ORIGIN");
 
   const secret = readTicketSecret();

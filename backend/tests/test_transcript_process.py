@@ -48,12 +48,12 @@ async def test_two_lanes_share_one_whisper_process_and_decode_result(
         maximum = max(maximum, active)
         script = (
             "import time,pathlib; time.sleep(.1); pathlib.Path("
-            + repr(args[12])
+            + repr(args[14])
             + ").write_text("
             + repr(json.dumps(attempt))
             + ")"
         )
-        process = await original(*args[:7], sys.executable, "-c", script, **kwargs)
+        process = await original(*args[:9], sys.executable, "-c", script, **kwargs)
 
         async def count():
             nonlocal active
@@ -96,7 +96,7 @@ payload = bytearray(160 * 1024 * 1024)
 time.sleep(60)
 """
         process = await original(
-            *args[:7], sys.executable, "-c", script, str(ready), **kwargs
+            *args[:9], sys.executable, "-c", script, str(ready), **kwargs
         )
         processes.append(process)
         return process

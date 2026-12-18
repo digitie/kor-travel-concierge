@@ -1,3 +1,16 @@
+## 2026-12-17 — legacy APScheduler 실행자 코드 퇴역(T-340)
+
+- [x] handler·실행 코어를 `ktc.jobs.handlers`/`ktc.jobs.execution`, DB 재시도를 `ktc.core.db_retry`(Common `pg_verdict`)로 옮기고 `scheduler/`·`ktc.cli scheduler`·compose `scheduler`·APScheduler·psycopg 3 선언을 지웠다. 시험은 `tests/crawl_harness.py`로 바꿨다.
+- [ ] **T-340 배포 전후 관측(n150, 읽기 전용)**: 배포 전에 owner 없는 running 행이 0건인지 확인한다. Dagster 회수는 `orchestrator_run_id IS NOT NULL`만 다루므로 남은 행은 영원히 회수되지 않는다.
+  `SELECT count(*) FROM crawl_runs WHERE state='running' AND orchestrator_run_id IS NULL;` — 0이 아니면 행마다
+  `UPDATE crawl_runs SET state='pending', started_at=NULL, heartbeat_at=NULL, orchestrator_attempt=orchestrator_attempt+1 WHERE id=:id AND state='running' AND orchestrator_run_id IS NULL;`
+  (실행 중 프로세스가 없음을 확인한 뒤. `cancel_requested`인 행은 재투입하지 말고 작업 화면 중지로 `cancelled` 처리). 함께 `SELECT backend, generation FROM scheduler_control`(=`dagster`/1),
+  `SELECT state, lane, count(*), min(created_at) FROM crawl_runs WHERE state IN ('pending','running') GROUP BY 1,2`,
+  `SELECT to_regclass('apscheduler_jobs')`와 행 수를 기록한다. 배포 뒤 code server 로그에 `ModuleNotFoundError: scheduler`가 없는지,
+  sensor 3개 tick과 interactive/batch 1건씩의 native SUCCESS·domain `done` 일치를 확인한다.
+- [ ] **T-341 `apscheduler_jobs` 잔재 정리**: 관측 기간 뒤 별도 migration이나 수동 정리로 drop한다. rollback 이미지 호환 때문에 퇴역 PR에는 넣지 않았다.
+- [ ] **T-342(선택) `scheduler_control`의 `legacy` 의미**: 지금은 "claim할 실행자 없음(일시정지)"이다. CLI 이름(`--activate legacy` → `pause`)이나 CHECK 제약 변경 여부를 정한다. 메모리 high-water 실패가 Dagster 발화 예산 6회를 쓰는 동작(legacy는 무기한 보류)을 유지할지도 함께 정한다.
+
 ## 2026-11-20 — 관리자 셸 레이아웃 hoist
 
 - [x] `(admin)` route group 레이아웃 셸, 경로 기반 제목/viewport 고정, 페이지 `AdminPageTitle`, drawer 이동 뒤 본문 포커스·셸 유지 단위/e2e. 운영 반영은 다음 UI 이미지 회전.
@@ -14,8 +27,8 @@
 - [x] 기존 `psycopg[binary]` 선언만3.3.9 고정; standalone scheduler 미사용/현재 Dagster 관리 경계 확인.
 - [x] 기존 job-store URL 시험2건 통과.
 - [x] Common73 immutable head e289 고정 전용 필수 policy job. 형제 checkout·consumer root discovery에서 정확 pin exit0, 이전 floating negative exit1.
-- [ ] 정확 PR CI와 Common73 실제 merge/e289 main 조상 관계 확인 후 부모가 소비자를 merge한다.
-- [ ] merge 뒤 설치본 정렬은 정상 cached API/MCP·CS 이미지와 공식4역할 SDK 적용으로 별도 수용한다. 현재 운영 변경은 없고, 미사용 scheduler 기동이나 API/ETL 드라이버 교체는 하지 않는다.
+- [x] ~~정확 PR CI와 Common73 실제 merge/e289 main 조상 관계 확인 후 부모가 소비자를 merge한다.~~ 2026-12-17 legacy 실행자 퇴역으로 대상(psycopg 3 선언)이 없어졌다(T-340).
+- [x] ~~merge 뒤 설치본 정렬은 정상 cached API/MCP·CS 이미지와 공식4역할 SDK 적용으로 별도 수용한다.~~ 같은 사유로 종료.
 
 ## 2026-11-19 — 공통 셸 잔여(버튼 테두리·한 줄 제목·e2e)
 

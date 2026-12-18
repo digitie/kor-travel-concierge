@@ -90,12 +90,8 @@ API_KEYS=                  # 외부 노출 배포의 BFF/operator용 static admi
 # Compose 컨테이너는 host.docker.internal:5432, 컨테이너 밖 로컬 venv는 localhost:5432 사용
 DATABASE_URL=postgresql+asyncpg://addr:addr@host.docker.internal:5432/kor_travel_concierge
 
-# 스케줄러 / 주기 source scan
+# 작업 실행자(Dagster sensor kill switch) / 주기 source scan
 SCHEDULER_ENABLED=true
-SCHEDULER_JOBSTORE_ENABLED=true
-# 비우면 DATABASE_URL과 같은 DB를 sync psycopg URL로 사용
-SCHEDULER_JOBSTORE_URL=
-SCHEDULER_JOBSTORE_TABLE=apscheduler_jobs
 SOURCE_SCAN_ENABLED=true
 SOURCE_SCAN_INTERVAL_SECONDS=300
 ADMIN_REGION_REFRESH_ENABLED=true
@@ -149,7 +145,7 @@ MCP_STREAMABLE_HTTP_PATH=/mcp
 docker compose up -d --build    # host API 12601 / MCP 12602 / Web 12605, 외부 RustFS 12101·12105 사용
 # 또는 thin 런처 (고정 포트 회수 후 기동)
 bash scripts/start-live.sh
-# smoke 검증 (api/mcp/scheduler/frontend 기동 → health 확인 → 외부 RustFS 검증 → 정리)
+# smoke 검증 (api/mcp/frontend 기동 → health 확인 → 외부 RustFS 검증 → 정리)
 bash scripts/verify-docker-compose.sh
 ```
 

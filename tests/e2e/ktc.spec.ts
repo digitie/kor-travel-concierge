@@ -324,9 +324,10 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     await expect(
       page.getByRole('row', { name: /실패 재시작 E2E/ }),
     ).toBeVisible();
-    await page
-      .getByRole('button', { name: '다음 작업 이력 불러오기 (1/81)' })
-      .click();
+    await expect(
+      page.locator('[data-slot="ops-cursor-pager-count"]'),
+    ).toHaveText('1 / 전체 81건');
+    await page.getByRole('button', { name: '더 보기' }).click();
     await expect(
       page.getByRole('row', { name: /가장 오래된 확인 필요 작업/ }),
     ).toBeVisible();

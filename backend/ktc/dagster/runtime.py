@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 
-import httpx
 from kortravelcommon.backoff import exponential_delay
 from kortravelcommon.dagster import PROJECT_TAG, RecoveryPolicy
 from kortravelcommon.dagster_active import active_or_unknown
@@ -23,9 +22,8 @@ from kortravelcommon.dagster_deadline import (
 )
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.deadline import call_with_deadline
-from kortravelcommon.pg_errors import driver_sqlstate, explicit_pg_chain
+from kortravelcommon.provider_errors import Verdict, classify, pg_verdict
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from dagster import DagsterRunStatus, Failure, RunsFilter
@@ -39,7 +37,6 @@ from ktc.models import (
 )
 from ktc.services import crawl_run_service
 from ktc.services.scheduler_control import admitted, read_control
-from scheduler.db_retry import is_transient_database_error
 
 PROJECT = "concierge"
 REPOSITORY = "__repository__"
@@ -59,9 +56,10 @@ PAGE_SIZE = 10
 MAX_DISPATCH_RUNS = 6
 DISPATCH_BACKOFF_BASE_SECONDS = 60
 DISPATCH_BACKOFF_MAX_SECONDS = 900
-# 도메인 공용 분류(연결 단절·복구 대기·직렬화 충돌·lock timeout)에 더해, 재실행해도
-# 부작용이 없는 claim 전·유지보수 경로에서는 statement timeout과 서버 자원 부족도 일시 오류다.
-TRANSIENT_SQLSTATES = frozenset({"57014"})
+# Common `pg_verdict`의 일시 분류(연결 단절·복구 대기·직렬화 충돌·lock timeout)에 더해, 재실행해도
+# 부작용이 없는 claim 전·유지보수 경로에서는 statement timeout(57014)·자원 부족(53xxx: 연결 수·
+# 메모리·디스크)·시스템 I/O(58xxx)도 서버 상태라 지나가는 일시 오류다.
+PRE_CLAIM_TRANSIENT_SQLSTATES = frozenset({"57014", "53", "58"})
 
 
 def backoff_seconds(failures, *, key, base, cap):
@@ -82,17 +80,12 @@ def dispatch_delay(row, failures):
     )
 
 
-# 같은 입력이면 몇 번을 다시 해도 같은 결과인 DB 오류 class: 데이터(22)·제약(23)·
-# 문법/schema(42)·미지원(0A). 분류하지 못한 오류는 결정적이라 단정하지 않고 backoff 예산에 맡긴다.
-DETERMINISTIC_SQLSTATE_CLASSES = frozenset({"22", "23", "42", "0A"})
-
-
 def is_deterministic_error(exc):
-    for current in explicit_pg_chain(exc):
-        code = driver_sqlstate(current, pgcode=True)
-        if code:
-            return str(code)[:2] in DETERMINISTIC_SQLSTATE_CLASSES
-    return False
+    """같은 입력이면 몇 번을 다시 해도 같은 결과인 DB 오류(데이터 22·제약 23·문법/schema 42·미지원 0A).
+
+    분류하지 못한 오류는 결정적이라 단정하지 않고 backoff 예산에 맡긴다(Common `pg_verdict`).
+    """
+    return pg_verdict(exc) is Verdict.DETERMINISTIC
 
 
 def finished_at(record):
@@ -107,17 +100,14 @@ def finished_at(record):
 
 
 def is_transient_error(exc):
-    """다시 시도하면 나아질 수 있는 오류만 True. 그 밖은 결정적 오류로 반복하지 않는다."""
-    if isinstance(exc, (TimeoutError, httpx.TransportError, PoolTimeoutError)):
-        return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code == 429 or exc.response.status_code >= 500
-    for current in explicit_pg_chain(exc):
-        code = driver_sqlstate(current, pgcode=True)
-        # 53xxx(자원 부족: 연결 수·메모리·디스크)·58xxx(시스템 I/O)는 서버 상태라 지나간다.
-        if code and (code in TRANSIENT_SQLSTATES or str(code)[:2] in {"53", "58"}):
-            return True
-    return is_transient_database_error(exc)
+    """다시 시도하면 나아질 수 있는 오류만 True. 그 밖은 결정적 오류로 반복하지 않는다.
+
+    HTTP·전송 계층은 Common `classify`(408·425·429·500·502·503·504, httpx 전송 예외, timeout),
+    DB는 `pg_verdict`(+claim 전 전용 SQLSTATE)가 판정한다.
+    """
+    return classify(exc) is Verdict.TRANSIENT or (
+        pg_verdict(exc, also_transient=PRE_CLAIM_TRANSIENT_SQLSTATES) is Verdict.TRANSIENT
+    )
 
 
 def location():
@@ -660,9 +650,9 @@ async def execute_claimed(
     instance,
     handlers=None,
 ):
-    from scheduler.worker import _worker_memory_mb, execute_run
+    from ktc.jobs.execution import execute_run, worker_memory_mb
 
-    if _worker_memory_mb() >= get_settings().SCHEDULER_MEMORY_HIGH_WATER_MB:
+    if worker_memory_mb() >= get_settings().SCHEDULER_MEMORY_HIGH_WATER_MB:
         # 일시 상태다. 행은 pending으로 남고 발화 sensor가 backoff 뒤 다시 발화한다.
         raise Failure(
             "메모리 high-water: 새 작업 claim을 보류했습니다", allow_retries=False

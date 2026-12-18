@@ -51,6 +51,8 @@ async def run_migrations_online() -> None:
         configuration,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # 실패한 문장의 bind 값(예: 0040 downgrade의 provider 키 평문)이 예외·로그에 실리지 않게 한다.
+        hide_parameters=True,
     )
 
     async with connectable.connect() as connection:

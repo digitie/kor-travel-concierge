@@ -65,9 +65,17 @@ describe("crawl run → Common 운영 상태 레지스트리", () => {
   });
 
   it("저장소 health 실패는 장애(destructive), 응답 없음은 확인 불가다", () => {
-    expect(storageHealthStatus({ ok: true }).tone).toBe("success");
-    expect(storageHealthStatus({ ok: false })).toEqual({ label: "오류", tone: "destructive" });
+    expect(storageHealthStatus({ enabled: true, health: { ok: true } }).tone).toBe("success");
+    expect(storageHealthStatus({ enabled: true, health: { ok: false } })).toEqual({ label: "오류", tone: "destructive" });
+    expect(storageHealthStatus({ health: { ok: false } })).toEqual({ label: "오류", tone: "destructive" });
     expect(storageHealthStatus(undefined)).toEqual({ label: "확인 불가", tone: "warning" });
+    expect(storageHealthStatus({ enabled: true })).toEqual({ label: "확인 불가", tone: "warning" });
+  });
+
+  it("설정으로 끈 RustFS는 오류·확인 불가가 아니라 꺼짐이다", () => {
+    // 백엔드는 RUSTFS_ENABLED=false여도 health.ok=false를 돌려준다.
+    expect(storageHealthStatus({ enabled: false, health: { ok: false } })).toEqual({ label: "꺼짐", tone: "neutral" });
+    expect(storageHealthStatus({ enabled: false })).toEqual({ label: "꺼짐", tone: "neutral" });
   });
 
   it("로그인 결과 tone", () => {

@@ -610,7 +610,7 @@ async def run_target_now(
 async def has_scan_work(session: AsyncSession, *, now: datetime | None = None) -> bool:
     """`source_scan` 작업이 할 일이 있는지 가볍게 확인한다(발화 판정용, 쓰기 없음).
 
-    scan handler(`scheduler.worker.source_scan_handler`)가 하는 두 일과 같은 조건이다.
+    scan handler(`ktc.jobs.handlers.source_scan_handler`)가 하는 두 일과 같은 조건이다.
     ① due active target이 있거나(`list_due_targets`) ② 대기/실행 중 poi_batch가 없는데 아직
     처리하지 않은 DISCOVERED 영상이 있다. 둘 다 없으면 작업을 만들어도 빈 결과로 끝난다
     (2026-12-11 n150 7일: source scan 1,973회 중 1,971회가 대상 0·후속 0).

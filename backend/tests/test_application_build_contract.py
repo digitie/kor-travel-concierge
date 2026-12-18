@@ -66,8 +66,7 @@ def assert_install_bindings(dockerfile: str) -> None:
         ], "정상 설치 직후 pip check와 실제 설치본 readback이 필요하다"
     runtime = installs[0][1]
     for manifest in (
-        "backend/requirements.txt", "etl/requirements.txt",
-        "scheduler/requirements.txt", "mcp/requirements.txt",
+        "backend/requirements.txt", "etl/requirements.txt", "mcp/requirements.txt",
     ):
         assert manifest in runtime, "기존 공유 이미지의 설치 범위를 보존한다"
     assert "/app/dagster/requirements.txt" in installs[1][1]
@@ -135,10 +134,10 @@ class InstalledReadbackTests(unittest.TestCase):
         self.assertEqual(self.readback(self.versions)["versions"], self.versions)
 
     def test_old_or_missing_installed_versions_rejected(self):
-        for name in ("sqlalchemy", "pydantic-core", "psycopg-binary", "psycopg2-binary"):
+        for name in ("sqlalchemy", "pydantic-core", "psycopg2-binary"):
             with self.subTest(old=name), self.assertRaises(RuntimeError):
                 self.readback({**self.versions, name: "0.0.1"})
-        for name in ("sqlalchemy", "pydantic-core", "psycopg", "asyncpg"):
+        for name in ("sqlalchemy", "pydantic-core", "asyncpg"):
             with self.subTest(missing=name), self.assertRaises(self.helper.metadata.PackageNotFoundError):
                 self.readback({key: value for key, value in self.versions.items() if key != name})
 
