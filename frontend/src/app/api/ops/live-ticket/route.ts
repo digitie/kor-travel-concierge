@@ -6,6 +6,7 @@
 import { issueOpsTicket } from "@kor-travel/ui/ops-ticket";
 import { type NextRequest } from "next/server";
 
+import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
 import { adminUsernameFromEnv, requestHasSameOrigin, requestSessionStatus } from "@/lib/auth";
 import {
   OPS_LIVE_AUDIENCE,
@@ -51,7 +52,9 @@ export async function POST(request: NextRequest): Promise<Response> {
   // 세션에서 확인한 주체로 API에 조회한다. 클라이언트가 지정한 역할은 전달하지 않는다.
   const proxySecret = process.env.KTC_ADMIN_PROXY_SECRET?.trim();
   if (!proxySecret) return problem(503, "LIVE_UNAVAILABLE");
-  const headers = new Headers({ "X-KTC-Actor": actor, "X-KTC-Admin-Proxy-Secret": proxySecret });
+  const headers = new Headers({
+    "X-KTC-Actor": actor, "X-KTC-Admin-Proxy-Secret": proxySecret, [ADMIN_ROLES_HEADER]: sessionRolesHeader(),
+  });
   if (process.env.BACKEND_API_KEY) headers.set("X-API-Key", process.env.BACKEND_API_KEY);
   let scopes: string[];
   try {

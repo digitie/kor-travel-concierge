@@ -38,6 +38,8 @@ async function render(saveStatus: number) {
     // 저장 성공 뒤 무효화된 설정을 다시 읽는다.
     if (url.endsWith("/api/v1/settings")) return Response.json(settings);
     if (url.endsWith("/api/v1/admin/public-api-keys")) return Response.json([]);
+    if (url.endsWith("/api/v1/admin/me")) return Response.json({ actor: "admin", roles: ["viewer", "operator", "admin"] });
+    if (url.includes("/api/v1/admin/login-events")) return Response.json([]);
     return Response.json({
       model: "default", can_edit: false,
       models: [{ id: "default", label: "기존 엔진", available: true }],
@@ -47,6 +49,8 @@ async function render(saveStatus: number) {
   client.setQueryData(["categories"], []);
   client.setQueryData(["public-api-keys"], []);
   client.setQueryData(["runtime-settings"], settings);
+  // 설정 편집은 admin 역할에서만 열린다.
+  client.setQueryData(["admin-identity"], { actor: "admin", roles: ["viewer", "operator", "admin"] });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -64,25 +68,32 @@ async function render(saveStatus: number) {
   )));
 }
 
+// AI 엔진 구역(공용 SettingsSection)의 저장 막대.
+function aiSection() {
+  return [...document.querySelectorAll('[data-slot="settings-section"]')]
+    .find(section => [...section.querySelectorAll("[role=heading]")].some(h => h.textContent === "AI 엔진"));
+}
+
 async function save() {
   await act(async () => {
-    document.getElementById("settings-save-button")!.click();
+    const button = aiSection()?.querySelector<HTMLButtonElement>('[data-slot="settings-save-bar"] button');
+    button!.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
-it("저장에 성공하면 공통 알림 영역에 완료 알림을 띄운다", async () => {
+it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", async () => {
   await render(200);
-  expect(document.getElementById("success-toast")).toBeNull();
+  const status = () => aiSection()?.querySelector('[data-slot="settings-notice"][role="status"]');
+  expect(status()?.textContent).toBe("");
   await save();
-  const toast = document.getElementById("success-toast");
-  expect(toast?.textContent).toBe("저장했습니다.");
-  expect(document.querySelector('[role="region"]')?.contains(toast)).toBe(true);
+  expect(status()?.textContent).toBe("저장했습니다.");
 });
 
-it("저장에 실패하면 완료 알림을 만들지 않는다", async () => {
+it("저장에 실패하면 완료 안내 대신 오류를 보인다", async () => {
   await render(503);
   await save();
-  expect(document.getElementById("success-toast")).toBeNull();
-  expect(document.body.textContent).toContain("API 요청 실패(503)");
+  expect(aiSection()?.querySelector('[data-slot="settings-notice"][role="alert"]')?.textContent)
+    .toContain("API 요청 실패(503)");
+  expect(document.body.textContent).not.toContain("저장했습니다.");
 });

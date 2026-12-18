@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from kortravelcommon.settings import SecretStatus
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -124,7 +125,7 @@ async def _load_db_settings(session: AsyncSession) -> dict[str, str]:
 async def get_all(session: AsyncSession) -> dict[str, Any]:
     """DB 설정을 기본값(`.env`) 위에 덮어써 반환한다.
 
-    DeepSeek 키는 평문으로 노출하지 않고 설정 여부(`deepseek_api_key_set`)만 반환한다.
+    비밀 키는 평문으로 노출하지 않고 설정 여부와 끝 4자 힌트(`api_keys`)만 반환한다.
     """
     settings = get_settings()
     db = await _load_db_settings(session)
@@ -137,10 +138,11 @@ async def get_all(session: AsyncSession) -> dict[str, Any]:
     if preprompt is None:
         preprompt = settings.AI_PREPROMPT or AI_PREPROMPT_DEFAULT
 
-    api_keys = {
-        name: {"set": bool(await get_secret(session, name))}
-        for name in SECRET_ENV_ATTRS
-    }
+    # `set`은 기존 계약, `configured`·`hint`는 공용 `SecretStatus`(끝 4자, 12자 미만이면 없음)다.
+    api_keys: dict[str, dict[str, Any]] = {}
+    for name in SECRET_ENV_ATTRS:
+        status = SecretStatus.from_value(await get_secret(session, name))
+        api_keys[name] = {"set": status.configured, **status.to_dict()}
     deepseek_set = api_keys["deepseek_api_key"]["set"]
 
     return {

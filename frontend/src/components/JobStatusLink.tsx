@@ -67,14 +67,15 @@ export function JobStatusLink({
         aria-label={`작업 상태: 실행 ${runningCount}, 대기 ${pendingCount}, 확인 필요 ${openAttentionCount}. ${summary}`}
         title={`작업 상태 · 실행 ${runningCount} · 대기 ${pendingCount} · 확인 필요 ${openAttentionCount} · ${summary}`}
         className={cn(
-          "inline-flex h-control-sm min-w-[1.875rem] shrink-0 items-center justify-center gap-1 rounded-control border border-input bg-transparent px-2 text-xs font-medium no-underline transition-[color,background-color,border-color] duration-fast ease-out hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+          // rail 전용 표시다. 공용 brand rail이 kt- 토큰을 어두운 면 값으로 다시 정의하므로 kt- 토큰만 쓴다.
+          "inline-flex h-control-sm min-w-[1.875rem] shrink-0 items-center justify-center gap-1 rounded-control border border-kt-border bg-transparent px-2 text-xs font-medium text-kt-text-secondary no-underline transition-[color,background-color,border-color] duration-fast ease-out hover:bg-kt-surface-subtle hover:text-kt-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kt-focus active:bg-kt-surface-muted",
           className,
         )}
       >
         {current ? (
-          <ActivityIcon className="size-3.5 shrink-0 text-brand" />
+          <ActivityIcon className="size-3.5 shrink-0 text-kt-text-primary" />
         ) : (
-          <ListChecksIcon className="size-3.5 shrink-0 text-text-secondary" />
+          <ListChecksIcon className="size-3.5 shrink-0 text-kt-icon" />
         )}
         <span className="tabular-nums text-current">{activeCount}</span>
         {queueQuery.isError ? (

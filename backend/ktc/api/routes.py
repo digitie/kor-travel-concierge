@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from kortravelcommon.settings import redact_secrets
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import func, select
@@ -23,11 +24,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.core import ops_console
+from ktc.core.admin_roles import AdminRole
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import (
     require_admin_proxy,
+    require_admin_role,
     require_api_key,
+    require_viewer_role,
     resolve_admin_proxy_actor,
 )
 from ktc.etl import (
@@ -383,6 +387,13 @@ class LoginEventSummary(BaseModel):
     user_agent: str | None
     next_path: str | None
     created_at: datetime
+
+
+class AdminIdentity(BaseModel):
+    """관리 세션의 actor와 실효 기준 역할(viewer ⊂ operator ⊂ admin, 낮은 순)."""
+
+    actor: str
+    roles: list[AdminRole]
 
 
 class PublicApiKeySummary(BaseModel):
@@ -3503,7 +3514,20 @@ async def record_auth_event(
     return _login_event_payload(event)
 
 
-@router.get("/admin/login-events", response_model=list[LoginEventSummary])
+@router.get("/admin/me", response_model=AdminIdentity)
+async def admin_me(
+    actor: str = Depends(require_admin_proxy),
+    roles: tuple[AdminRole, ...] = Depends(require_viewer_role),
+) -> AdminIdentity:
+    """공용 AdminIdentity footer용 현재 관리 세션의 actor와 실효 역할(낮은 순)."""
+    return AdminIdentity(actor=actor, roles=list(roles))
+
+
+@router.get(
+    "/admin/login-events",
+    response_model=list[LoginEventSummary],
+    dependencies=[Depends(require_admin_role)],
+)
 async def list_login_events(
     limit: int = Query(default=50, ge=1, le=200),
     _actor: str = Depends(require_admin_proxy),
@@ -3523,7 +3547,11 @@ async def list_public_api_keys(
     return [_public_api_key_payload(item) for item in keys]
 
 
-@router.post("/admin/public-api-keys", response_model=PublicApiKeyCreateResponse)
+@router.post(
+    "/admin/public-api-keys",
+    response_model=PublicApiKeyCreateResponse,
+    dependencies=[Depends(require_admin_role)],
+)
 async def create_public_api_key(
     payload: PublicApiKeyCreateRequest,
     actor: str = Depends(require_admin_proxy),
@@ -3548,7 +3576,11 @@ async def create_public_api_key(
     return PublicApiKeyCreateResponse(key=api_key, item=_public_api_key_payload(item))
 
 
-@router.delete("/admin/public-api-keys/{key_id}", response_model=PublicApiKeySummary)
+@router.delete(
+    "/admin/public-api-keys/{key_id}",
+    response_model=PublicApiKeySummary,
+    dependencies=[Depends(require_admin_role)],
+)
 async def revoke_public_api_key(
     key_id: int,
     actor: str = Depends(require_admin_proxy),
@@ -3590,7 +3622,7 @@ async def get_ai_search_settings(
     }
 
 
-@router.put("/settings/ai-search")
+@router.put("/settings/ai-search", dependencies=[Depends(require_admin_role)])
 async def update_ai_search_settings(
     payload: AiSearchUpdate,
     actor: str = Depends(require_admin_proxy),
@@ -3606,14 +3638,15 @@ async def update_ai_search_settings(
     return {"model": payload.model, "models": models, "can_edit": True}
 
 
-@router.get("/settings")
+# 설정은 관리자 proxy(BFF) 전용이다. admin 범위 API 키로는 읽거나 바꿀 수 없다.
+@router.get("/settings", dependencies=[Depends(require_viewer_role)])
 async def get_settings_endpoint(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     return await settings_service.get_all(session)
 
 
-@router.post("/settings")
+@router.post("/settings", dependencies=[Depends(require_admin_role)])
 async def update_settings_endpoint(
     settings: dict[str, Any], session: AsyncSession = Depends(get_session)
 ) -> dict[str, Any]:
@@ -3628,11 +3661,8 @@ async def update_settings_endpoint(
         await settings_service.set_many(session, values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # 비밀 값(API 키 등)은 감사 로그에 평문으로 남기지 않는다.
-    audit_payload = {
-        key: ("***" if key in settings_service.SECRET_ENV_ATTRS and value else value)
-        for key, value in settings.items()
-    }
+    # 비밀 값(API 키 등)은 감사 로그에 평문으로 남기지 않는다(공용 가림 규칙, `[REDACTED]`).
+    audit_payload = redact_secrets(settings, settings_service.SECRET_ENV_ATTRS)
     await audit_service.record(
         session,
         actor_type="web",

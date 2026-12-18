@@ -22,6 +22,10 @@ vi.mock("@tanstack/react-query", async (original) => ({
   ...await original<typeof import("@tanstack/react-query")>(),
   useQueryClient: () => client,
 }));
+// 계정·역할 조회(`/api/v1/admin/me`)는 fetch 순서 단언과 섞이지 않도록 고정값으로 둔다.
+vi.mock("@/lib/admin-identity", () => ({
+  useAdminIdentity: () => ({ data: { actor: "ops-admin", roles: ["viewer", "operator"] } }),
+}));
 vi.mock("@/components/JobStatusLink", () => ({
   JobStatusLink: () => createElement("a", { href: "/jobs", "data-testid": "job-observer" }, "작업 상태"),
 }));
@@ -34,6 +38,7 @@ import { OpsAccess } from "./OpsAccess";
 
 const all = ["dagster", "failures", "calls", "resources", "logs"];
 const capabilities = (names: string[]) => Response.json({ data: { capabilities: names, actions: [] } });
+
 const links = () => [...host.querySelectorAll('[data-slot="app-menu-link"]')].map(a => a.getAttribute("href"));
 
 let client: QueryClient;
@@ -100,11 +105,27 @@ describe("Common AdminShell 이관", () => {
     expect([...document.querySelectorAll('button')].some((node) => node.textContent === "새로고침")).toBe(true);
     const links = [...document.querySelectorAll('[data-slot="app-menu-link"]')];
     expect(links.map((node) => node.getAttribute("href"))).toEqual([
-      "/", "/ops/overview", "/ops?view=dagster", "/ops?view=failures", "/ops?view=schedules",
-      "/ops/resources", "/collect", "/jobs", "/review", "/settings", "/status", "/api-test",
-      "/ops?view=calls", "/ops",
+      "/", "/review", "/ops/overview", "/ops?view=dagster", "/ops?view=failures", "/ops?view=schedules",
+      "/ops/resources", "/collect", "/jobs", "/ops?view=calls", "/ops", "/settings", "/api-test", "/status",
     ]);
+    // 공용 메뉴 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 시스템)와 시스템 표준 이름.
+    expect([...document.querySelectorAll('[data-slot="admin-shell-rail"] [data-slot="app-menu-group-label"]')]
+      .map(node => node.textContent)).toEqual(["검수", "수집 파이프라인", "모니터링", "시스템"]);
+    expect(document.querySelector('[data-slot="admin-shell-rail"] a[href="/api-test"]')?.textContent).toContain("API 점검");
     expect(links.filter((node) => node.getAttribute("aria-current") === "page").map((node) => node.getAttribute("href"))).toEqual(["/jobs"]);
+  });
+
+  it("공용 brand rail과 rail 하단 계정·권한 표시를 쓴다", async () => {
+    await render();
+    const rail = document.querySelector('[data-slot="admin-shell-rail"]');
+    expect(rail?.getAttribute("data-tone")).toBe("brand");
+    expect(rail?.classList.contains("concierge-common-rail")).toBe(false);
+    const who = rail?.querySelector('[data-slot="admin-identity"]');
+    expect(who?.querySelector('[data-slot="admin-identity-name"]')?.textContent).toBe("ops-admin");
+    expect(who?.querySelector('[data-slot="admin-identity-roles"]')?.textContent).toBe("권한: 조회자, 운영자");
+    // 계정 표시는 로그아웃 위에 둔다(공용 AC-6).
+    const logout = rail?.querySelector('[data-slot="admin-logout-button"]');
+    expect(who && logout && (who.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
   });
 
   it("기존 숫자형 접힘 저장값을 읽고 같은 키/형식으로 토글한다", async () => {

@@ -5,16 +5,16 @@
 `day_date`→`day`. 옛 표는 ORM이 만들던 것이라 운영 DB에 없을 수도 있다 — 있으면 행만 옮기고, 지우지는
 않는다(직전 이미지로 rollback할 때 옛 코드가 계속 쓴다. 정리는 후속 migration).
 
-Revision ID: 20261217_0038
-Revises: 20261213_0037
+Revision ID: 20261218_0039
+Revises: 20261218_0038
 """
 
 from kortravelcommon.outbound_rate import rate_state_ddl
 
 from alembic import op
 
-revision = "20261217_0038"
-down_revision = "20261213_0037"
+revision = "20261218_0039"
+down_revision = "20261218_0038"
 branch_labels = None
 depends_on = None
 

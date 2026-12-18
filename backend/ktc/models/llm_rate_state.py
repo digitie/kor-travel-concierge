@@ -1,6 +1,6 @@
 """LLM 나가는 호출 입장 카운터(공급자별 행) — Common `outbound_rate.rate_state_ddl` 표의 ORM 모양.
 
-운영 표는 migration 0038이 `rate_state_ddl("llm_rate_state")`로 만들고, local/test `create_all`은 이
+운영 표는 migration 0039가 `rate_state_ddl("llm_rate_state")`로 만들고, local/test `create_all`은 이
 모델로 만든다. 열 이름·타입은 Common DDL과 같아야 한다(`tests/test_llm_client.py`가 대조).
 판정·잠금은 `ktc.etl.gemini_rate_limiter`(Common `PgRateLimiter`)가 맡는다.
 """

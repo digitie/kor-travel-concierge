@@ -18,6 +18,15 @@ from fastapi.security import APIKeyHeader
 from kortravelcommon.auth import constant_time_equal, peer_in_networks
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ktc.core.admin_roles import (
+    ADMIN,
+    OPERATOR,
+    VIEWER,
+    AdminRole,
+    enforce_proxy_roles,
+    request_roles,
+    require_at_least,
+)
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_session
 from ktc.services import public_api_key_service
@@ -66,13 +75,15 @@ async def require_api_key(
     VWorld식 `?key=`는 DB read 키만 허용한다. 인증된 Next.js 관리자 proxy는
     admin, 명시적으로 신뢰한 클라이언트 CIDR의 무키 우회는 read로 취급한다.
     """
-    if not settings.auth_required:
-        return
-
+    # 관리자 proxy(BFF) 요청은 로컬에서도 세션 역할의 메서드 기본 등급을 따른다(ADR-024).
     actor = resolve_admin_proxy_actor(request, settings)
     if actor is not None:
         request.state.api_scope = "admin"
         request.state.actor = actor  # 운영 콘솔 요청 로그 actor(T-221)
+        enforce_proxy_roles(request, settings)
+        return
+
+    if not settings.auth_required:
         return
 
     if _is_admin_proxy_only_path(request.url.path):
@@ -216,6 +227,27 @@ async def require_admin_proxy(
     # 운영 콘솔 요청 로그(`ops_request_log.actor`)가 읽는다(scope state — 미들웨어와 task가 달라도 보인다).
     request.state.actor = actor
     return actor
+
+
+def require_role(required: AdminRole):
+    """관리자 proxy(fail-closed)를 확인한 뒤 세션 역할이 ``required`` 이상인지 본다."""
+
+    async def dependency(
+        request: Request,
+        _actor: str = Depends(require_admin_proxy),
+        settings: Settings = Depends(get_settings),
+    ) -> tuple[AdminRole, ...]:
+        roles = request_roles(request, settings)
+        require_at_least(roles, required)
+        return roles
+
+    dependency.__name__ = f"require_{required}_role"
+    return dependency
+
+
+require_viewer_role = require_role(VIEWER)
+require_operator_role = require_role(OPERATOR)
+require_admin_role = require_role(ADMIN)
 
 
 async def require_prometheus_access(

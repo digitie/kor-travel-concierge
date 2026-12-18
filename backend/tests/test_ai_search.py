@@ -25,7 +25,7 @@ from ktc.jobs import handlers
 from tests.crawl_harness import run_pending
 
 PATH = "/api/v1/settings/ai-search"
-OWNER = {"X-KTC-Actor": "operator-A", "X-KTC-Admin-Proxy-Secret": "test-proxy"}
+OWNER = {"X-KTC-Actor": "operator-A", "X-KTC-Admin-Proxy-Secret": "test-proxy", "X-KTC-Roles": "admin"}
 OTHER = {**OWNER, "X-KTC-Actor": "admin"}
 KEY = {"X-API-Key": "test-admin"}
 GPT = "gpt-6-luna"
@@ -95,10 +95,15 @@ async def test_settings_require_proxy_and_only_configured_owner_can_save(client,
     assert saved.json() == (await client.get(PATH, headers=OWNER)).json()
     assert saved.json()["can_edit"] and saved.json()["model"] == GPT
     assert "fixture-openai" not in saved.text
+    # 런타임 설정은 관리자 proxy 전용이다. admin API 키로는 읽거나 바꿀 수 없다.
+    assert (await client.get("/api/v1/settings", headers=KEY)).status_code == 403
     assert (
-        await client.post("/api/v1/settings", headers=KEY, json={"ai_search_model": "default"})
+        await client.post("/api/v1/settings", headers=KEY, json={"ai_preprompt": "x"})
+    ).status_code == 403
+    assert (
+        await client.post("/api/v1/settings", headers=OWNER, json={"ai_search_model": "default"})
     ).status_code == 400
-    assert "ai_search_model" not in (await client.get("/api/v1/settings", headers=KEY)).text
+    assert "ai_search_model" not in (await client.get("/api/v1/settings", headers=OWNER)).text
     audit = (
         await session.scalars(select(AuditLog).where(AuditLog.action == "ai_search.update"))
     ).one()

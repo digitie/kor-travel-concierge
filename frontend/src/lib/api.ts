@@ -346,7 +346,8 @@ export type RuntimeSettings = {
   // DeepSeek 키는 평문으로 내려주지 않고 설정 여부만 노출한다.
   deepseek_api_key_set: boolean;
   // 각 API 키의 설정 여부(값은 내려주지 않는다). DB→.env 순으로 판정.
-  api_keys?: Record<string, { set: boolean }>;
+  // configured·hint는 공용 SecretStatus 형식이다(hint는 끝 4자, 짧은 값이면 null).
+  api_keys?: Record<string, { set: boolean; configured?: boolean; hint?: string | null }>;
 };
 
 // UI에서 관리하는 API 키 이름(라벨은 컴포넌트에서 매핑).
@@ -1254,6 +1255,16 @@ export async function revokePublicApiKey(id: number): Promise<PublicApiKeySummar
 
 export async function listLoginEvents(): Promise<LoginEventSummary[]> {
   return requestJson<LoginEventSummary[]>("/api/v1/admin/login-events?limit=20");
+}
+
+/** 공용 AdminIdentity footer용 현재 actor와 실효 기준 역할(낮은 순). */
+export type AdminIdentity = {
+  actor: string;
+  roles: ("viewer" | "operator" | "admin")[];
+};
+
+export async function getAdminIdentity(): Promise<AdminIdentity> {
+  return requestJson<AdminIdentity>("/api/v1/admin/me");
 }
 
 export async function resolveCandidate(

@@ -2,7 +2,7 @@
 
 API·Dagster run 여러 프로세스가 같은 Gemini 키를 공유하므로, 분당 요청(RPM)·분당 토큰(TPM)·
 일일 요청(RPD, PT 자정 리셋)을 DB 행 하나에 `FOR UPDATE`로 기록해 강제한다. 판정·잠금·대기는
-Common `kortravelcommon.outbound_rate.PgRateLimiter`가 맡고(표 `llm_rate_state`, migration 0038이
+Common `kortravelcommon.outbound_rate.PgRateLimiter`가 맡고(표 `llm_rate_state`, migration 0039가
 `rate_state_ddl`로 만든다), 이 모듈은 한도 설정·토큰 추정·앱 예외 이름만 둔다. row lock은 quota
 숫자를 갱신하는 짧은 트랜잭션 동안만 유지된다 — **network 호출을 직렬화하지 않고 admission만 센다**.
 한도 초과 시 분 윈도우가 풀릴 때까지 대기(RPM/TPM)하고, 일일 한도면 `GeminiQuotaExceeded`를 던진다.

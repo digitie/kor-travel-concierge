@@ -843,26 +843,31 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     await expect(page.locator('#ai-engine-select')).toBeVisible();
     await page.locator('#ai-engine-select').click();
     await page.getByRole('option', { name: 'gemini-2.0-flash', exact: true }).click();
-    await page.locator('#settings-save-button').click();
+    const aiSection = page.locator('[data-slot="settings-section"]', {
+      has: page.getByRole('heading', { name: 'AI 엔진', exact: true }),
+    });
+    await aiSection.locator('[data-slot="settings-save-bar"]').getByRole('button', { name: '저장' }).click();
 
-    await expect(page.locator('#success-toast')).toBeVisible();
+    await expect(aiSection.locator('[data-slot="settings-notice"][role="status"]')).toHaveText('저장했습니다.');
+    // 런타임 설정은 관리자 proxy 전용이라 백엔드를 직접 부르지 않고 로그인 세션의 BFF로 확인한다.
     await expect
       .poll(async () => {
-        const response = await page.request.get(`${backendURL}/api/v1/settings`);
+        const response = await page.request.get('/api/v1/settings');
         const settings = (await response.json()) as Record<string, string>;
         return settings.gemini_engine_version;
       })
       .toBe('gemini-2.0-flash');
 
-    const scopeSelect = page.getByLabel('공개 API 키 권한');
-    await expect(scopeSelect).toContainText('읽기 전용');
-    await page.getByLabel('공개 API 키 라벨').fill('E2E 외부 소비자');
+    const panel = page.locator('[data-slot="public-api-key-panel"]');
+    const scopeSelect = panel.getByLabel('권한 범위');
+    await expect(scopeSelect).toHaveValue('read');
+    await panel.getByLabel('라벨', { exact: true }).fill('E2E 외부 소비자');
     const createReadKeyResponse = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/admin/public-api-keys') &&
         response.request().method() === 'POST',
     );
-    await page.getByRole('button', { name: '생성', exact: true }).click();
+    await panel.getByRole('button', { name: '랜덤 생성', exact: true }).click();
     const createdReadKey = await createReadKeyResponse;
     expect(createdReadKey.ok()).toBeTruthy();
     expect(createdReadKey.request().postDataJSON()).toMatchObject({
@@ -870,17 +875,18 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
       scope: 'read',
     });
     expect((await createdReadKey.json()).item.scope).toBe('read');
-    await expect(page.getByText(/끝자리 .* · 읽기 전용 · 활성/)).toBeVisible();
+    await expect(
+      panel.locator('[data-slot="public-api-key-row"][data-state="active"]', { hasText: 'E2E 외부 소비자' }),
+    ).toContainText('읽기 전용');
 
-    await page.getByLabel('공개 API 키 라벨').fill('E2E 운영 자동화');
-    await page.getByLabel('공개 API 키 권한').click();
-    await page.getByRole('option', { name: '관리자', exact: true }).click();
+    await panel.getByLabel('라벨', { exact: true }).fill('E2E 운영 자동화');
+    await scopeSelect.selectOption('admin');
     const createKeyResponse = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/admin/public-api-keys') &&
         response.request().method() === 'POST',
     );
-    await page.getByRole('button', { name: '생성', exact: true }).click();
+    await panel.getByRole('button', { name: '랜덤 생성', exact: true }).click();
     const createdKey = await createKeyResponse;
     expect(createdKey.ok()).toBeTruthy();
     expect((await createdKey.json()).item).toMatchObject({
@@ -888,8 +894,10 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
       scope: 'admin',
       state: 'active',
     });
-    await expect(page.getByLabel('생성된 공개 API 키')).toBeVisible();
-    await expect(page.getByText(/끝자리 .* · 관리자 · 활성/)).toBeVisible();
+    await expect(panel.locator('[data-slot="public-api-key-value"]')).toBeVisible();
+    await expect(
+      panel.locator('[data-slot="public-api-key-row"][data-state="active"]', { hasText: 'E2E 운영 자동화' }),
+    ).toContainText('관리자');
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });

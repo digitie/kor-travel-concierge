@@ -30,6 +30,14 @@ BFF는 서명 직전 `GET /api/v1/admin/ops/live/session`에서 해당 사용자
 WebSocket은 티켓의 익명 주체와 서버 정책을 다시 대조해 양쪽이 허용하는 범위만 연다.
 조작 권한만으로는 실시간 구독·재생·폴링에서 다른 작업자의 감사 정보를 볼 수 없다.
 
+## 관리 세션 기준 역할
+
+관리 화면 전체에는 Common 기준 역할 `viewer`(조회자) ⊂ `operator`(운영자) ⊂ `admin`(관리자)이 함께 걸린다([ADR-55](decisions.md)).
+UI 서버의 `KTC_ADMIN_SESSION_ROLES`(쉼표 구분, 변수가 없으면 `admin`)가 세션 역할이며 BFF가 `X-KTC-Roles`로 API에 넘긴다.
+운영 콘솔은 위 `KTC_OPS_USER_ROLES`와 이 역할을 모두 만족해야 한다. 조회는 `viewer`, 실패 처리·실행 조작은 `operator`,
+실행 강제 종료는 `admin`이다. 그 밖의 관리 API는 조회 `viewer`, 쓰기 `operator`, 삭제와 설정·공개 API 키 쓰기·로그인 기록 조회가 `admin`이다.
+운영 환경에서 `curl`로 관리 API를 부를 때도 `X-KTC-Roles`가 필요하다. 없거나 틀리면 403이다.
+
 ## 조작과 결과 확인
 
 - 항목의 `allowed_actions`에서 비활성 사유가 없는 동작만 선택한다. 서버는 제출·조회·복구마다 현재 권한을 확인한다.

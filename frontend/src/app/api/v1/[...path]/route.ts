@@ -15,6 +15,7 @@ import {
 } from "@kor-travel/ui/admin-bff";
 import { type NextRequest } from "next/server";
 
+import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
 import { adminUsernameFromEnv, requestSessionStatus } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -27,11 +28,12 @@ const proxy = createBffHandler({
   internalBase: () => process.env.BACKEND_ORIGIN ?? "http://localhost:12601",
   allowPrefixes: ["/api/v1/"],
   publicPathPrefix: "",
+  // 허용 목록 밖의 브라우저 헤더(`x-api-key`·`x-ktc-actor`·`x-ktc-admin-proxy-secret`·`x-ktc-roles`·`x-request-id`)는 버린다.
   requestHeaders: DEFAULT_BFF_REQUEST_HEADERS,
   // 운영 콘솔 Dagster 화면이 원본 UI 링크(`Link: <…>; rel="alternate"`)를 읽는다.
   responseHeaders: [...DEFAULT_BFF_RESPONSE_HEADERS, "link"],
   authorize: async (request) => {
-    const status = await requestSessionStatus(request);
+    const status = await requestSessionStatus(request as NextRequest);
     if (status === "invalid") return Response.json({ error: "AUTH_REQUIRED" }, { status: 401, headers: NO_STORE });
     if (status !== "valid") {
       return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "1" } });
@@ -43,6 +45,8 @@ const proxy = createBffHandler({
         "X-API-Key": process.env.BACKEND_API_KEY || null,
         "X-KTC-Actor": proxySecret ? adminUsernameFromEnv() : null,
         "X-KTC-Admin-Proxy-Secret": proxySecret || null,
+        // 세션 역할. 백엔드가 조회 viewer·운영 operator·설정과 삭제 admin으로 가른다(ADR-024).
+        [ADMIN_ROLES_HEADER]: proxySecret ? sessionRolesHeader() : null,
       },
     };
   },
@@ -52,6 +56,10 @@ type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function handle(request: NextRequest, context: RouteContext): Promise<Response> {
   const { path } = await context.params;
+  // 로그인 기록은 로그인·로그아웃 route가 서버에서만 남긴다. 브라우저는 읽기만 한다.
+  if ((path ?? []).join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
+    return Response.json({ error: "FORBIDDEN" }, { status: 403, headers: NO_STORE });
+  }
   return proxy(request, ["api", "v1", ...(path ?? [])]);
 }
 
