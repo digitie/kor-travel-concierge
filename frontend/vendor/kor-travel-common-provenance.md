@@ -1,12 +1,12 @@
-# Common 1.6.0 프런트(릴리스 전 임시) · Python 1.8.0 · vworld-map 1.1.0
+# Common 1.6.0 프런트 · Python 1.8.0 · vworld-map 1.1.0
 
-- **임시 pin이다.** common 릴리스(`ui-v1.6.0`·`tokens-v1.6.0`·`toast-v1.6.0`) 자산과 카탈로그가 나오면 그 자산으로 바꾼다.
-- 프런트 tgz: common `claude/release-py-1.8.0` head 7a6c193550fc4e905316aeb62b5dfa46ada08380(#257, main 06e972e로 머지)을 Linux 컨테이너(node 26.13.1)에서 `npm pack`한 것.
-- kor-travel-tokens-1.6.0.tgz sha512-80HP9wRyEj/+482Rn5coiD/0mfUktSFCQtiBbM6qE2k8jg0B13zCCYoOD8nyzqIHfqiDHObjs1nb8rMZ6tm+Ww==
-- kor-travel-ui-1.6.0.tgz sha512-z/57vPOYcmDqtPD3d8/wQsxSTSiedfLSVoeKO1MV/pIFdLkAs2HaGXZaH4//ncdIlyPMMTfc5knKmwYNk7QMTQ==
-- kor-travel-toast-1.6.0.tgz sha512-2/GNN4eJun5koePnCW3U3J1sRF3l+NJ2AZ7VXznxvLaceKDRpJk3kIEstXNq5ThAsyFomCuSZEXPvCIUsQ4tCA==
+- 프런트 제작 커밋 06e972e5e481a891bf3e7450c5125e0b36160d57(#257 머지), 제작 실행 50218641088(`common-release-packs-06e972e…` artifact). 카탈로그 PR #258(`ops-console-ui-1.6.0-main-06e972e5e481`)과 SRI가 같다. 릴리스 태그(`ui-v1.6.0`·`tokens-v1.6.0`·`toast-v1.6.0`·`py-v1.8.0`)는 #258 머지 뒤 이 제작 커밋에 붙는다.
+- `SHA256SUMS`로 내려받은 파일을 대조했다.
+- kor-travel-tokens-1.6.0.tgz sha512-p5/Q1e13alrUBW6vs2tjjAGinS+swixngKgatBM5BB0WxN8ZUboMAa2kATS8zpF6Mx2821wTR6XY9iyvH4A0lA==
+- kor-travel-ui-1.6.0.tgz sha512-mutyy5IIUK0pi05B0g+OhA7Pv/vYH/HzidpNbz7tXZ97R4K5DwtKmytYAmp1LABzL7PRN2i67azW3uPlKKyi3w==
+- kor-travel-toast-1.6.0.tgz sha512-KUwdpqm3bSPNvz+H6k5K2piKNbYPusTsnkhjrto3+lvsWEjeqGwerGrgESdFI5zrO6XfFXymi4TPBlhGQS0tIw==
 - vworld-map-web·core 1.1.0: maplibre-vworld-react 34b6b8be 릴리스 자산(`vworld-map-web@1.1.0`) 그대로. integrity는 카탈로그와 같다.
-- Python 1.8.0 · main 06e972e(#257 머지)
+- Python 1.8.0 · 제작 커밋 06e972e(`kortravelcommon.secrets` 등). `secrets` extra는 `cryptography<48`이라 쓰지 않고 `cryptography`를 직접 선언한다.
 
 ## 이전 적용 기록
 

@@ -24,9 +24,9 @@ permissions:
   contents: read
 jobs:
   common-policy:
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@06e972e5e481a891bf3e7450c5125e0b36160d57
+    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@edafe6b6d79cd16b8bbc6c0c8b59abb8e43ef1e8
     with:
-      common-ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
+      common-ref: edafe6b6d79cd16b8bbc6c0c8b59abb8e43ef1e8
       frontends: >-
         [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"}]
       toolchain-manifests: '["tests/package.json"]'

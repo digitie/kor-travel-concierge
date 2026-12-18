@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: digitie/kor-travel-common
-          ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
+          ref: edafe6b6d79cd16b8bbc6c0c8b59abb8e43ef1e8
           path: common
           fetch-depth: 0
           persist-credentials: false
@@ -62,7 +62,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C "$GITHUB_WORKSPACE/common" rev-parse HEAD)" = 06e972e5e481a891bf3e7450c5125e0b36160d57
+          test "$(git -C "$GITHUB_WORKSPACE/common" rev-parse HEAD)" = edafe6b6d79cd16b8bbc6c0c8b59abb8e43ef1e8
           python -B "$GITHUB_WORKSPACE/common/tools/check_versions.py" \
             "$GITHUB_WORKSPACE/consumer" \
             --repo kor-travel-concierge \
