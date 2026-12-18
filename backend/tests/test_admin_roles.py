@@ -130,7 +130,7 @@ async def test_settings_reject_admin_api_key_and_require_admin_role_to_write(mak
     logs = [log for log in await audit_service.list_recent(session) if log.action == "settings.update"]
     payload = json.loads(logs[0].payload_json)
     assert payload["google_places_api_key"] == "[REDACTED]" and payload["ai_preprompt"] == "규칙"
-    assert await settings_service.get_setting(session, "google_places_api_key") == "places-secret-abcd"
+    assert await settings_service.get_secret(session, "google_places_api_key") == "places-secret-abcd"
 
 
 async def test_short_secret_has_no_hint(make_client):

@@ -26,7 +26,7 @@ function logTime(value: string): string {
   return formatKst(value)?.slice(11) ?? value;
 }
 
-export function statusLogLines(logs: readonly RunStatusLog[]): string[] {
+function statusLogLines(logs: readonly RunStatusLog[]): string[] {
   return logs.map((log) => `${logTime(log.timestamp)} [${crawlLogLevel(log.level).label}] ${log.message}`);
 }
 

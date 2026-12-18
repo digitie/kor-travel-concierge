@@ -34,7 +34,9 @@ it("완료 결과의 쿼터 보류를 요약과 같은 배지로 보인다", () 
 it("결과가 없으면 성공, 로그 시각은 KST 시각만이고 해석할 수 없으면 원문이다", () => {
   const { container, unmount } = render(base);
   expect(container.querySelector('[data-slot="ops-status-badge"]')?.textContent).toBe("성공");
-  const times = [...container.querySelectorAll("time")].map((node) => node.textContent);
-  expect(times).toEqual(["12:04:05", "해석 불가"]);
+  // 단계 로그는 공용 OpsStaticLog 줄 목록이다(시각·수준 라벨·메시지).
+  const log = container.querySelector('[data-testid="job-status-log"]');
+  expect(log?.textContent).toContain("12:04:05 [성공] 끝");
+  expect(log?.textContent).toContain("해석 불가 [정보] 옛 기록");
   unmount();
 });
