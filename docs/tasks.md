@@ -1,3 +1,18 @@
+## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일(T-343)
+
+- [ ] **T-343 [향후] 베이스 이미지 통일·최적화** — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
+  (Common `T-510`, 권장안·강제 아님)의 베이스로 통일하고, 발견 사항 최적화도 함께 진행한다. common §9 도입 순서 8번, 크기 S.
+  이 항목은 기록만이며 Dockerfile은 아직 바꾸지 않았다.
+  - python(`Dockerfile.python`, api·mcp·dagster target): `python:3.12-slim` tag만 → `python:3.12-slim-trixie@sha256:<multi-arch index digest>`
+    (CI-35 tag+digest 병기, §3·§4). `ffmpeg`(대표 프레임)는 런타임에 필요하므로 유지한다(§6.3).
+  - api target은 root로 돈다(dagster target은 `concierge` uid 10001) → api의 non-root 전환을 검토한다(§6.2).
+  - frontend(`frontend/Dockerfile`): `node:26.13.1-bookworm-slim@sha256:5df79989…` → `node:26.13.1-trixie-slim`. `next build`를
+    `$BUILDPLATFORM`에서 하는 구조도 검토한다(§7.1).
+  - n150 전용 amd64라 QEMU 이득은 작다. 대신 Debian 릴리스·CVE 추적 통일, tag만 핀 정리, non-root 이득이 있다(§11).
+  - QEMU 팁(§7, 나중에 arm64가 필요해질 때): JS는 `$BUILDPLATFORM`, Python 의존은 wheel, cache mount id에 `${TARGETARCH}`, buildx builder 하나 공유.
+  - 증거(§9 측정 항목): 빌드 성공, 전후 이미지 크기, cold·warm 빌드 시간. 고른 digest는 Common `T-510` §최근 채택 digest 표의 값을
+    우선 쓰고 없으면 남긴다. 권장과 다르게 남기는 것은 이유 한 줄(§10).
+
 ## 2026-12-17 — legacy APScheduler 실행자 코드 퇴역(T-340)
 
 - [x] handler·실행 코어를 `ktc.jobs.handlers`/`ktc.jobs.execution`, DB 재시도를 `ktc.core.db_retry`(Common `pg_verdict`)로 옮기고 `scheduler/`·`ktc.cli scheduler`·compose `scheduler`·APScheduler·psycopg 3 선언을 지웠다. 시험은 `tests/crawl_harness.py`로 바꿨다.
