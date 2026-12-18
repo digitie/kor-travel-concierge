@@ -7,6 +7,7 @@ import type {
   RuntimeSettings,
 } from "@/lib/api";
 
+import { hasAdminRole } from "@kor-travel/ui/admin-identity";
 import { AiSearchSettings } from "@kor-travel/ui/ai-search";
 import {
   AuthEventTable,
@@ -33,7 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { identityHasRole, useAdminIdentity } from "@/lib/admin-identity";
+import { useAdminIdentity } from "@/lib/admin-identity";
 import {
   createPublicApiKey,
   getAiSearchSettings,
@@ -75,7 +76,7 @@ export function SettingsPanel() {
   });
   const identity = useAdminIdentity();
   // 설정·키 쓰기는 admin 역할만 한다. 역할을 아직 모르면 편집을 열지 않는다(백엔드가 다시 거부한다).
-  const canEdit = identityHasRole(identity.data, "admin");
+  const canEdit = hasAdminRole(identity.roles, "admin");
   const settings = settingsQuery.data;
 
   if (settingsQuery.isLoading) {

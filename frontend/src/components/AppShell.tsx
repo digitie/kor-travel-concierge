@@ -4,7 +4,8 @@
 
 import { session, subscribeRemoteLogout } from "@/lib/ops-read";
 import { Toast } from "@kor-travel/toast";
-import { AdminIdentity, ADMIN_ROLE, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
+import { AdminIdentity, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
+import { AdminRolesNotice } from "@kor-travel/ui/admin-roles-notice";
 import { buildAdminMenu } from "@kor-travel/ui/admin-menu";
 import { AdminBrandLink, AdminLogoutButton, AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
 import { AppMenu, type AppMenuGroup, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
@@ -32,7 +33,7 @@ type NavItem = {
   icon: LucideIcon;
 };
 
-// 공용 관리자 메뉴 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템, 공용 AC-1)를
+// 공용 관리자 메뉴 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 전용 링크(운영 도구) → 시스템, 공용 AC-1)를
 // Concierge의 실제 route에 맞춘다. 존재하지 않는 route는 추가하지 않는다.
 const HOME: NavItem = { href: "/", label: "결과", icon: MapIcon };
 const REVIEW: NavItem = { href: "/review", label: "검수", icon: ClipboardCheckIcon };
@@ -80,15 +81,21 @@ function MenuLink(props: AppMenuLinkProps) {
 
 function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { logout: () => Promise<void> }) {
   const identity = useAdminIdentity();
-  // 역할을 확인하기 전에는 과도기 표시(관리자)를 쓴다. 실제 권한 판단은 백엔드가 한다.
-  const roles = identity.data ? adminIdentityRoles(identity.data.roles) : [ADMIN_ROLE];
+  // 응답을 기다리는 동안 관리자 역할을 미리 보이지 않는다(Common AC-17). 실제 권한 판단은 백엔드가 한다.
+  const { roles } = identity;
   return (
     <div className={cn("flex flex-col gap-2", collapsed ? "items-center" : "p-2")}>
       {/* 작업 큐 observer는 rail에 하나만 둔다. drawer는 기존 메뉴로 작업 화면에 접근한다. */}
       {!collapsed && !inDrawer ? <JobStatusLink variant="menu" /> : null}
       {/* 운영 콘솔 실시간 연결 상태(T-221). 실시간 채널이 꺼져 있으면 그리지 않는다. */}
       {!collapsed ? <OpsLiveIndicator className="px-1 text-kt-text-secondary" /> : null}
-      <AdminIdentity name={identity.data?.actor} roles={roles} collapsed={collapsed} testId="concierge-admin-identity" />
+      <AdminIdentity
+        name={identity.actor}
+        roles={adminIdentityRoles(roles)}
+        rolesStatus={roles.status === "pending" ? undefined : roles.status}
+        collapsed={collapsed}
+        testId="concierge-admin-identity"
+      />
       <AdminLogoutButton collapsed={collapsed} onLogout={logout} />
     </div>
   );
@@ -107,6 +114,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const completed = useRef(false);
   const [logoutState, setLogoutState] = useState<"pending" | "failed" | "confirmed" | null>(null);
   const { capabilities, publish } = useMenuAccess(pathname, logoutState !== null);
+  const identity = useAdminIdentity();
   const groups = useMemo(() => opsGroups(capabilities), [capabilities]);
   const menuGroups = useMemo(() => buildMenu(groups), [groups]);
   const ops = currentOpsPage(pathname + "?" + search.toString(), groups);
@@ -195,6 +203,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     >
       {/* 알림(공통 Toast)은 셸에서 한 번만 제공한다. 페이지는 Toast.Root만 그리고 이 viewport에 쌓인다. */}
       <Toast.Provider label="알림">
+        {/* identity 응답의 역할 형식이 틀리면 셸은 두고 본문 위에 안내한다(Common AC-17). */}
+        <AdminRolesNotice
+          status={identity.roles.status}
+          onRetry={identity.refetch}
+          retrying={identity.isFetching}
+          testId="concierge-admin-roles-notice"
+        />
         <MenuAccessContext.Provider value={publish}>{children}</MenuAccessContext.Provider>
         <Toast.Viewport
           label="알림 ({hotkey})"

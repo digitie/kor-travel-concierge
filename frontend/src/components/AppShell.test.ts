@@ -23,9 +23,15 @@ vi.mock("@tanstack/react-query", async (original) => ({
   useQueryClient: () => client,
 }));
 // 계정·역할 조회(`/api/v1/admin/me`)는 fetch 순서 단언과 섞이지 않도록 고정값으로 둔다.
-vi.mock("@/lib/admin-identity", () => ({
-  useAdminIdentity: () => ({ data: { actor: "ops-admin", roles: ["viewer", "operator"] } }),
-}));
+const identity = vi.hoisted(() => ({ body: { actor: "ops-admin", roles: ["viewer", "operator"] } as unknown, refetch: vi.fn() }));
+vi.mock("@/lib/admin-identity", async () => {
+  const { parseAdminIdentity } = await import("@kor-travel/ui/admin-identity");
+  return {
+    useAdminIdentity: () => ({
+      actor: "ops-admin", roles: parseAdminIdentity(identity.body), refetch: identity.refetch, isFetching: false,
+    }),
+  };
+});
 vi.mock("@/components/JobStatusLink", () => ({
   JobStatusLink: () => createElement("a", { href: "/jobs", "data-testid": "job-observer" }, "작업 상태"),
 }));
@@ -126,6 +132,24 @@ describe("Common AdminShell 이관", () => {
     // 계정 표시는 로그아웃 위에 둔다(공용 AC-6).
     const logout = rail?.querySelector('[data-slot="admin-logout-button"]');
     expect(who && logout && (who.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+  });
+
+  it("identity 응답의 역할 형식이 틀리면 셸은 두고 권한 확인 불가와 다시 시도 안내를 보인다(AC-17)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    identity.body = { actor: "ops-admin" };
+    try {
+      await render();
+      const who = document.querySelector('[data-slot="admin-shell-rail"] [data-slot="admin-identity"]');
+      expect(who?.querySelector('[data-slot="admin-identity-roles"]')?.textContent).toContain("권한 확인 불가");
+      const notice = document.querySelector('[data-testid="concierge-admin-roles-notice"]');
+      expect(notice?.getAttribute("role")).toBe("alert");
+      expect(document.getElementById("main-content")?.textContent).toContain("기존 본문");
+      await act(async () => notice?.querySelector("button")?.click());
+      expect(identity.refetch).toHaveBeenCalledTimes(1);
+    } finally {
+      identity.body = { actor: "ops-admin", roles: ["viewer", "operator"] };
+      warn.mockRestore();
+    }
   });
 
   it("기존 숫자형 접힘 저장값을 읽고 같은 키/형식으로 토글한다", async () => {

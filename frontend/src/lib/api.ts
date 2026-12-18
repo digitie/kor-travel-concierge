@@ -1261,14 +1261,12 @@ export async function listLoginEvents(): Promise<LoginEventSummary[]> {
   return requestJson<LoginEventSummary[]>("/api/v1/admin/login-events?limit=20");
 }
 
-/** 공용 AdminIdentity footer용 현재 actor와 실효 기준 역할(낮은 순). */
-export type AdminIdentity = {
-  actor: string;
-  roles: ("viewer" | "operator" | "admin")[];
-};
-
-export async function getAdminIdentity(): Promise<AdminIdentity> {
-  return requestJson<AdminIdentity>("/api/v1/admin/me");
+/**
+ * 현재 actor와 실효 기준 역할(낮은 순, `{actor, roles}`). 본문은 해석하지 않고 그대로 돌려준다 — 역할은 Common
+ * `useAdminRoles`/`hasAdminRole`로만 읽는다(AC-17, `@/lib/admin-identity`).
+ */
+export async function getAdminIdentity(): Promise<unknown> {
+  return requestJson<unknown>("/api/v1/admin/me");
 }
 
 export async function resolveCandidate(
