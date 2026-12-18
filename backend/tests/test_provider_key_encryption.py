@@ -317,3 +317,87 @@ async def test_rotate_secrets_reencrypts_with_first_key(session, monkeypatch):
     assert after != before
     assert SecretCipher.from_value(OTHER_KEY, required=True).decrypt(after) == PLAIN
     assert (await _raw(session, "kakao_rest_api_key")).hint == "9f3a"
+
+
+async def _store_foreign(session, key: str, plain: str) -> None:
+    """다른 key로 만든 암호문을 그대로 넣는다(key 분실·다른 key 상황)."""
+    foreign = SecretCipher.from_value(OTHER_KEY, required=True).encrypt(plain)
+    await session.execute(
+        text("INSERT INTO system_settings (key, value, updated_at) VALUES (:k, :v, now())"),
+        {"k": key, "v": foreign},
+    )
+    await session.commit()
+
+
+async def test_rotate_secrets_changes_nothing_when_one_row_is_unreadable(session, monkeypatch):
+    await settings_service.set_setting(session, "kakao_rest_api_key", PLAIN)
+    before = (await _raw(session, "kakao_rest_api_key")).value
+    await _store_foreign(session, "youtube_api_key", "foreign-youtube-key-1234")
+    old_key = get_settings().KTC_CREDENTIAL_ENCRYPTION_KEY.get_secret_value()
+    # OTHER_KEY가 목록에 없으면 youtube 행을 풀 수 없다 — 아무것도 바꾸지 않고 실패한다.
+    new_key = SecretCipher.generate_key()
+    _with_key(monkeypatch, f"{new_key},{old_key}")
+    with pytest.raises(SecretDecryptError):
+        await settings_service.rotate_secrets(session)
+    await session.rollback()
+    assert (await _raw(session, "kakao_rest_api_key")).value == before
+
+
+async def test_clear_secret_recovers_unreadable_value_without_key(session, monkeypatch):
+    await _store_foreign(session, "kakao_rest_api_key", "foreign-kakao-key-1234")
+    _with_key(monkeypatch, "")
+    assert await settings_service.clear_secret(session, "kakao_rest_api_key") is True
+    row = await _raw(session, "kakao_rest_api_key")
+    assert (row.value, row.hint) == ("", None)
+    # 지운 뒤에는 .env 값(시험 환경에서는 빈 값)으로 돌아가고 읽기 실패가 없다.
+    assert await settings_service.get_secret(session, "kakao_rest_api_key") == (
+        getattr(get_settings(), "KAKAO_REST_API_KEY", "") or ""
+    )
+    assert await settings_service.clear_secret(session, "kakao_rest_api_key") is False
+    with pytest.raises(ValueError):
+        await settings_service.clear_secret(session, "gemini_engine_version")
+
+
+async def test_llm_runtime_tolerates_unreadable_key_of_unselected_provider(session):
+    await settings_service.set_setting(session, "gemini_api_key", "gemini-stored-key-abcd")
+    await _store_foreign(session, "deepseek_api_key", "foreign-deepseek-key-1234")
+    await settings_service.set_setting(session, "gemini_engine_version", settings_service.GEMINI_ENGINE_VERSION_DEFAULT)
+    runtime = await settings_service.get_llm_runtime(session)
+    assert runtime.gemini_api_key == "gemini-stored-key-abcd"
+    assert runtime.deepseek_api_key == ""  # .env로 대체하지 않는다
+    # 선택한 엔진의 키를 못 읽으면 실패한다.
+    await settings_service.set_setting(session, "gemini_engine_version", "deepseek-flash")
+    with pytest.raises(SecretDecryptError):
+        await settings_service.get_llm_runtime(session)
+
+
+async def test_try_get_secret_reports_code_without_value(session, monkeypatch):
+    await settings_service.set_setting(session, "kakao_rest_api_key", PLAIN)
+    _with_key(monkeypatch, OTHER_KEY)
+    value, error = await settings_service.try_get_secret(session, "kakao_rest_api_key")
+    assert value == "" and isinstance(error, SecretDecryptError)
+    assert settings_service.secret_error_code(error) == SECRET_DECRYPT_FAILED
+    _with_key(monkeypatch, "")
+    _value, error = await settings_service.try_get_secret(session, "kakao_rest_api_key")
+    assert settings_service.secret_error_code(error) == SECRET_KEY_MISSING
+
+
+async def test_migration_downgrade_without_key_changes_nothing(engine, monkeypatch):
+    migration = _load()
+    async with engine.begin() as conn:
+        await _pre_0040(conn, {"kakao_rest_api_key": PLAIN})
+        await conn.run_sync(lambda c: _run(c, migration, "upgrade"))
+        encrypted = await _values(conn)
+    _with_key(monkeypatch, "", target=config_module)
+    async with engine.begin() as conn:
+        with pytest.raises(migration.ProviderKeyMigrationError, match="KTC_CREDENTIAL_ENCRYPTION_KEY") as caught:
+            async with conn.begin_nested():
+                await conn.run_sync(lambda c: _run(c, migration, "downgrade"))
+        assert PLAIN not in str(caught.value)
+        assert await _values(conn) == encrypted
+    _with_key(monkeypatch, OTHER_KEY, target=config_module)
+    async with engine.begin() as conn:
+        with pytest.raises(migration.ProviderKeyMigrationError, match="복호화하지 못했습니다"):
+            async with conn.begin_nested():
+                await conn.run_sync(lambda c: _run(c, migration, "downgrade"))
+        assert await _values(conn) == encrypted

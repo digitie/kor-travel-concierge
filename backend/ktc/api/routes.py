@@ -1074,17 +1074,21 @@ async def place_search_endpoint(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=400, detail="검색어 q가 필요합니다")
-    google_key = await settings_service.get_secret(session, "google_places_api_key")
-    kakao_key = await settings_service.get_secret(session, "kakao_rest_api_key")
-    naver_id = await settings_service.get_secret(session, "naver_search_client_id")
-    naver_secret = await settings_service.get_secret(
+    # 저장한 키 하나를 못 읽어도(key 없음·복호화 실패) 그 provider만 오류로 두고 나머지는 검색한다(AC-16: `.env` 대체 없음).
+    google_key, google_error = await settings_service.try_get_secret(session, "google_places_api_key")
+    kakao_key, kakao_error = await settings_service.try_get_secret(session, "kakao_rest_api_key")
+    naver_id, naver_id_error = await settings_service.try_get_secret(session, "naver_search_client_id")
+    naver_secret, naver_secret_error = await settings_service.try_get_secret(
         session, "naver_search_client_secret"
     )
+    naver_error = naver_id_error or naver_secret_error
     errors: dict[str, str] = {}
 
     async with ops_console.http_client(timeout=PLACE_SEARCH_PROVIDER_TIMEOUT_SECONDS) as client:
 
         async def google() -> list[dict[str, Any]]:
+            if google_error is not None:
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(google_error)})")
             if not google_key:
                 raise RuntimeError("GOOGLE_PLACES_API_KEY 미설정")
             return await place_search.search_google_places(
@@ -1092,6 +1096,8 @@ async def place_search_endpoint(
             )
 
         async def kakao() -> list[dict[str, Any]]:
+            if kakao_error is not None:
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(kakao_error)})")
             if not kakao_key:
                 raise RuntimeError("KAKAO_REST_API_KEY 미설정")
             return await place_search.search_kakao(
@@ -1099,6 +1105,8 @@ async def place_search_endpoint(
             )
 
         async def naver() -> list[dict[str, Any]]:
+            if naver_error is not None:
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(naver_error)})")
             if not (naver_id and naver_secret):
                 raise RuntimeError("NAVER_SEARCH_CLIENT_ID/SECRET 미설정")
             return await place_search.search_naver_local(

@@ -480,12 +480,20 @@ function StatusLoadErrors({
 
 type StorageHealthSource = Parameters<typeof storageHealthStatus>[0];
 
-/** RustFS 상태 응답을 우선하고, 없으면 운영 지표의 `storage`로 판정한다(꺼짐·정상·오류·확인 불가). */
+/**
+ * RustFS 상태 응답을 우선하고, 없는 필드는 운영 지표의 `storage`로 채운다(꺼짐·정상·오류·확인 불가). 필드 단위로
+ * 고른다 — RustFS 응답에 `health`가 없어도 지표의 정상 `storage.health`를 "확인 불가"로 덮지 않는다.
+ */
 function storageHealth(
   rustfs: StorageHealthSource,
   storage: StorageHealthSource,
 ) {
-  return storageHealthStatus(rustfs ?? storage);
+  if (!rustfs || !storage) return storageHealthStatus(rustfs ?? storage);
+  return storageHealthStatus({
+    ...rustfs,
+    enabled: rustfs.enabled ?? storage.enabled,
+    health: rustfs.health ?? storage.health,
+  });
 }
 
 /** 요약 줄 tone. 꺼진 저장소는 경고가 아니라 중립이다. */

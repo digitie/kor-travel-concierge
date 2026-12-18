@@ -27,6 +27,11 @@ def main(argv: list[str] | None = None) -> int:
         "rotate-provider-keys",
         help="저장한 provider 키를 KTC_CREDENTIAL_ENCRYPTION_KEY의 첫 key로 다시 암호화합니다(AC-16 key 교체 3단계).",
     )
+    clear = subparsers.add_parser(
+        "clear-provider-key",
+        help="저장한 provider 키 하나를 지웁니다(key 분실 등으로 읽을 수 없게 된 값의 복구용, key 불필요).",
+    )
+    clear.add_argument("name", help="provider 키 이름(예: kakao_rest_api_key)")
     control = subparsers.add_parser(
         "scheduler-backend",
         help="drain 후 claim 허용 실행 방식/세대를 전환합니다(legacy=실행자 없음, 사실상 일시정지).",
@@ -49,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_ops_purge()
     if args.command == "rotate-provider-keys":
         return _run_rotate_provider_keys()
+    if args.command == "clear-provider-key":
+        return _run_clear_provider_key(args.name)
     if args.command == "etl":
         return _run_etl()
     _unreachable(args.command)
@@ -99,6 +106,25 @@ def _run_rotate_provider_keys() -> int:
         return 0
 
     return asyncio.run(rotate())
+
+
+def _run_clear_provider_key(name: str) -> int:
+    import asyncio
+
+    from ktc.core.database import async_session_factory
+    from ktc.services.settings_service import SECRET_ENV_ATTRS, clear_secret
+
+    if name not in SECRET_ENV_ATTRS:
+        print(f"알 수 없는 provider 키 이름입니다. 가능한 값: {', '.join(SECRET_ENV_ATTRS)}")
+        return 2
+
+    async def clear() -> int:
+        async with async_session_factory() as session:
+            cleared = await clear_secret(session, name)
+        print(f"{name}: {'지웠습니다' if cleared else '저장한 값이 없습니다'}")
+        return 0
+
+    return asyncio.run(clear())
 
 
 def _run_etl() -> int:

@@ -20,15 +20,20 @@ export type AdminSessionIdentity = {
   actor: string | undefined;
   /** Common `useAdminRoles` 결과. 권한 판단은 `hasAdminRole(roles, …)`로만 한다(AC-17). */
   roles: AdminRolesState;
+  /** 응답을 한 번도 받지 못한 채 조회가 실패했다(역할 없음). 형식 오류와 같은 안내·"권한 확인 불가"로 보인다. */
+  unavailable: boolean;
   refetch: () => void;
   isFetching: boolean;
 };
 
 /**
  * 현재 관리 세션의 actor와 기준 역할(Common AC-17 fail-closed). 응답을 기다리는 동안은 역할 없음(`pending`)이고,
- * `roles`가 없거나 틀린 2xx 응답은 빈 역할 집합(`malformed`)이다. 조회 자체가 실패하면(401은 BFF·proxy가 로그인으로
- * 보내고, 그 밖의 실패는 셸을 깨지 않게) 형식 오류로 보지 않고 역할 없음으로 둔다. 역할 판단은 백엔드가 다시 하므로
- * 화면 표시·편집 가능 여부에만 쓴다.
+ * `roles`가 없거나 틀린 2xx 응답은 빈 역할 집합(`malformed`)이다.
+ * - 이미 받은 응답이 있으면 다시 받다 실패해도(react-query는 직전 `data`를 남긴다) 그 역할을 유지한다 — 일시 장애로
+ *   확인된 권한이 사라지지 않게 한다.
+ * - 한 번도 받지 못하고 실패하면 역할 없음이고 `unavailable`이다(셸은 다시 시도 안내를 보인다). 형식 오류 지표로는
+ *   세지 않는다.
+ * 역할 판단은 백엔드가 다시 하므로 화면 표시·편집 가능 여부에만 쓴다.
  */
 export function useAdminIdentity(): AdminSessionIdentity {
   const query = useQuery<unknown>({
@@ -37,10 +42,12 @@ export function useAdminIdentity(): AdminSessionIdentity {
     staleTime: 60_000,
     retry: false,
   });
-  const roles = useAdminRoles(query.data, { pending: query.isPending || query.isError });
+  const unavailable = query.isError && query.data === undefined;
+  const roles = useAdminRoles(query.data, { pending: query.isPending || unavailable });
   return {
     actor: actorOf(query.data),
     roles,
+    unavailable,
     refetch: () => void query.refetch(),
     isFetching: query.isFetching,
   };

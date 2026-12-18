@@ -80,13 +80,14 @@ SQL 원문은 반환하지 않는다. n150에서 비가용인 `pg_stat_statement
 1. **비밀**: n150 root `.env`(`/opt/kor-travel-docker-manager/.env`)에 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`(`openssl rand -base64 48`, 값 비출력, admin proxy 비밀과 다른 값)과 `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`. 비워 두면 live만 꺼진다. provider 키 저장 암호화 key `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`(Fernet, 값 비출력 생성)도 이 root `.env`가 정본이다 — Manager compose의 필수 값(`${…:?}`)이라 없으면 compose 해석이 멈춘다.
 2. **Manager 설치**: n150과 odroid에 같은 병합 리비전을 설치하고 확인한다. n150에서 실행 → `ktdctl targets validate` → `sudo ktdctl ops-monitor provision --dry-run` → `provision` → `verify`. 0036 이후 API는 `kor_travel_concierge_runtime`으로 접속하고 소유자 `kor_travel_concierge_app`은 마이그레이션에 사용한다.
 3. **이미지**: 병합 commit `git archive`로 API(`--target api`)·code server(`--target dagster`)·UI 빌드. code server 사용자로 `import ktc.dagster.definitions, kortravelcommon.ops.events` 확인.
-4. **drain**: concierge API·MCP·code server의 진행 중 작업이 없게 한다.
+4. **drain·중지**: concierge API·MCP·code server의 진행 중 작업이 없게 한 뒤, **0040을 포함하는 배포는 옛 API·MCP·code server를 멈춘다**(migration부터 새 이미지 활성화까지 옛 이미지가 돌지 않게). 옛 앱은 provider 키를 평문으로 읽고 써서, 0040 뒤에는 암호문을 provider 키로 보내거나(호출 실패) 평문 쓰기가 CHECK에 걸려 공용 PostgreSQL 오류 로그(`Failing row contains …`)에 평문이 남는다. 같은 구간에 옛 앱은 `gemini_rate_state`, 새 앱은 `llm_rate_state`로 Gemini 입장을 따로 센다(겹치면 잠깐 한도가 두 배).
 5. **migration**: one-shot, 작업 디렉터리 `/app`, `python -m alembic -c /app/alembic.ini upgrade head`(0032 → 0033 → 0034 → 0035, 0036 이후(0036~0040)는 아래 두 역할 인수를 모두 지정한다. 각각 `lock_timeout` 5초 — 실패하면 drain 확인 후 재실행). 0040은 평문 provider 키 행이 있으면 `KTC_CREDENTIAL_ENCRYPTION_KEY`가 있어야 한다. 운영 정본은 Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나이고, Manager compose가 API·MCP·code server의 `KTC_CREDENTIAL_ENCRYPTION_KEY`로 넘긴다(concierge `.env`의 같은 이름을 덮는다 — concierge `.env`에는 두지 않는다). one-shot은 `docker compose run … kor-travel-concierge-api`로 돌려 같은 값을 받는다. 없으면 아무것도 바꾸지 않고 실패한다.
 6. **재생성**: Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_{API,MCP,DAGSTER,UI}_IMAGE` 갱신 → `sudo ktdctl compose-boundary activate-concierge --confirm`.
 7. **확인**: 로그인 POST 200 + `Set-Cookie`(AGENTS DO NOT 10), API `/health` 응답 헤더 `X-Request-ID`, `ops_console.ops_request_log`·`ops_call_log`에 행(유지보수 run 뒤 `run_id` 채움), `ops_event`에 `dagster.run`·`x.concierge.crawl_run`, `ops_event_pending` 0, `pg_stat_activity`에 `dagster-run:%`(run 중), API 로그에 `Dagster 조회 실패` 반복 없음, 관리자 화면 배지 `live`, 작업 시작 시 목록 즉시 갱신, 다른 Origin으로 ticket route 403, 같은 ticket 재사용 4401, `ktc_ops_telemetry_records_total{outcome="dropped"}` 증가 없음.
    Playwright의 `E2E_BASE_URL`은 실시간 티켓 허용 목록과 같은 공개 HTTPS UI origin을 사용한다.
 8. 소유자: OPNsense HAProxy concierge API backend의 WS upgrade 허용·`timeout tunnel` ≥ 60초.
-9. **되돌리기**: 이전 이미지 태그 → `activate-concierge`. 필요하면 `alembic downgrade 20261212_0032`(trigger·`ops_console` 스키마 제거 — 관측 데이터만). env만 비우면 live만 꺼진다.
+9. **되돌리기**: 0040 이후로 되돌릴 때는 **먼저** 새 앱을 멈추고 같은 key로 `alembic downgrade 20261218_0039`(암호문 → 평문, CHECK·hint 제거)를 돌린 뒤 이전 이미지 태그 → `activate-concierge`(옛 이미지는 평문을 읽는다). 더 내려야 하면 `alembic downgrade 20261212_0032`(trigger·`ops_console` 스키마 제거 — 관측 데이터만; 0038 downgrade는 운영자 확정 행이 있으면 55000으로 거절한다). env만 비우면 live만 꺼진다.
+10. **key 분실 복구**: 저장한 provider 키를 지금 key 목록으로 풀 수 없으면 설정 화면은 "읽을 수 없음"으로 잠그고 `ktcctl rotate-provider-keys`도 아무것도 바꾸지 않고 실패한다. `ktcctl clear-provider-key <이름>`(key 불필요)으로 그 키를 지우고 화면에서 다시 저장한다.
 
 ## DB 역할 전환
 

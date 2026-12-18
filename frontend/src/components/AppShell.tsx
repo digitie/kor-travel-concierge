@@ -46,6 +46,8 @@ const SETTINGS: NavItem = { href: "/settings", label: "설정", icon: SettingsIc
 const API_CHECK: NavItem = { href: "/api-test", label: "API 점검", icon: PlugIcon };
 const STATUS: NavItem = { href: "/status", label: "상태", icon: ActivityIcon };
 const HOME_AREA = "개요";
+/** identity 응답을 기다리는 동안의 표시(역할이 아니다 — 권한 판단에는 쓰지 않는다). */
+const ROLES_PENDING = { key: "pending", label: "확인 중" } as const;
 const PIPELINE_LABEL = "수집 파이프라인";
 
 function menuItem(item: NavItem) {
@@ -82,7 +84,10 @@ function MenuLink(props: AppMenuLinkProps) {
 function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { logout: () => Promise<void> }) {
   const identity = useAdminIdentity();
   // 응답을 기다리는 동안 관리자 역할을 미리 보이지 않는다(Common AC-17). 실제 권한 판단은 백엔드가 한다.
-  const { roles } = identity;
+  const { roles, unavailable } = identity;
+  // 응답 대기 중에는 "권한 없음" 대신 "확인 중"을, 받지 못했으면 "권한 확인 불가"를 보인다.
+  const shownRoles = roles.status !== "pending" ? adminIdentityRoles(roles) : unavailable ? [] : [ROLES_PENDING];
+  const shownStatus = unavailable ? "malformed" : roles.status === "pending" ? undefined : roles.status;
   return (
     <div className={cn("flex flex-col gap-2", collapsed ? "items-center" : "p-2")}>
       {/* 작업 큐 observer는 rail에 하나만 둔다. drawer는 기존 메뉴로 작업 화면에 접근한다. */}
@@ -91,8 +96,8 @@ function ShellFooter({ collapsed, inDrawer, logout }: AdminShellSlotState & { lo
       {!collapsed ? <OpsLiveIndicator className="px-1 text-kt-text-secondary" /> : null}
       <AdminIdentity
         name={identity.actor}
-        roles={adminIdentityRoles(roles)}
-        rolesStatus={roles.status === "pending" ? undefined : roles.status}
+        roles={shownRoles}
+        rolesStatus={shownStatus}
         collapsed={collapsed}
         testId="concierge-admin-identity"
       />
@@ -205,7 +210,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Toast.Provider label="알림">
         {/* identity 응답의 역할 형식이 틀리면 셸은 두고 본문 위에 안내한다(Common AC-17). */}
         <AdminRolesNotice
-          status={identity.roles.status}
+          status={identity.unavailable ? "malformed" : identity.roles.status}
           onRetry={identity.refetch}
           retrying={identity.isFetching}
           testId="concierge-admin-roles-notice"

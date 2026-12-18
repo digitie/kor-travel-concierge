@@ -5,6 +5,8 @@
 - 메뉴: `opsMenuGroups({ extensionsLabel: "수집 도구" })` — 지금은 앱 전용 링크가 없어 그룹이 그려지지 않는다.
 - `failure_cause`·`sync_freshness`(1.8.1)는 채택하지 않았다: `_provider_error_kind`는 `CauseLabeler`로 옮기면 지표 label 값(auth·rate_limit·provider·unexpected)이 바뀌어 같지 않고, `classify_error`는 저장 문구 판정이며, concierge에는 데이터셋 신선도 판정이 없다(Common consumers §14도 MAY).
 - 암호화 key 정본: 운영은 Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나다(Manager #726, 필수 `${…:?}`). Manager compose가 API·MCP·Dagster code server에 `KTC_CREDENTIAL_ENCRYPTION_KEY`로 넘겨 concierge `.env`의 같은 이름을 덮고, alembic one-shot은 API 서비스로 `docker compose run`해 같은 값을 받는다. 위 기록의 "concierge `.env`에 넣는다"는 이 줄로 고친다. `.env.example`·운영 콘솔 채택 안내도 맞췄다.
+- 리뷰 반영: identity를 다시 받다 실패해도 확인된 역할을 유지하고, 처음부터 못 받으면 "권한 확인 불가"·다시 시도 안내(대기 중 하단은 "확인 중"). LLM 런타임·장소 검색은 쓰지 않는 provider 키 하나를 못 읽어도 나머지를 막지 않는다(그 키는 빈 값, `.env` 대체 없음). `ktcctl clear-provider-key <이름>`(key 분실 복구), alembic 엔진 `hide_parameters`, Dagster 정의 적재 때 key 형식 검사, proxy는 세션 설정 누락이면 화면 요청을 로그인으로 보냄, 상태 화면 RustFS 판정은 필드 단위로 지표를 보충. 운영 안내에 "0040 배포는 옛 API·MCP·code server를 멈춘 뒤 migration → 새 이미지", 되돌리기는 "같은 key로 0039까지 downgrade 먼저"를 적었다.
+- 범위 밖(후속): `LlmRuntime.from_settings`를 쓰는 경로(category_suggestion·keyword_expansion 등)는 원래부터 DB 저장 키를 보지 않고 `.env` 키를 쓴다. Fernet 암호문이 행 키에 묶이지 않는다(provider 간 암호문 바꿔치기는 runtime 역할 UPDATE 권한이 있어야 가능).
 - 검증(로컬, Linux 컨테이너): backend pytest 1270 passed·8 skipped, 프런트 check:dependencies·lint·doctor·type-check·vitest 53파일 558건·build·키 내장 검사·common-ui Playwright 46건(+검수→결과 이동 회귀 1건) 통과. 기본 Playwright config(ktc.spec, 실제 백엔드)는 로그인 helper가 로그인 화면의 'Admin UI' 문구를 기다리는 drift로 main에서도 깨져 있다(CI 밖, 이 PR과 무관).
 ## 2026-12-18 — Common py 1.8.0·ui 1.6.0 재고정, provider 키 저장 시 암호화(0040)
 

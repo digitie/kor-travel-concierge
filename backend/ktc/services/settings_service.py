@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from kortravelcommon.secrets import (
+    SECRET_DECRYPT_FAILED,
     SECRET_KEY_MISSING,
     SecretCipher,
     SecretDecryptError,
@@ -34,6 +35,7 @@ from ktc.core.config import (
     LLM_ENGINE_OPTIONS,
     Settings,
     get_settings,
+    is_deepseek_model,
 )
 from ktc.etl.llm_client import LlmRuntime
 from ktc.models import SystemSetting
@@ -168,6 +170,21 @@ async def set_many(session: AsyncSession, values: dict[str, str]) -> list[str]:
     return [row.key for row in rows]
 
 
+async def clear_secret(session: AsyncSession, name: str) -> bool:
+    """저장한 provider 키 하나를 지운다(빈 값·힌트 없음). key가 없어도 된다 — 읽을 수 없게 된 값(key 분실·다른 key)을
+    지워 `.env` 값이나 새 입력으로 돌아가는 복구 경로다. 지운 행이 있었으면 True. 값은 다루지 않는다.
+    """
+    if name not in SECRET_ENV_ATTRS:
+        raise ValueError(f"알 수 없는 시크릿 키: {name}")
+    row = await session.get(SystemSetting, name, with_for_update=True)
+    if row is None or (not row.value and row.hint is None):
+        return False
+    row.value = ""
+    row.hint = None
+    await session.commit()
+    return True
+
+
 async def rotate_secrets(session: AsyncSession) -> list[str]:
     """저장한 provider 키를 첫 key로 다시 암호화하고 바꾼 키 이름을 돌려준다(AC-16 key 교체 3단계).
 
@@ -272,13 +289,43 @@ async def get_deepseek_api_key(session: AsyncSession) -> str:
     return await get_secret(session, "deepseek_api_key")
 
 
+def secret_error_code(exc: SecretKeyMissing | SecretDecryptError) -> str:
+    """읽기 실패의 공용 코드(`SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`). 값·암호문은 싣지 않는다."""
+    return SECRET_KEY_MISSING if isinstance(exc, SecretKeyMissing) else SECRET_DECRYPT_FAILED
+
+
+async def try_get_secret(session: AsyncSession, name: str) -> tuple[str, SecretKeyMissing | SecretDecryptError | None]:
+    """`get_secret`과 같되, 저장 값을 읽지 못하면 예외를 던지지 않고 `("", 오류)`를 돌려준다.
+
+    provider 여러 개를 한 번에 준비하는 경로(LLM 런타임, 장소 검색)에서 키 하나를 못 읽어도 나머지 provider는
+    그대로 쓰게 한다. 못 읽은 provider는 `.env` 키로 대체하지 않는다(AC-16) — 빈 값과 오류만 넘긴다.
+    """
+    try:
+        return await get_secret(session, name), None
+    except (SecretKeyMissing, SecretDecryptError) as exc:
+        return "", exc
+
+
 async def get_llm_runtime(session: AsyncSession) -> LlmRuntime:
-    """선택된 엔진 + provider별 키 + 사전 프롬프트를 한 번에 묶어 반환한다."""
+    """선택된 엔진 + provider별 키 + 사전 프롬프트를 한 번에 묶어 반환한다.
+
+    선택한 엔진의 provider 키를 읽지 못하면 실패한다(`SecretKeyMissing`·`SecretDecryptError`). 다른 provider 키를
+    읽지 못하면 그 키만 빈 값으로 두고 진행한다 — 쓰지 않는 provider의 키 하나 때문에 모든 LLM 호출이 막히지 않게
+    한다(멀티모달처럼 Gemini가 꼭 필요한 경로는 빈 키로 "키 없음" 실패가 된다). `.env`로는 대체하지 않는다(AC-16).
+    """
     settings = get_settings()
+    model = await get_gemini_engine_version(session)
+    selected = "deepseek_api_key" if is_deepseek_model(model) else "gemini_api_key"
+    keys: dict[str, str] = {}
+    for name in ("gemini_api_key", "deepseek_api_key"):
+        if name == selected:
+            keys[name] = await get_secret(session, name)
+        else:
+            keys[name], _error = await try_get_secret(session, name)
     return LlmRuntime(
-        model=await get_gemini_engine_version(session),
-        gemini_api_key=await get_secret(session, "gemini_api_key"),
-        deepseek_api_key=await get_secret(session, "deepseek_api_key"),
+        model=model,
+        gemini_api_key=keys["gemini_api_key"],
+        deepseek_api_key=keys["deepseek_api_key"],
         deepseek_base_url=settings.DEEPSEEK_BASE_URL,
         preprompt=await get_ai_preprompt(session),
     )

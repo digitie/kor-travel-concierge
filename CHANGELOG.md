@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다. `ktcctl rotate-provider-keys`로 key를 교체한다.
+- Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다. `ktcctl rotate-provider-keys`로 key를 교체한다. 읽을 수 없게 된 키는 `ktcctl clear-provider-key <이름>`으로 지운다.
 - Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.
 - Removed: 옛 APScheduler 실행기(`ktcctl scheduler`, compose `scheduler` 서비스, `scheduler/`)를 지웠다. 작업 실행은 Dagster 하나다.
 - Changed: 호출 로그·재시도·provider 실패 판정·LLM 입장 제한·프로세스 슬롯·감시자·지역 판정·문서 조각 검사를 Common 구현으로 바꿨다. LLM 입장 카운터 표가 `llm_rate_state`로 바뀐다(migration 0039).

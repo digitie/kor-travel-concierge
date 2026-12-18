@@ -76,7 +76,8 @@ export function SettingsPanel() {
   });
   const identity = useAdminIdentity();
   // 설정·키 쓰기는 admin 역할만 한다. 역할을 아직 모르면 편집을 열지 않는다(백엔드가 다시 거부한다).
-  const canEdit = hasAdminRole(identity.roles, "admin");
+  // 대기 중(`pending`)은 파서 결과가 아니라 권한 없음이다 — `hasAdminRole`에 넘기지 않는다(넘기면 Common이 경고한다).
+  const canEdit = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
   const settings = settingsQuery.data;
 
   if (settingsQuery.isLoading) {

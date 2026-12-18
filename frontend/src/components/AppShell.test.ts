@@ -28,7 +28,7 @@ vi.mock("@/lib/admin-identity", async () => {
   const { parseAdminIdentity } = await import("@kor-travel/ui/admin-identity");
   return {
     useAdminIdentity: () => ({
-      actor: "ops-admin", roles: parseAdminIdentity(identity.body), refetch: identity.refetch, isFetching: false,
+      actor: "ops-admin", roles: parseAdminIdentity(identity.body), unavailable: false, refetch: identity.refetch, isFetching: false,
     }),
   };
 });
