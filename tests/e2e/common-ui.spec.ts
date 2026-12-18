@@ -431,6 +431,23 @@ test("identity 응답에 roles가 없으면 셸·로그아웃은 두고 권한 �
   await context.close();
 });
 
+test("검수에서 결과로 메뉴 이동하면 장소 목록이 로딩 중에 멈추지 않는다", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const calls = await mockApi(page);
+  await login(page, "/review");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/검수/);
+  await page.getByRole("navigation").getByRole("link", { name: "결과", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText("키 없는 지도 검증 장소 1").first()).toBeVisible();
+  await expect(page.getByText("로딩 중", { exact: true })).toHaveCount(0);
+  expect(calls.filter(call => call === "GET /api/v1/destinations").length).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 type ButtonStyle = {
   border: string; shadow: string; outlineStyle: string; outlineWidth: string;
   outlineOffset: string; outlineColor: string; focusColor: string; focusVisible: boolean;

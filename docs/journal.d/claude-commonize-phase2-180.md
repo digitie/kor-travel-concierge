@@ -1,3 +1,11 @@
+## 2026-12-18 — Common py 1.8.1·ui 1.6.1 정식 고정, 역할 응답 fail-closed, 암호화 key 정본 정리
+
+- 고정: Python `kor-travel-common[…,secrets]` @ `ca529b5`(`py-v1.8.1`), 프런트 ui·tokens·toast 1.6.1 릴리스 제작본(`update_frontend_artifacts.py`를 카탈로그 `1614759` 사본으로 실행, SHA256SUMS·SRI 대조). 정책 CI(프런트 guard·psycopg·문서 조각)도 `1614759`. `secrets` extra가 `cryptography<51`로 풀려 직접 선언을 지우고 extra로 되돌렸다(backend·Dagster). vworld-map은 1.1.0 그대로.
+- 역할(Common AC-17): `/admin/me` 본문을 해석하지 않고 `useAdminRoles`로 읽는다. 대기 중 관리자 미리 표시(`[ADMIN_ROLE]`)를 걷어냈고, `roles`가 없거나 틀리면 셸·로그아웃은 두고 본문 위 `AdminRolesNotice`(다시 시도)와 하단 "권한 확인 불가"를 보인다. 설정 `canEdit`은 `hasAdminRole(roles, "admin")`. 조회 실패(401·5xx)는 형식 오류로 보지 않고 역할 없음이다. 단위 시험 2건과 mocked e2e 1건(roles 없는 응답)을 더했다.
+- 메뉴: `opsMenuGroups({ extensionsLabel: "수집 도구" })` — 지금은 앱 전용 링크가 없어 그룹이 그려지지 않는다.
+- `failure_cause`·`sync_freshness`(1.8.1)는 채택하지 않았다: `_provider_error_kind`는 `CauseLabeler`로 옮기면 지표 label 값(auth·rate_limit·provider·unexpected)이 바뀌어 같지 않고, `classify_error`는 저장 문구 판정이며, concierge에는 데이터셋 신선도 판정이 없다(Common consumers §14도 MAY).
+- 암호화 key 정본: 운영은 Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나다(Manager #726, 필수 `${…:?}`). Manager compose가 API·MCP·Dagster code server에 `KTC_CREDENTIAL_ENCRYPTION_KEY`로 넘겨 concierge `.env`의 같은 이름을 덮고, alembic one-shot은 API 서비스로 `docker compose run`해 같은 값을 받는다. 위 기록의 "concierge `.env`에 넣는다"는 이 줄로 고친다. `.env.example`·운영 콘솔 채택 안내도 맞췄다.
+- 검증(로컬, Linux 컨테이너): backend pytest 1270 passed·8 skipped, 프런트 check:dependencies·lint·doctor·type-check·vitest 53파일 558건·build·키 내장 검사·common-ui Playwright 46건(+검수→결과 이동 회귀 1건) 통과. 기본 Playwright config(ktc.spec, 실제 백엔드)는 로그인 helper가 로그인 화면의 'Admin UI' 문구를 기다리는 drift로 main에서도 깨져 있다(CI 밖, 이 PR과 무관).
 ## 2026-12-18 — Common py 1.8.0·ui 1.6.0 재고정, provider 키 저장 시 암호화(0040)
 
 - 고정: Python Common을 main `06e972e`(#257 머지, 버전 1.8.0)로, 프런트 tokens·ui·toast를 1.6.0(#257 head `7a6c193`을 Linux 컨테이너에서 `npm pack`한 임시 tgz), `vworld-map-web`·`core`를 1.1.0 릴리스 자산으로 올렸다. 릴리스 태그·카탈로그가 나오면 릴리스 자산으로 바꾼다.
