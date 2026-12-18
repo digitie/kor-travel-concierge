@@ -25,8 +25,6 @@ python-vworld-api @ https://github.com/digitie/python-vworld-api/archive/3b174ab
 # Kakao·Naver·Google 장소 검색/지오코딩 HTTP·파싱. digitie/python-places-api#1 머지된 main 커밋.
 python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c
 
-# 관리 화면에서 쓴 provider 키의 저장 시 암호화(`kortravelcommon.secrets`, Fernet). Common `secrets` extra는
-# py 1.8.0에서 `cryptography<48`로 묶여 공용 정책 정확 버전(50.0.2)과 충돌하므로 extra 대신 직접 선언한다.
-cryptography>=44
-# 공용 HTTP·운영 콘솔(ops)만 설치해 API/MCP에 Dagster를 적재하지 않는다.
-kor-travel-common[http,ops,pg] @ git+https://github.com/digitie/kor-travel-common.git@06e972e5e481a891bf3e7450c5125e0b36160d57#subdirectory=packages/py/kor-travel-common
+# 공용 HTTP·운영 콘솔(ops)·provider 키 저장 시 암호화(secrets, `cryptography<51`)만 설치해 API/MCP에 Dagster를
+# 적재하지 않는다. cryptography 정확 버전은 application-constraints.txt(공용 정책 50.0.2)가 고정한다.
+kor-travel-common[http,ops,pg,secrets] @ git+https://github.com/digitie/kor-travel-common.git@ca529b50ebd9927924f54f7bb13b8f7bb27dd29f#subdirectory=packages/py/kor-travel-common

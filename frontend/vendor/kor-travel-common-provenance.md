@@ -1,3 +1,15 @@
+# Common 1.6.1 프런트 · Python 1.8.1 · vworld-map 1.1.0
+
+- 프런트 제작 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f(#263 머지 = `py-v1.8.1`), GitHub 릴리스 `ui-v1.6.1`·`tokens-v1.6.1`·`toast-v1.6.1`. 카탈로그 및 프런트·psycopg·문서 조각 CI 정책 16147592bdc30fef2ced74b69162579edeb1498e(#264, `ops-console-ui-1.6.1-main-ca529b50ebd9`).
+- 제작본 `SHA256SUMS`·`SRI`를 `update_frontend_artifacts.py`(카탈로그 커밋 사본)로 카탈로그와 대조해 반영했다. 원장 상태 라벨 CANDIDATE_NOT_RELEASED는 카탈로그 정본 그대로다.
+- kor-travel-tokens-1.6.1.tgz sha512-fLKL0W3rSW4kTvR9L24q18hhpx2/F5/lRGlVWF1m60og3zDZ3XZcI37OvEyhv7bRyvHqGG5PwImUSqsIEmhBeQ==
+- kor-travel-ui-1.6.1.tgz sha512-Y5TdF8N4Y06DjpNY/fkQl+sDTd6FHrKAGRwBSlGgheWIXo9nDtSj6O1QIIhBiWHOzhM5kbq8GXjILMDzrhRzlA==
+- kor-travel-toast-1.6.1.tgz sha512-6CGgMB9L7zPcyVECGWy1fE8jTNIqOAiFHxf+FtMrJoQeslLi0FqN8crmPUu4by6kLSHdP7xVA40oPcbiuEN4qQ==
+- vworld-map-web·core 1.1.0: maplibre-vworld-react 34b6b8be 릴리스 자산(`vworld-map-web@1.1.0`) 그대로. integrity는 카탈로그와 같다.
+- Python 1.8.1 · 제작 커밋 ca529b5(패키지 트리 62f83c73d82c98de6a1453849ccbd615bc905471). `secrets` extra가 `cryptography<51`로 풀려 extra로 되돌렸다(정확 버전 50.0.2는 application-constraints).
+
+## 이전 적용 기록
+
 # Common 1.6.0 프런트 · Python 1.8.0 · vworld-map 1.1.0
 
 - 프런트 제작 커밋 06e972e5e481a891bf3e7450c5125e0b36160d57(#257 머지), 제작 실행 50218641088(`common-release-packs-06e972e…` artifact). 카탈로그 PR #258(`ops-console-ui-1.6.0-main-06e972e5e481`)과 SRI가 같다. 릴리스 태그(`ui-v1.6.0`·`tokens-v1.6.0`·`toast-v1.6.0`·`py-v1.8.0`)는 #258 머지 뒤 이 제작 커밋에 붙는다.
