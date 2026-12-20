@@ -120,6 +120,37 @@ tests:
         alertname: KorTravelConciergeApi5xxPresent
         exp_alerts: []
 
+  # 첫 DB 갱신이 계속 실패하지만 API 수집은 정상이다. 첫 성공 즉시 해제한다.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-concierge-api",instance="api"}'
+        values: '1x9'
+      - series: 'ktc_crawl_run_metrics_refresh_success{job="kor-travel-concierge-api",instance="api"}'
+        values: '0x5 1x3'
+      - series: 'ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api",instance="api"}'
+        values: '0x5 360x3'
+      # 다른 인스턴스의 수집 성공으로 중단된 대상까지 경고하지 않는다.
+      - series: 'up{job="kor-travel-concierge-api",instance="offline"}'
+        values: '0x9'
+      - series: 'ktc_crawl_run_metrics_refresh_success{job="kor-travel-concierge-api",instance="offline"}'
+        values: '0x9'
+      - series: 'ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api",instance="offline"}'
+        values: '0x9'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kor-travel-concierge-api, instance: api}
+            exp_annotations:
+              summary: "Concierge crawl run metrics have not refreshed"
+              description: "No successful database refresh for at least 5 minutes. Crawl run and provider key status may be unavailable or stale. Check database access and the refresh loop."
+      - eval_time: 6m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts: []
+
   # 기본값 0 제외, 성공 후 5분 초과부터 다시 5분 대기.
   - interval: 1m
     input_series:
@@ -141,7 +172,7 @@ tests:
           - exp_labels: {severity: warning, job: kor-travel-concierge-api}
             exp_annotations:
               summary: "Concierge crawl run metrics have not refreshed"
-              description: "The API has not refreshed ktc_crawl_runs from the database for over 5 minutes (database unreachable or refresh loop stuck). 5xx responses, if any, are reported by KorTravelConciergeApi5xxRatio."
+              description: "No successful database refresh for at least 5 minutes. Crawl run and provider key status may be unavailable or stale. Check database access and the refresh loop."
 
   # running 시계열이 없으면 0으로 보고 작업 재개 시 해제.
   - interval: 1m

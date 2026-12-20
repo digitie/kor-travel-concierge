@@ -40,18 +40,23 @@ groups:
           summary: "Concierge API has been returning server errors"
           description: "5xx responses have been observed for at least 10 minutes."
 
-      # 작업 DB 지표 갱신 정지(API→DB 연결 문제의 대리 신호). 시각 gauge 기본값 0은 갱신 꺼짐이라 제외한다(PA-19).
+      # 작업 DB 지표 갱신 정지(API→DB 연결 문제의 대리 신호). 첫 성공 전에는 시각 0의 나이 대신 수집 성공과 갱신 실패를 함께 본다(PA-19).
       - alert: KorTravelConciergeRunMetricsStale
         expr: |
-          (time() - ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 300)
-          and
-          (ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 0)
+          (
+            time() - ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 300
+            and ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 0
+          ) or (
+            up{job="kor-travel-concierge-api"} == 1
+            and ktc_crawl_run_metrics_refresh_success{job="kor-travel-concierge-api"} == 0
+            and ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} == 0
+          )
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Concierge crawl run metrics have not refreshed"
-          description: "The API has not refreshed ktc_crawl_runs from the database for over 5 minutes (database unreachable or refresh loop stuck). 5xx responses, if any, are reported by KorTravelConciergeApi5xxRatio."
+          description: "No successful database refresh for at least 5 minutes. Crawl run and provider key status may be unavailable or stale. Check database access and the refresh loop."
 
       # 대기열 정체: pending은 있는데 running이 30분째 없다. ktc_crawl_runs는 비어 있는 state series를 쓰지 않으므로
       # `sum(...) == 0`은 빈 벡터라 영원히 울리지 않는다 — `or vector(0)`(PA-21). run 실패는 Telegram이 본다(PA-10).
