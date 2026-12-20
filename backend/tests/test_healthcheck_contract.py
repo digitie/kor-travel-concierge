@@ -66,7 +66,7 @@ def test_forking_project_containers_run_under_init(name):
 
 def test_runtime_image_installs_curl_for_the_health_probe():
     dockerfile = (ROOT / "Dockerfile.python").read_text(encoding="utf-8")
-    start = re.search(r"^FROM python:[0-9.]+-slim AS runtime$", dockerfile, re.M)
+    start = re.search(r"^FROM python:[0-9.]+-slim-trixie@sha256:[0-9a-f]{64} AS runtime$", dockerfile, re.M)
     assert start is not None
     runtime = dockerfile[start.start():dockerfile.index("FROM runtime AS dagster")]
     install = re.search(r"apt-get install -y --no-install-recommends(.*?)&& rm -rf /var/lib/apt/lists/\*", runtime, re.S)
