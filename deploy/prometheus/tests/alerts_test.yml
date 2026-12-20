@@ -1,0 +1,220 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+evaluation_interval: 1m
+
+tests:
+  # 호스트 장애 때는 개별 경보를 억제한다.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-concierge-api",host="n150"}'
+        values: '0x15'
+      - series: 'up{job="kor-travel-node-exporter",host="n150"}'
+        values: '1x6 0x8'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelConciergeScrapeDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelConciergeScrapeDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: kor-travel-concierge-api, host: n150}
+            exp_annotations:
+              summary: "Concierge API metrics scrape target is down"
+              description: "kor-travel-concierge-api on n150 has not been scraped for 5 minutes (API down, network, or metrics access refused)."
+      - eval_time: 8m
+        alertname: KorTravelConciergeScrapeDown
+        exp_alerts: []
+
+  # 분당 10건 중 1건 실패. 두 경보의 대기 시간을 확인한다.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="503"}'
+        values: '0+1x25'
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="200"}'
+        values: '0+9x25'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Concierge API is returning many server errors"
+              description: "More than 5% of non-health requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes."
+      - eval_time: 9m
+        alertname: KorTravelConciergeApi5xxPresent
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: KorTravelConciergeApi5xxPresent
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Concierge API has been returning server errors"
+              description: "5xx responses have been observed for at least 10 minutes."
+
+  # 오류율 5% 경계
+  - interval: 1m
+    input_series:
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="500"}'
+        values: '0+1x30'
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="200"}'
+        values: '0+19x30'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts: []
+
+  # 초당 0.05건 경계
+  - interval: 1m
+    input_series:
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="500"}'
+        values: '0+1x30'
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="200"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts: []
+
+  # 오류 건수 하한 미달
+  - interval: 1m
+    input_series:
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="500"}'
+        values: '0+0.4x30'
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="200"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts: []
+
+  # 두 건 모두 실패해도 단발성 오류는 호출하지 않는다.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="500"}'
+        values: '0x5 2x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: KorTravelConciergeApi5xxPresent
+        exp_alerts: []
+
+  # 상태 확인과 자체 수집은 제외한다.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/health",status="500"}'
+        values: '0+10x20'
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/readyz",status="500"}'
+        values: '0+10x20'
+      - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/metrics",status="500"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: KorTravelConciergeApi5xxRatio
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: KorTravelConciergeApi5xxPresent
+        exp_alerts: []
+
+  # 기본값 0 제외, 성공 후 5분 초과부터 다시 5분 대기.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"}'
+        values: '0x12 780x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts: []
+      - eval_time: 23m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: KorTravelConciergeRunMetricsStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kor-travel-concierge-api}
+            exp_annotations:
+              summary: "Concierge crawl run metrics have not refreshed"
+              description: "The API has not refreshed ktc_crawl_runs from the database for over 5 minutes (database unreachable or refresh loop stuck). 5xx responses, if any, are reported by KorTravelConciergeApi5xxRatio."
+
+  # running 시계열이 없으면 0으로 보고 작업 재개 시 해제.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_crawl_runs{job="kor-travel-concierge-api",state="pending"}'
+        values: '1x42'
+      - series: 'ktc_crawl_runs{job="kor-travel-concierge-api",state="running"}'
+        values: '_x32 1x10'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: KorTravelConciergeQueueStuck
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: KorTravelConciergeQueueStuck
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Concierge has pending crawl runs but none running"
+              description: "Pending crawl runs exist and no run has been claimed for 30 minutes (claim path stopped). The gauge counts every pending row with no age filter, so an old stuck row also fires this."
+      - eval_time: 35m
+        alertname: KorTravelConciergeQueueStuck
+        exp_alerts: []
+
+  # 오류 발생과 복구 뒤 15분 유지.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_secret_unreadable{job="kor-travel-concierge-api",code="SECRET_KEY_MISSING"}'
+        values: '0x2 1x7 0x19'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts:
+          - exp_labels: {severity: critical, code: SECRET_KEY_MISSING}
+            exp_annotations:
+              summary: "Concierge cannot read a stored provider secret"
+              description: "Stored secrets are unreadable with code SECRET_KEY_MISSING (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+      - eval_time: 25m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts:
+          - exp_labels: {severity: critical, code: SECRET_KEY_MISSING}
+            exp_annotations:
+              summary: "Concierge cannot read a stored provider secret"
+              description: "Stored secrets are unreadable with code SECRET_KEY_MISSING (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+      - eval_time: 26m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts: []
+
+  # 오류 발생과 복구 뒤 15분 유지.
+  - interval: 1m
+    input_series:
+      - series: 'ktc_secret_unreadable{job="kor-travel-concierge-api",code="SECRET_DECRYPT_FAILED"}'
+        values: '0x2 1x7 0x19'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts:
+          - exp_labels: {severity: critical, code: SECRET_DECRYPT_FAILED}
+            exp_annotations:
+              summary: "Concierge cannot read a stored provider secret"
+              description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+      - eval_time: 25m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts:
+          - exp_labels: {severity: critical, code: SECRET_DECRYPT_FAILED}
+            exp_annotations:
+              summary: "Concierge cannot read a stored provider secret"
+              description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+      - eval_time: 26m
+        alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts: []
