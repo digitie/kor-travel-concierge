@@ -12,7 +12,12 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from kortravelcommon.health import ProbeSuccess, bounded_probe, liveness, readiness_status_code
+from kortravelcommon.health import (
+    ProbeSuccess,
+    bounded_probe,
+    liveness,
+    readiness_status_code,
+)
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import RequestLogMiddleware
 from kortravelcommon.prometheus_http import HttpObservation, instrument_http
@@ -31,9 +36,8 @@ from ktc import telemetry
 from ktc.api import ops as ops_api
 from ktc.api import router
 from ktc.api.routes import SELECTED_HIT_ERRORS
-from ktc.core import ops_console
+from ktc.core import database, ops_console
 from ktc.core.config import get_settings
-from ktc.core import database
 from ktc.core.database import init_db
 from ktc.core.security import require_prometheus_access
 from ktc.services import settings_service
@@ -98,7 +102,9 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def collect_http_metrics(request: Request, call_next):
-        if not settings.PROMETHEUS_METRICS_ENABLED:
+        if not settings.PROMETHEUS_METRICS_ENABLED or request.scope["path"] in {
+            "/health", "/readyz", "/metrics",
+        }:
             return await call_next(request)
 
         def observe(sample: HttpObservation, response: Response | None) -> None:

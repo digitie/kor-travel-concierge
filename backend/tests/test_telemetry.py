@@ -1,12 +1,26 @@
 """Prometheus 지표 label과 오류 분류 단위 테스트."""
 
+from pathlib import Path
+
 import pytest
 from fastapi import HTTPException
+from kortravelcommon.testing.prometheus import (
+    assert_rules_metrics_exposed,
+    run_promtool_check,
+    run_promtool_test,
+)
 from starlette.requests import Request
 
 from ktc.core.config import Settings
 from ktc.core.security import require_prometheus_access
 from ktc.telemetry import classify_error, label_value, request_path
+
+RULES = Path(__file__).resolve().parents[2] / "deploy/prometheus/alerts.yml"
+
+
+def test_alert_rules_with_promtool():
+    run_promtool_check(RULES).assert_ok()
+    run_promtool_test(RULES, RULES.parent / "tests/alerts_test.yml").assert_ok()
 
 
 def _request(
@@ -83,9 +97,10 @@ async def test_prometheus_access_rejects_forwarded_peer_without_dedicated_key():
 
 @pytest.mark.asyncio
 async def test_scrape_checks_key_without_opening_a_db_session(monkeypatch):
-    from unittest.mock import Mock
+    from unittest.mock import AsyncMock, Mock
 
     from httpx import ASGITransport, AsyncClient
+    from kortravelcommon.health import ProbeSuccess
 
     from ktc.core import database
     from ktc.core.config import get_settings
@@ -99,9 +114,17 @@ async def test_scrape_checks_key_without_opening_a_db_session(monkeypatch):
     app.dependency_overrides[get_settings] = lambda: settings
     factory = Mock(side_effect=AssertionError("scrape opened a session"))
     monkeypatch.setattr(database, "async_session_factory", factory)
+    monkeypatch.setattr("main.bounded_probe", AsyncMock(return_value=ProbeSuccess(None, 1.0)))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.get("/readyz")).status_code == 200
+        assert (await client.get("/")).status_code == 200
         assert (await client.get("/metrics")).status_code == 403
         response = await client.get("/metrics", headers={"X-API-Key": "metrics-test-key"})
     assert response.status_code == 200
     assert "ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds" in response.text
     factory.assert_not_called()
+    assert_rules_metrics_exposed(RULES, response.text)
+    assert 'path="/"' in response.text
+    for path in ("/health", "/metrics", "/readyz"):
+        assert f'path="{path}"' not in response.text
