@@ -112,12 +112,13 @@ describe("Common AdminShell 이관", () => {
     const links = [...document.querySelectorAll('[data-slot="app-menu-link"]')];
     expect(links.map((node) => node.getAttribute("href"))).toEqual([
       "/", "/review", "/ops/overview", "/ops?view=dagster", "/ops?view=failures", "/ops?view=schedules",
-      "/ops/resources", "/collect", "/jobs", "/ops?view=calls", "/ops", "/settings", "/api-test", "/status",
+      "/ops/resources", "/collect", "/jobs", "/ops?view=calls", "/ops", "/status", "/settings", "/api-test", "/settings/audit", "/settings/credentials",
     ]);
     // 공용 메뉴 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 시스템)와 시스템 표준 이름.
     expect([...document.querySelectorAll('[data-slot="admin-shell-rail"] [data-slot="app-menu-group-label"]')]
-      .map(node => node.textContent)).toEqual(["검수", "수집 파이프라인", "모니터링", "시스템"]);
+      .map(node => node.textContent)).toEqual(["검수", "수집 파이프라인", "모니터링", "시스템", "보안·감사"]);
     expect(document.querySelector('[data-slot="admin-shell-rail"] a[href="/api-test"]')?.textContent).toContain("API 점검");
+    expect(document.querySelector('a[href="/status"]')?.textContent).toContain("시스템 상태");
     expect(links.filter((node) => node.getAttribute("aria-current") === "page").map((node) => node.getAttribute("href"))).toEqual(["/jobs"]);
   });
 

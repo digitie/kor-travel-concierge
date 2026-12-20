@@ -19,7 +19,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(saveStatus: number, identity: unknown = { actor: "admin", roles: ["viewer", "operator", "admin"] }) {
+async function render(saveStatus: number, identity: unknown = { actor: "admin", roles: ["viewer", "operator", "admin"] }, view?: "audit") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class {
     observe = vi.fn();
@@ -46,6 +46,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
     });
   }));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(["audit-logs"], []);
   client.setQueryData(["categories"], []);
   client.setQueryData(["public-api-keys"], []);
   client.setQueryData(["runtime-settings"], settings);
@@ -62,7 +63,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
   // AppShell처럼 공통 Toast provider와 viewport 아래에 그린다.
   await act(async () => root.render(createElement(QueryClientProvider, { client },
     createElement(Toast.Provider, { label: "알림" },
-      createElement(SettingsPanel),
+      createElement(SettingsPanel, { view }),
       createElement(Toast.Viewport, { label: "알림 ({hotkey})" }),
     ),
   )));
@@ -84,6 +85,7 @@ async function save() {
 
 it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", async () => {
   await render(200);
+  expect(document.body.textContent).toContain("관리자 비밀번호");
   const status = () => aiSection()?.querySelector('[data-slot="settings-notice"][role="status"]');
   expect(status()?.textContent).toBe("");
   await save();
@@ -101,8 +103,16 @@ it("저장에 실패하면 완료 안내 대신 오류를 보인다", async () =
 it("identity 응답에 roles가 없으면 관리자로 보지 않고 편집을 잠근다(Common AC-17)", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   await render(200, { actor: "admin" });
+  expect(document.body.textContent).not.toContain("관리자 비밀번호");
   const button = aiSection()?.querySelector<HTMLButtonElement>('[data-slot="settings-save-bar"] button');
   expect(button == null || button.disabled).toBe(true);
   expect(aiSection()?.querySelector("select, [role=combobox]")?.hasAttribute("disabled") ?? true).toBe(true);
   warn.mockRestore();
+});
+
+it("감사 화면에서는 로그인과 관리자 감사만 표시한다", async () => {
+  await render(200, undefined, "audit");
+  expect(document.body.textContent).toContain("최근 감사 로그");
+  expect(document.body.textContent).toContain("로그인 기록");
+  expect(document.querySelector('[data-section="credentials"]')).toBeNull();
 });
