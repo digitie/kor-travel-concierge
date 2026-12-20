@@ -21,17 +21,20 @@ async function render(Component: ComponentType, coarse = false) {
   vi.stubGlobal("matchMedia", () => ({
     matches: coarse, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   }));
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-    model: "default", can_edit: false,
-    models: [{ id: "default", label: "기존 엔진", available: true }],
-  })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/api/v1/settings")) return Response.json({
+      gemini_engine_version: "demo", gemini_engine_options: ["demo"],
+      gemini_engine_default: "demo", ai_preprompt: "a".repeat(4001),
+    });
+    if (url.endsWith("/api/v1/admin/public-api-keys")) return Response.json([]);
+    return Response.json({
+      model: "default", can_edit: false,
+      models: [{ id: "default", label: "기존 엔진", available: true }],
+    });
+  }));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["categories"], []);
-  client.setQueryData(["public-api-keys"], []);
-  client.setQueryData(["runtime-settings"], {
-    gemini_engine_version: "demo", gemini_engine_options: ["demo"],
-    gemini_engine_default: "demo", ai_preprompt: "a".repeat(4001),
-  });
+  if (Component === SettingsPanel) client.setQueryData(["admin-identity"], { actor: "viewer", roles: ["viewer"] });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -70,6 +73,10 @@ it("수집 대상의 감지 안내와 제출 오류를 현재 입력에 연결�
 
 it.each([false, true])("엔진 선택과 사전 프롬프트 안내를 유지한다 (터치 %s)", async coarse => {
   await render(SettingsPanel, coarse);
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.getElementById("ai-engine-select")).not.toBeNull();
+  });
   const engine = document.getElementById("ai-engine-select")!;
   expect(engine.tagName).toBe(coarse ? "SELECT" : "BUTTON");
   expect(description(engine)).toContain("기본값: demo");

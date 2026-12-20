@@ -1,8 +1,7 @@
 "use client";
 
-import { hasAdminRole } from "@kor-travel/ui/admin-identity";
-import { ApiCheckList, SettingsSection } from "@kor-travel/ui/settings";
-import { useAdminIdentity } from "@/lib/admin-identity";
+import { useSettingsSession } from "@/components/settings-session";
+import { ApiCheckSection, SettingsBoundary } from "@kor-travel/ui/settings";
 
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
@@ -124,27 +123,35 @@ const PARAM_LABELS: Record<ParamKind, string> = {
   include: "출처 포함(include)",
 };
 
-function DatabaseCheck() {
-  const { actor, roles } = useAdminIdentity();
-  if (!actor || roles.status === "pending" || !hasAdminRole(roles, "admin")) return null;
+function DatabaseCheck({ access }: { access: ReturnType<typeof useSettingsSession> }) {
+  if (!access.isAdmin) return null;
   return (
     <div className="xl:col-span-2">
-      <SettingsSection title="연결 점검">
-        <ApiCheckList
-          sessionKey={actor}
-          checks={[{ id: "database", label: "여행 데이터베이스" }]}
-          run={async (_id, signal) => {
-            const response = await fetch("/api/v1/admin/api-checks/database", { method: "POST", signal });
-            if (!response.ok) throw new Error("점검 실패");
-            return response.json();
-          }}
-        />
-      </SettingsSection>
+      <ApiCheckSection
+        sessionKey={access.sessionKey}
+        checks={[{ id: "database", label: "여행 데이터베이스" }]}
+        run={async (_id, signal) => {
+          if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
+          const response = await fetch("/api/v1/admin/api-checks/database", { method: "POST", signal });
+          if (!response.ok) throw new Error("점검 실패");
+          return response.json();
+        }}
+      />
     </div>
   );
 }
 
 export function ApiTestPanel() {
+  const access = useSettingsSession();
+  return (
+    <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
+      errorFallback={<Button type="button" variant="outline" onClick={() => void access.retry()}>권한 확인 다시 시도</Button>}>
+      <ApiRequests access={access} />
+    </SettingsBoundary>
+  );
+}
+
+function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession> }) {
   const [endpointId, setEndpointId] = useState(ENDPOINTS[0].id);
   const [params, setParams] = useState<Record<string, string>>({
     kind: "channel",
@@ -154,17 +161,20 @@ export function ApiTestPanel() {
   const path = endpoint.buildPath(params);
 
   // 테마 값 자동완성용 목록(선택 편의). 실패해도 페이지는 동작한다.
-  const themesQuery = useQuery({ queryKey: ["themes"], queryFn: listThemes });
+  const themesQuery = useQuery({ queryKey: ["themes", access.sessionKey], gcTime: 0, queryFn: listThemes });
 
   const probe = useMutation({
-    mutationFn: () => probeApi(path),
+    mutationFn: () => {
+      if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
+      return probeApi(path);
+    },
   });
 
   const externalCurl = `curl -H "X-API-Key: <발급받은_read_키>" "https://<REST-API-도메인>${path}"`;
 
   return (
     <div className="ktc-workspace grid gap-5 xl:grid-cols-[0.9fr_1.1fr]">
-      <DatabaseCheck />
+      <DatabaseCheck access={access} />
       <section className="flex flex-col gap-5 rounded-panel border border-border bg-card p-4">
         <SupplyApiHeading
           eyebrow="공급 검증"
