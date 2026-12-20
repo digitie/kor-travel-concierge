@@ -1,5 +1,9 @@
 "use client";
 
+import { hasAdminRole } from "@kor-travel/ui/admin-identity";
+import { ApiCheckList, SettingsSection } from "@kor-travel/ui/settings";
+import { useAdminIdentity } from "@/lib/admin-identity";
+
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -121,6 +125,7 @@ const PARAM_LABELS: Record<ParamKind, string> = {
 };
 
 export function ApiTestPanel() {
+  const { actor, roles } = useAdminIdentity();
   const [endpointId, setEndpointId] = useState(ENDPOINTS[0].id);
   const [params, setParams] = useState<Record<string, string>>({
     kind: "channel",
@@ -140,6 +145,21 @@ export function ApiTestPanel() {
 
   return (
     <div className="ktc-workspace grid gap-5 xl:grid-cols-[0.9fr_1.1fr]">
+      {actor && roles.status !== "pending" && hasAdminRole(roles, "admin") ? (
+        <div className="xl:col-span-2">
+          <SettingsSection title="연결 점검">
+            <ApiCheckList
+              sessionKey={actor}
+              checks={[{ id: "database", label: "여행 데이터베이스" }]}
+              run={async (_id, signal) => {
+                const response = await fetch("/api/v1/admin/api-checks/database", { method: "POST", signal });
+                if (!response.ok) throw new Error("점검 실패");
+                return response.json();
+              }}
+            />
+          </SettingsSection>
+        </div>
+      ) : null}
       <section className="flex flex-col gap-5 rounded-panel border border-border bg-card p-4">
         <SupplyApiHeading
           eyebrow="공급 검증"

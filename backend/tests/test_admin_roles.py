@@ -179,3 +179,13 @@ async def test_admin_paths_follow_role_grades(make_client):
     assert admin_logins.status_code == 200
     assert viewer_write.status_code == 403
     assert auth_event.status_code == 200
+
+
+async def test_database_check(make_client):
+    async with make_client(_prod()) as ac:
+        path = "/api/v1/admin/api-checks/"
+        assert (await ac.post(path + "database", headers=_proxy("operator"))).status_code == 403
+        assert (await ac.post(path + "Database", headers=_proxy("admin"))).status_code == 404
+        result = (await ac.post(path + "database", headers=_proxy("admin"))).json()
+    assert result == {"id": "database", "status": "ok", "elapsed_ms": result["elapsed_ms"]}
+    assert result["elapsed_ms"] >= 0

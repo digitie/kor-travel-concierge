@@ -16,10 +16,11 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from kortravelcommon.admin_checks import CheckRegistry, CheckResult
 from kortravelcommon.settings import redact_secrets
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 from pydantic_core import PydanticCustomError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
@@ -3934,3 +3935,19 @@ def _filename_slug(value: str) -> str:
     chars = [char if char.isalnum() else "-" for char in value.casefold()]
     slug = "-".join(part for part in "".join(chars).split("-") if part)
     return slug or "na"
+
+
+@router.post("/admin/api-checks/{check_id}", dependencies=[Depends(require_admin_role)])
+async def run_admin_check(
+    check_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CheckResult:
+    """서버에서 허용한 읽기 전용 점검만 실행한다."""
+
+    async def database() -> bool:
+        return await session.scalar(text("SELECT 1")) == 1
+
+    try:
+        return await CheckRegistry({"database": database}).run(check_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="등록되지 않은 점검입니다.") from None
