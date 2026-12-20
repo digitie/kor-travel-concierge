@@ -1,5 +1,6 @@
 "use client";
 
+import { useMapBasemap } from "@kor-travel/ui/map-engine";
 import {
   MapEngineState,
   MapStatusOverlay,
@@ -70,6 +71,7 @@ export function VWorldMap({
 }: VWorldMapProps) {
   // 실행 시 서버 env에서 받은 키(T-212). 비면 키 없는 style로 마커만 그린다.
   const { apiKey: vworldKey, configured } = useVWorldKey();
+  const basemap = useMapBasemap();
   const { attempt: mapAttempt, retry: retryMap } = useMapRetry();
   const engine = useMapEngineModule(engineLoader, mapAttempt);
   const [camera] = useState(() => createMapCameraStore(INITIAL_ZOOM, FOCUS_ZOOM));
@@ -127,7 +129,7 @@ export function VWorldMap({
           <engine.engine.VWorldMapView
             apiKey={vworldKey}
             mapStyle={configured ? undefined : KEYLESS_MAP_STYLE}
-            layerType="Base"
+            {...basemap.mapProps}
             center={KOREA_CENTER}
             zoom={INITIAL_ZOOM}
             minZoom={VWORLD_MIN_ZOOM}
@@ -170,6 +172,7 @@ export function VWorldMap({
           </engine.engine.VWorldMapView>
         )}
       </MapWebGLGuard>
+      {configured && engine.status === "ready" ? basemap.controls : null}
       {!configured ? <MapEngineState kind="keyless" overlay /> : null}
     </div>
   );

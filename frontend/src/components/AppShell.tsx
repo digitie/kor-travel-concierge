@@ -191,6 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기", menu: "주요 메뉴" }}
       className={cn("concierge-admin-shell", route.viewportLocked && "concierge-viewport-locked")}
       railTone="brand"
+      railService="concierge"
       mainClassName={route.viewportLocked ? "flex min-h-0 flex-1 flex-col p-0" : "px-4 py-5 lg:px-6 lg:py-6"}
       menu={
         <div className="concierge-common-menu">
