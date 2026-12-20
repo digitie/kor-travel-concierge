@@ -7,13 +7,14 @@ import type {
   RuntimeSettings,
 } from "@/lib/api";
 
-import { hasAdminRole } from "@kor-travel/ui/admin-identity";
+import { useSettingsSession } from "@/components/settings-session";
 import { AiSearchSettings } from "@kor-travel/ui/ai-search";
 import {
-  AuthEventTable,
+  AuthEventSection,
+  SettingsBoundary,
   PublicApiKeyPanel,
   SecretSettingsForm,
-  AdminPasswordSettings,
+  AdminPasswordSection,
   SettingsWorkspace,
   SettingsSection,
   secretStatusSchema,
@@ -22,8 +23,8 @@ import {
   type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useState } from "react";
 
 import { AdminAuditHistory } from "@/components/StatusDashboard";
 import { HelpTip } from "@/components/HelpTip";
@@ -37,7 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useAdminIdentity } from "@/lib/admin-identity";
+import { Button } from "@/components/ui/button";
 import {
   createPublicApiKey,
   getAiSearchSettings,
@@ -72,34 +73,54 @@ const RUNTIME_SETTINGS_KEY = ["runtime-settings"] as const;
 const PUBLIC_KEYS_KEY = ["public-api-keys"] as const;
 const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 
-export function SettingsPanel({ view }: { view?: "audit" | "credentials" } = {}) {
-  const identity = useAdminIdentity();
-  // 설정·키 쓰기는 admin 역할만 한다. 역할을 아직 모르면 편집을 열지 않는다(백엔드가 다시 거부한다).
-  // 대기 중(`pending`)은 파서 결과가 아니라 권한 없음이다 — `hasAdminRole`에 넘기지 않는다(넘기면 Common이 경고한다).
-  const canEdit = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
+type SettingsView = { view?: "audit" | "credentials" };
+
+const CurrentSession = createContext<() => boolean>(() => false);
+
+function useRequireSession() {
+  const isCurrent = useContext(CurrentSession);
+  return (allowed: boolean) => {
+    if (!allowed || !isCurrent()) throw new Error("세션이 만료되었습니다.");
+  };
+}
+
+export function SettingsPanel({ view }: SettingsView = {}) {
+  const access = useSettingsSession();
   return (
-    <SettingsWorkspace sections={{
-      credentials: view !== "audit" && (
-        <div className="grid min-w-0 gap-5">
-          {canEdit && identity.actor ? (
-            <SettingsSection title="관리자 비밀번호" description="현재 비밀번호와 다른 12자 이상의 새 비밀번호를 입력하세요.">
-              <AdminPasswordSettings sessionKey={identity.actor} />
-            </SettingsSection>
-          ) : null}
-          <RuntimeSections canEdit={canEdit} />
-        </div>
-      ),
-      audit: view !== "credentials" && (
-        canEdit ? (
-          <div className="grid min-w-0 gap-4">
-            <LoginEventSettings />
-            {view === "audit" ? <AdminAuditHistory /> : null}
+    <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
+      errorFallback={<Button variant="outline" onClick={access.retry}>권한 확인 다시 시도</Button>}>
+      <CurrentSession value={access.isCurrent}>
+        {access.sessionKey && <SessionSettings view={view} sessionKey={access.sessionKey} canEdit={access.isAdmin} />}
+      </CurrentSession>
+    </SettingsBoundary>
+  );
+}
+
+// 공용 대시보드의 감사 기록까지 같은 경계에 둔다. 계정·역할이 바뀌면 이전 캐시와 저장 응답을 재사용하지 않는다.
+function SessionSettings({ view, sessionKey, canEdit }: SettingsView & { sessionKey: string; canEdit: boolean }) {
+  const parent = useQueryClient();
+  const [client] = useState(() => new QueryClient({ defaultOptions: parent.getDefaultOptions() }));
+  return (
+    <QueryClientProvider client={client}>
+      <SettingsWorkspace sections={{
+        credentials: view !== "audit" && (
+          <div className="grid min-w-0 gap-5">
+            {canEdit ? <AdminPasswordSection sessionKey={sessionKey} /> : null}
+            <RuntimeSections canEdit={canEdit} />
           </div>
-        ) : view === "audit" ? (
-          <p role="status">{identity.isFetching ? "권한 확인 중" : "로그인 기록은 관리자만 볼 수 있습니다."}</p>
-        ) : null
-      ),
-    }} />
+        ),
+        audit: view !== "credentials" && (
+          canEdit ? (
+            <div className="grid min-w-0 gap-4">
+              <LoginEventSettings sessionKey={sessionKey} />
+              {view === "audit" ? <AdminAuditHistory /> : null}
+            </div>
+          ) : view === "audit" ? (
+            <p role="status">로그인 기록은 관리자만 볼 수 있습니다.</p>
+          ) : null
+        ),
+      }} />
+    </QueryClientProvider>
   );
 }
 
@@ -123,7 +144,7 @@ function RuntimeSections({ canEdit }: { canEdit: boolean }) {
         role="alert"
         className="rounded-panel border border-destructive bg-card p-4 text-sm text-destructive"
       >
-        {settingsQuery.error?.message ?? "설정을 불러오지 못했습니다."}
+        설정을 불러오지 못했습니다.
       </p>
     );
   }
@@ -139,6 +160,7 @@ function RuntimeSections({ canEdit }: { canEdit: boolean }) {
 }
 
 function PlaceResearchSettings() {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   const { data, isError } = useQuery({
     queryKey: AI_SEARCH_KEY,
@@ -157,6 +179,7 @@ function PlaceResearchSettings() {
       models={data.models}
       canEdit={data.can_edit}
       onSave={async (config) => {
+        requireSession(data.can_edit);
         const saved = await updateAiSearchSettings(config);
         await queryClient.cancelQueries({ queryKey: AI_SEARCH_KEY });
         queryClient.setQueryData(AI_SEARCH_KEY, saved);
@@ -166,6 +189,7 @@ function PlaceResearchSettings() {
 }
 
 function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; canEdit: boolean }) {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   const [engineEdit, setEngineEdit] = useState<string | null>(null);
   const [prepromptEdit, setPrepromptEdit] = useState<string | null>(null);
@@ -176,8 +200,10 @@ function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; ca
   const promptIds = useFieldIds("settings-preprompt");
 
   const mutation = useMutation({
-    mutationFn: () =>
-      updateRuntimeSettings({ gemini_engine_version: engine, ai_preprompt: preprompt }),
+    mutationFn: () => {
+      requireSession(canEdit);
+      return updateRuntimeSettings({ gemini_engine_version: engine, ai_preprompt: preprompt });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: RUNTIME_SETTINGS_KEY });
       queryClient.invalidateQueries({ queryKey: AI_SEARCH_KEY });
@@ -275,6 +301,7 @@ function providerKeyStatus(raw: ({ set: boolean } & Partial<SecretStatus>) | und
 }
 
 function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings; canEdit: boolean }) {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   // 암호화 key가 없으면 서버가 키 쓰기를 503(SECRET_KEY_MISSING)으로 거절한다 — 입력을 미리 막고 이유를 보인다.
   const writable = settings.secret_storage?.writable !== false;
@@ -295,6 +322,7 @@ function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings;
       }))}
       onSave={async (changed) => {
         // 입력한 키만 보낸다. 엔진·프롬프트는 AI 엔진 구역이 따로 저장한다.
+        requireSession(canEdit && writable);
         await updateRuntimeSettings(changed);
         await queryClient.invalidateQueries({ queryKey: RUNTIME_SETTINGS_KEY });
       }}
@@ -315,6 +343,7 @@ function publicKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
 }
 
 function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   const keysQuery = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
   return (
@@ -336,6 +365,7 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
       scopeOptions={PUBLIC_KEY_SCOPES}
       defaultScope="read"
       onCreate={async ({ label, scope }) => {
+        requireSession(canEdit);
         const created = await createPublicApiKey(
           label,
           scope === "admin" ? "admin" : "read",
@@ -344,6 +374,7 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
         return { key: created.key };
       }}
       onRevoke={async (id) => {
+        requireSession(canEdit);
         await revokePublicApiKey(Number(id));
         await queryClient.invalidateQueries({ queryKey: PUBLIC_KEYS_KEY });
       }}
@@ -365,19 +396,19 @@ function authEventRow(event: LoginEventSummary): AuthEventRow | null {
   };
 }
 
-function LoginEventSettings() {
+function LoginEventSettings({ sessionKey }: { sessionKey: string }) {
   const eventsQuery = useQuery({
-    queryKey: ["login-events", "settings"],
-    queryFn: listLoginEvents,
+    queryKey: ["login-events", "settings", sessionKey],
+    queryFn: async () => ({ sessionKey, rows: await listLoginEvents() }),
   });
+  const retry = () => void eventsQuery.refetch();
   return (
-    <SettingsSection title="로그인 기록" description="최근 관리자 로그인·로그아웃 20건입니다.">
-      <AuthEventTable
-        rows={eventsQuery.data?.flatMap((event) => authEventRow(event) ?? [])}
-        loading={eventsQuery.isPending}
-        error={eventsQuery.isError}
-        onRetry={() => void eventsQuery.refetch()}
-      />
-    </SettingsSection>
+    <SettingsBoundary sessionKey={sessionKey} state={eventsQuery.isError && !eventsQuery.data ? "error" : "ready"}
+      errorMessage="로그인 기록을 불러오지 못했습니다." onRetry={retry}>
+      <AuthEventSection sessionKey={sessionKey} rowsSessionKey={eventsQuery.data?.sessionKey ?? null}
+        title="로그인 기록" description="최근 관리자 로그인·로그아웃 20건입니다."
+        rows={eventsQuery.data?.rows.flatMap((event) => authEventRow(event) ?? [])}
+        loading={eventsQuery.isPending} error={eventsQuery.isError} onRetry={retry} />
+    </SettingsBoundary>
   );
 }
