@@ -1,5 +1,6 @@
 """이미 실패·취소한 업무와 아직 활성인 Dagster 실행을 읽기 전용으로 대조한다."""
 
+import logging
 import threading
 from datetime import timedelta
 
@@ -12,11 +13,20 @@ from kortravelcommon.dagster_run_scope import (
 from kortravelcommon.deadline import call_with_deadline
 from sqlalchemy import select
 
+from dagster import DagsterInstance
 from ktc.dagster import runtime as rt
 from ktc.models import CrawlRun, RunState, utcnow
 
 # 느린 진단이 dispatch·회수의 공용 조회 슬롯을 잠식하지 않게 한다.
 _LOOKUP_SLOT = threading.BoundedSemaphore(1)
+
+
+def _active_runs(instance_ref, filters):
+    # 대기 시간 초과 뒤 센서가 먼저 닫혀도 조회와 정리는 같은 스레드에서 끝낸다.
+    with DagsterInstance.from_ref(instance_ref) as instance:
+        return instance.get_runs(
+            filters=filters, ascending=True, limit=rt.PAGE_SIZE + 1
+        )
 
 
 def _matches(row, run):
@@ -70,12 +80,11 @@ def observe_terminal_runs(context):
             statuses=ACTIVE_STATUSES,
             tags={PROJECT_TAG: rt.PROJECT, rt.DISPATCH_TAG: rt.DISPATCH_NAME},
         )
+        instance_ref = context.instance_ref
+        if instance_ref is None:
+            raise ValueError("독립 조회에 필요한 인스턴스 참조가 없습니다")
         runs = call_with_deadline(
-            lambda: context.instance.get_runs(
-                filters=filters,
-                ascending=True,
-                limit=rt.PAGE_SIZE + 1,
-            ),
+            lambda: _active_runs(instance_ref, filters),
             timeout_seconds=2,
             slots=_LOOKUP_SLOT,
         )
@@ -96,7 +105,8 @@ def observe_terminal_runs(context):
             row.id for row in rows if _matches(row, owners[row.orchestrator_run_id])
         ]
     except Exception:  # noqa: BLE001 - 진단 실패로 기존 회수를 실패시키지 않는다
-        context.log.info("종료 작업 활성 실행 대조 UNKNOWN")
+        # context.log는 실패한 인스턴스를 센서 스레드에서 다시 열 수 있다.
+        logging.getLogger(__name__).info("종료 작업 활성 실행 대조 UNKNOWN")
         return
     if matches or len(runs) > rt.PAGE_SIZE:
         context.log.info(
