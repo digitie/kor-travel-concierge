@@ -15,7 +15,7 @@ import {
   type SessionVerification,
 } from "@kor-travel/ui/admin-session";
 import { createLoginGuard, createMemoryLoginRateLimitStore, hashLoginBucket } from "@kor-travel/ui/admin-login-limit";
-import { verifyAdminPassword } from "@kor-travel/ui/admin-password";
+import { createPasswordRotation } from "@kor-travel/ui/admin-password-rotation";
 import {
   isSameOriginRequest,
   parseOriginList,
@@ -34,8 +34,6 @@ export const SESSION_VERSION = 2;
 const ADMIN_USERNAME_ENV = "KTC_ADMIN_USERNAME";
 const ADMIN_PASSWORD_HASH_ENV = "KTC_ADMIN_PASSWORD_HASH";
 const SESSION_SECRET_ENV = "KTC_UI_SESSION_SECRET";
-// 반복 횟수는 서버 설정에서만 읽는다. 기존 Web Crypto의 unsigned long 범위를 유지한다.
-const MAX_PASSWORD_ITERATIONS = 0xffff_ffff;
 const TRUST_FORWARDED_IPS_ENV = "KTC_UI_TRUST_FORWARDED_IPS";
 // TLS 종단 리버스 프록시가 X-Forwarded-Proto를 넣지 않아 요청 origin이 http로 재구성되는 환경에서도
 // https 공개 도메인을 허용하도록 신뢰할 브라우저 origin을 쉼표로 둔다(예: https://concierge.example.org).
@@ -50,18 +48,30 @@ export function adminUsernameFromEnv(env: Env = process.env): string {
   return (env[ADMIN_USERNAME_ENV] ?? "admin").trim() || "admin";
 }
 
+export function adminPasswordRotation(env: Env = process.env) {
+  return createPasswordRotation({
+    path: env.KTC_UI_PASSWORD_DB,
+    actor: adminUsernameFromEnv(env),
+    bootstrapHash: env[ADMIN_PASSWORD_HASH_ENV]?.trim(),
+  });
+}
+
 export async function verifyAdminLogin(
   input: { username: string; password: string },
   env: Env = process.env,
 ): Promise<LoginVerification> {
   const passwordHash = env[ADMIN_PASSWORD_HASH_ENV]?.trim();
-  if (!passwordHash || !isStrongSessionSecret(env[SESSION_SECRET_ENV]?.trim())) {
+  if ((!passwordHash && env.KTC_UI_PASSWORD_DB === undefined) || !isStrongSessionSecret(env[SESSION_SECRET_ENV]?.trim())) {
     return "misconfigured";
   }
   // 사용자명이 달라도 PBKDF2 검증을 항상 수행한다. 즉시 반환하면 응답 시간이 사용자명 일치 여부를 드러낸다.
   const usernameOk = constantTimeEqual(input.username.trim(), adminUsernameFromEnv(env));
-  const passwordOk = await verifyAdminPassword(input.password, passwordHash, MAX_PASSWORD_ITERATIONS);
-  return usernameOk && passwordOk ? "ok" : "invalid";
+  try {
+    const passwordOk = await adminPasswordRotation(env).verify(input.password);
+    return usernameOk && passwordOk ? "ok" : "invalid";
+  } catch {
+    return "misconfigured";
+  }
 }
 
 /** 파일 폐기 표식을 공용 `SessionRevocationStore` 계약으로 감싼다. 예외는 세션 판정 `unavailable`이 된다. */
