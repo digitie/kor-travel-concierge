@@ -24,7 +24,7 @@ import {
 } from "@kor-travel/ui/settings";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { AdminAuditHistory } from "@/components/StatusDashboard";
 import { HelpTip } from "@/components/HelpTip";
@@ -75,12 +75,23 @@ const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 
 type SettingsView = { view?: "audit" | "credentials" };
 
+const CurrentSession = createContext<() => boolean>(() => false);
+
+function useRequireSession() {
+  const isCurrent = useContext(CurrentSession);
+  return (allowed: boolean) => {
+    if (!allowed || !isCurrent()) throw new Error("세션이 만료되었습니다.");
+  };
+}
+
 export function SettingsPanel({ view }: SettingsView = {}) {
   const access = useSettingsSession();
   return (
     <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
       errorFallback={<Button variant="outline" onClick={access.retry}>권한 확인 다시 시도</Button>}>
-      {access.sessionKey && <SessionSettings view={view} sessionKey={access.sessionKey} canEdit={access.isAdmin} />}
+      <CurrentSession value={access.isCurrent}>
+        {access.sessionKey && <SessionSettings view={view} sessionKey={access.sessionKey} canEdit={access.isAdmin} />}
+      </CurrentSession>
     </SettingsBoundary>
   );
 }
@@ -149,6 +160,7 @@ function RuntimeSections({ canEdit }: { canEdit: boolean }) {
 }
 
 function PlaceResearchSettings() {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   const { data, isError } = useQuery({
     queryKey: AI_SEARCH_KEY,
@@ -167,6 +179,7 @@ function PlaceResearchSettings() {
       models={data.models}
       canEdit={data.can_edit}
       onSave={async (config) => {
+        requireSession(data.can_edit);
         const saved = await updateAiSearchSettings(config);
         await queryClient.cancelQueries({ queryKey: AI_SEARCH_KEY });
         queryClient.setQueryData(AI_SEARCH_KEY, saved);
@@ -176,6 +189,7 @@ function PlaceResearchSettings() {
 }
 
 function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; canEdit: boolean }) {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   const [engineEdit, setEngineEdit] = useState<string | null>(null);
   const [prepromptEdit, setPrepromptEdit] = useState<string | null>(null);
@@ -186,8 +200,10 @@ function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; ca
   const promptIds = useFieldIds("settings-preprompt");
 
   const mutation = useMutation({
-    mutationFn: () =>
-      updateRuntimeSettings({ gemini_engine_version: engine, ai_preprompt: preprompt }),
+    mutationFn: () => {
+      requireSession(canEdit);
+      return updateRuntimeSettings({ gemini_engine_version: engine, ai_preprompt: preprompt });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: RUNTIME_SETTINGS_KEY });
       queryClient.invalidateQueries({ queryKey: AI_SEARCH_KEY });
@@ -285,6 +301,7 @@ function providerKeyStatus(raw: ({ set: boolean } & Partial<SecretStatus>) | und
 }
 
 function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings; canEdit: boolean }) {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   // 암호화 key가 없으면 서버가 키 쓰기를 503(SECRET_KEY_MISSING)으로 거절한다 — 입력을 미리 막고 이유를 보인다.
   const writable = settings.secret_storage?.writable !== false;
@@ -305,6 +322,7 @@ function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings;
       }))}
       onSave={async (changed) => {
         // 입력한 키만 보낸다. 엔진·프롬프트는 AI 엔진 구역이 따로 저장한다.
+        requireSession(canEdit && writable);
         await updateRuntimeSettings(changed);
         await queryClient.invalidateQueries({ queryKey: RUNTIME_SETTINGS_KEY });
       }}
@@ -325,6 +343,7 @@ function publicKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
 }
 
 function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
+  const requireSession = useRequireSession();
   const queryClient = useQueryClient();
   const keysQuery = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
   return (
@@ -346,6 +365,7 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
       scopeOptions={PUBLIC_KEY_SCOPES}
       defaultScope="read"
       onCreate={async ({ label, scope }) => {
+        requireSession(canEdit);
         const created = await createPublicApiKey(
           label,
           scope === "admin" ? "admin" : "read",
@@ -354,6 +374,7 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
         return { key: created.key };
       }}
       onRevoke={async (id) => {
+        requireSession(canEdit);
         await revokePublicApiKey(Number(id));
         await queryClient.invalidateQueries({ queryKey: PUBLIC_KEYS_KEY });
       }}

@@ -8,6 +8,14 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { SettingsPanel } from "./SettingsPanel";
 
+let retainedSave: () => Promise<void>;
+vi.mock("@kor-travel/ui/ai-search", () => ({
+  AiSearchSettings({ onSave }: { onSave: (config: { model: string }) => Promise<void> }) {
+    retainedSave = () => onSave({ model: "default" });
+    return null;
+  },
+}));
+
 let unmount: () => void;
 const settings = {
   gemini_engine_version: "demo", gemini_engine_options: ["demo"],
@@ -42,7 +50,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
     if (url.includes("/api/v1/audit-logs")) return Response.json([]);
     if (url.includes("/api/v1/admin/login-events")) return Response.json([]);
     return Response.json({
-      model: "default", can_edit: false,
+      model: "default", can_edit: true,
       models: [{ id: "default", label: "기존 엔진", available: true }],
     });
   }));
@@ -134,4 +142,34 @@ it("역할 변경과 세션 폐기는 이전 폼과 로그인 기록을 버린�
   expect(document.body.textContent).not.toContain("로그인 기록");
   await act(async () => { window.dispatchEvent(new Event("concierge:logout")); });
   expect(aiSection()).toBeUndefined();
+});
+
+it.each(["switch", "failure"])("복원 중 이전 기록과 저장 동작을 폐기한다 (%s)", async outcome => {
+  const previous = retainedSave;
+  await render(200);
+  await vi.waitFor(() => expect(retainedSave).not.toBe(previous));
+  const saveBefore = retainedSave;
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const fetchMock = vi.mocked(fetch);
+  fetchMock.mockClear().mockImplementationOnce(() => pending);
+  await act(async () => {
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await expect(saveBefore()).rejects.toThrow("세션이 만료");
+  });
+  expect(aiSection()).toBeUndefined();
+  expect(document.body.textContent).not.toContain("로그인 기록");
+  expect(fetchMock).toHaveBeenCalledOnce();
+  await act(async () => {
+    finish(outcome === "switch"
+      ? Response.json({ actor: "other", roles: ["viewer", "operator", "admin"] })
+      : Response.json({}, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  await vi.waitFor(() => {
+    if (outcome === "switch") expect(aiSection()).toBeDefined();
+    else expect(document.body.textContent).toContain("권한 확인 다시 시도");
+  });
+  await expect(saveBefore()).rejects.toThrow("세션이 만료");
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(false);
 });
