@@ -424,13 +424,17 @@ async def test_canonical_vworld_real_async_client_keeps_consumer_contract(mode):
             return httpx.Response(403, json={"error": "test-only"})
         if mode == "nodata":
             return httpx.Response(200, json={"response": {"status": "NOT_FOUND"}})
+        text = params["type"] + " address"
         if params["request"].lower() == "getcoord":
-            result = {"point": {"x": "127.101313354", "y": "37.402352535"},
-                      "refined": {"text": params["type"] + " address"}}
-        else:
-            assert params["point"] == "127.101313354,37.402352535"
-            result = [{"text": params["type"] + " address"}]
-        return httpx.Response(200, json={"response": {"status": "OK", "result": result}})
+            result = {"crs": "EPSG:4326", "point": {"x": "127.101313354", "y": "37.402352535"}}
+            return httpx.Response(200, json={"response": {
+                "status": "OK", "refined": {"text": text}, "result": result,
+            }})
+        assert params["point"] == "127.101313354,37.402352535"
+        structure = dict.fromkeys(("detail", "level0", "level1", "level2", "level3", "level4A",
+                                   "level4AC", "level4L", "level4LC", "level5"), "")
+        addresses = [{"type": params["type"], "text": text, "zipcode": "00000", "structure": structure}]
+        return httpx.Response(200, json={"response": {"status": "OK", "result": addresses}})
 
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(respond)) as session,
