@@ -82,9 +82,9 @@ tests:
   - interval: 1m
     input_series:
       - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="500"}'
-        values: '0+0.4x30'
+        values: '0 0 0 1 1 1 2 2 2 3 3 3 4 4 4 5 5 5 6 6 6 7 7 7 8 8 8 9 9 9 10'
       - series: 'ktc_http_requests_total{job="kor-travel-concierge-api",path="/items",status="200"}'
-        values: '0+5x30'
+        values: '0+4x30'
     alert_rule_test:
       - eval_time: 22m
         alertname: KorTravelConciergeApi5xxRatio
