@@ -1,6 +1,5 @@
 "use client";
 
-import { useMapBasemap } from "@kor-travel/ui/map-engine";
 import {
   MapEngineState,
   MapStatusOverlay,
@@ -8,6 +7,7 @@ import {
   createMapCameraStore,
   createMapEngineLoader,
   useMapEngineModule,
+  useMapBasemap,
   useMapRetry,
   useVWorldKey,
   createMapStatusFallback,
