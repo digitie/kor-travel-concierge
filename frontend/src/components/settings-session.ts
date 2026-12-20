@@ -5,7 +5,6 @@ import { hasAdminRole } from "@kor-travel/ui/admin-identity";
 import type { SettingsState } from "@kor-travel/ui/settings";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 
 import { ADMIN_IDENTITY_KEY, useAdminIdentity } from "@/lib/admin-identity";
 import { session } from "@/lib/ops-read";
@@ -27,12 +26,10 @@ export function useSettingsSession() {
   const current = useRef<typeof generation | null>(null);
   const recheck = useEffectEvent(() => {
     if (expired) return;
-    // 다음 브라우저 이벤트 전에 이전 동작과 화면을 함께 폐기한다.
+    // 렌더링을 기다리지 않고 이전 콜백부터 막는다. 재조회 중에는 경계가 폼을 닫는다.
     current.current = null;
-    flushSync(() => {
-      account.refetch();
-      setRevision(value => value + 1);
-    });
+    account.refetch();
+    setRevision(value => value + 1);
   });
   useLayoutEffect(() => {
     current.current = generation;
