@@ -21,10 +21,10 @@ faster-whisper>=1.0.0
 pyproj>=3.6.0
 pytest>=8.1.1
 pytest-asyncio>=0.23.5
-python-vworld-api @ https://github.com/digitie/python-vworld-api/archive/3b174abea1a1e734c60a9c2522b2844474a1ec71.zip
+python-vworld-api @ git+https://github.com/digitie/python-vworld-api@f38411a5ef5e7ad72090d3bc74ef04d34f56cc20
 # Kakao·Naver·Google 장소 검색/지오코딩 HTTP·파싱. digitie/python-places-api#1 머지된 main 커밋.
 python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c
 
 # 공용 HTTP·운영 콘솔(ops)·provider 키 저장 시 암호화(secrets, `cryptography<51`)만 설치해 API/MCP에 Dagster를
 # 적재하지 않는다. cryptography 정확 버전은 application-constraints.txt(공용 정책 50.0.2)가 고정한다.
-kor-travel-common[http,ops,pg,secrets] @ git+https://github.com/digitie/kor-travel-common.git@ca529b50ebd9927924f54f7bb13b8f7bb27dd29f#subdirectory=packages/py/kor-travel-common
+kor-travel-common[http,ops,pg,secrets] @ git+https://github.com/digitie/kor-travel-common.git@bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb#subdirectory=packages/py/kor-travel-common

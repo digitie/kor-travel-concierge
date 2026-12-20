@@ -13,6 +13,8 @@ import {
   AuthEventTable,
   PublicApiKeyPanel,
   SecretSettingsForm,
+  AdminPasswordSettings,
+  SettingsWorkspace,
   SettingsSection,
   secretStatusSchema,
   type AuthEventRow,
@@ -23,6 +25,7 @@ import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { AdminAuditHistory } from "@/components/StatusDashboard";
 import { HelpTip } from "@/components/HelpTip";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import {
@@ -69,17 +72,43 @@ const RUNTIME_SETTINGS_KEY = ["runtime-settings"] as const;
 const PUBLIC_KEYS_KEY = ["public-api-keys"] as const;
 const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 
-export function SettingsPanel() {
-  const settingsQuery = useQuery({
-    queryKey: RUNTIME_SETTINGS_KEY,
-    queryFn: getRuntimeSettings,
-  });
+export function SettingsPanel({ view }: { view?: "audit" | "credentials" } = {}) {
   const identity = useAdminIdentity();
   // 설정·키 쓰기는 admin 역할만 한다. 역할을 아직 모르면 편집을 열지 않는다(백엔드가 다시 거부한다).
   // 대기 중(`pending`)은 파서 결과가 아니라 권한 없음이다 — `hasAdminRole`에 넘기지 않는다(넘기면 Common이 경고한다).
   const canEdit = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
-  const settings = settingsQuery.data;
+  return (
+    <SettingsWorkspace sections={{
+      credentials: view !== "audit" && (
+        <div className="grid min-w-0 gap-5">
+          {canEdit && identity.actor ? (
+            <SettingsSection title="관리자 비밀번호" description="현재 비밀번호와 다른 12자 이상의 새 비밀번호를 입력하세요.">
+              <AdminPasswordSettings sessionKey={identity.actor} />
+            </SettingsSection>
+          ) : null}
+          <RuntimeSections canEdit={canEdit} />
+        </div>
+      ),
+      audit: view !== "credentials" && (
+        canEdit ? (
+          <div className="grid min-w-0 gap-4">
+            <LoginEventSettings />
+            {view === "audit" ? <AdminAuditHistory /> : null}
+          </div>
+        ) : view === "audit" ? (
+          <p role="status">{identity.isFetching ? "권한 확인 중" : "로그인 기록은 관리자만 볼 수 있습니다."}</p>
+        ) : null
+      ),
+    }} />
+  );
+}
 
+function RuntimeSections({ canEdit }: { canEdit: boolean }) {
+  const settingsQuery = useQuery({
+    queryKey: RUNTIME_SETTINGS_KEY,
+    queryFn: getRuntimeSettings,
+  });
+  const settings = settingsQuery.data;
   if (settingsQuery.isLoading) {
     return (
       <p className="rounded-panel border border-border bg-card p-4 text-sm text-text-secondary">
@@ -105,7 +134,6 @@ export function SettingsPanel() {
       <ProviderKeySettings settings={settings} canEdit={canEdit} />
       <PlaceResearchSettings />
       <PublicApiKeySettings canEdit={canEdit} />
-      {canEdit ? <LoginEventSettings /> : null}
     </div>
   );
 }

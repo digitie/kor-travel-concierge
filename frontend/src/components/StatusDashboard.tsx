@@ -94,11 +94,7 @@ export function StatusDashboard() {
     queryFn: getRustfsStatus,
     refetchInterval: 15_000,
   });
-  const auditQuery = useQuery({
-    queryKey: ["audit-logs"],
-    queryFn: listAuditLogs,
-    refetchInterval: 15_000,
-  });
+  const auditQuery = useAuditLogs();
   const loginEventsQuery = useQuery({
     queryKey: ["login-events", "status"],
     queryFn: listLoginEvents,
@@ -322,6 +318,19 @@ function LoginEventHistory({
       )}
     </Panel>
   );
+}
+
+function useAuditLogs() {
+  return useQuery({
+    queryKey: ["audit-logs"],
+    queryFn: listAuditLogs,
+    refetchInterval: 15_000,
+  });
+}
+
+export function AdminAuditHistory() {
+  const auditQuery = useAuditLogs();
+  return <AuditEventHistory auditQuery={auditQuery} />;
 }
 
 function AuditEventHistory({

@@ -32,7 +32,7 @@ def assert_install_bindings(dockerfile: str) -> None:
             ("scripts/check_application_install.py", READBACK),
         )
     }
-    assert "FROM python:3.12-slim AS runtime" in instructions, "실제 역할 Python3.12 경계가 필요하다"
+    assert "FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime" in instructions, "실제 역할 Python3.12 경계가 필요하다"
     bootstrap = [(index, shlex.split(line[4:])) for index, line in enumerate(instructions)
                  if line.startswith("RUN python -m pip install ")]
     assert len(bootstrap) == 1, "실제 pip bootstrap 하나가 필요하다"
@@ -73,6 +73,12 @@ def assert_install_bindings(dockerfile: str) -> None:
 
 
 class DockerBindingTests(unittest.TestCase):
+    def test_node_runner_inherits_pinned_builder_base(self):
+        text = (ROOT / "frontend/Dockerfile").read_text()
+        assert "FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS base" in text
+        assert "FROM base AS dependencies" in text
+        assert "FROM base AS runner" in text
+
     def test_actual_normal_dockerfile(self):
         assert_install_bindings((ROOT / "Dockerfile.python").read_text())
 

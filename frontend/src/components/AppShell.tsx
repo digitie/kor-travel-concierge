@@ -41,10 +41,11 @@ const PIPELINE: readonly NavItem[] = [
   { href: "/collect", label: "수집", icon: DownloadCloudIcon },
   { href: "/jobs", label: "작업", icon: ListChecksIcon },
 ];
-// 시스템 그룹의 표준 이름(설정·API 점검)은 buildAdminMenu가 채운다. 상태는 표준 밖 항목이라 맨 끝에 둔다.
+const AUDIT: NavItem = { href: "/settings/audit", label: "로그인·관리자 감사", icon: ActivityIcon };
+const CREDENTIALS: NavItem = { href: "/settings/credentials", label: "비밀번호·키", icon: SettingsIcon };
 const SETTINGS: NavItem = { href: "/settings", label: "설정", icon: SettingsIcon };
 const API_CHECK: NavItem = { href: "/api-test", label: "API 점검", icon: PlugIcon };
-const STATUS: NavItem = { href: "/status", label: "상태", icon: ActivityIcon };
+const STATUS: NavItem = { href: "/status", label: "시스템 상태", icon: ActivityIcon };
 const HOME_AREA = "개요";
 /** identity 응답을 기다리는 동안의 표시(역할이 아니다 — 권한 판단에는 쓰지 않는다). */
 const ROLES_PENDING = { key: "pending", label: "확인 중" } as const;
@@ -69,11 +70,12 @@ function buildMenu(groups: ReturnType<typeof opsGroups>): AppMenuGroup[] {
     home: [menuItem(HOME)],
     domains: [{ id: "review", label: REVIEW.label, items: [menuItem(REVIEW)] }],
     ops: [merged, ...groups.filter(group => group !== pipeline)],
-    system: { settings: menuItem(SETTINGS), apiCheck: menuItem(API_CHECK), extra: [menuItem(STATUS)] },
+    system: { settings: menuItem(SETTINGS), apiCheck: menuItem(API_CHECK), status: menuItem(STATUS) },
+    security: { audit: menuItem(AUDIT), credentials: menuItem(CREDENTIALS) },
   });
 }
 
-const navItems = [HOME, REVIEW, ...PIPELINE, SETTINGS, API_CHECK, STATUS];
+const navItems = [HOME, REVIEW, ...PIPELINE, SETTINGS, API_CHECK, STATUS, AUDIT, CREDENTIALS];
 const SIDEBAR_COLLAPSED_KEY = "kor-travel-concierge:sidebar-collapsed";
 const MAIN_CONTENT_ID = "main-content";
 
@@ -191,6 +193,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기", menu: "주요 메뉴" }}
       className={cn("concierge-admin-shell", route.viewportLocked && "concierge-viewport-locked")}
       railTone="brand"
+      railService="concierge"
       mainClassName={route.viewportLocked ? "flex min-h-0 flex-1 flex-col p-0" : "px-4 py-5 lg:px-6 lg:py-6"}
       menu={
         <div className="concierge-common-menu">

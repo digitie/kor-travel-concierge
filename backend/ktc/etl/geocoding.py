@@ -792,7 +792,7 @@ def _candidate_from_vworld_get_coord(
     if not isinstance(point, dict) or "x" not in point or "y" not in point:
         return None
     lng, lat = normalize_to_wgs84(float(point["x"]), float(point["y"]))
-    refined_text = _vworld_result_text(result)
+    refined_text = _vworld_result_text(body) or _vworld_result_text(result)
     text = refined_text or original_address
     return GeocodeCandidate(
         latitude=lat,

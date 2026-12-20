@@ -128,14 +128,14 @@ test('본문 건너뛰기와 사이드바 접기 상태가 새로고침 뒤 유�
 });
 const pages = [
   ['/', '결과'], ['/collect', '수집'], ['/jobs', '작업'], ['/review', '검수'],
-  ['/settings', '설정'], ['/status', '상태'], ['/ops', '로그·요청 타임라인'], ['/api-test', 'API 점검'],
+  ['/settings', '설정'], ['/settings/audit', '로그인·관리자 감사'], ['/settings/credentials', '비밀번호·키'], ['/status', '시스템 상태'], ['/ops', '로그·요청 타임라인'], ['/api-test', 'API 점검'],
 ] as const;
 for (const width of [320, 390, 768, 1440]) {
   test(`전체 메뉴의 반응형 UI와 현재 경로를 확인한다 ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 1000 });
     await login(page, '/jobs');
     for (const [path, name] of pages) await test.step(name, async () => {
-      const primary: Record<string, string> = { '/': '/api/v1/destinations', '/collect': '/api/v1/source-targets', '/jobs': '/api/v1/runs', '/review': '/api/v1/destinations/unmatched', '/settings': '/api/v1/settings', '/status': '/api/v1/metrics', '/ops': '/api/v1/admin/ops/logs', '/api-test': '/api/v1/themes' };
+      const primary: Record<string, string> = { '/': '/api/v1/destinations', '/collect': '/api/v1/source-targets', '/jobs': '/api/v1/runs', '/review': '/api/v1/destinations/unmatched', '/settings': '/api/v1/settings', '/settings/audit': '/api/v1/audit-logs', '/settings/credentials': '/api/v1/settings', '/status': '/api/v1/metrics', '/ops': '/api/v1/admin/ops/logs', '/api-test': '/api/v1/themes' };
       const response = page.waitForResponse(r => new URL(r.url()).pathname === primary[path]);
       await page.goto(path, { waitUntil: 'domcontentloaded' });
       expect((await response).status()).toBe(200);
