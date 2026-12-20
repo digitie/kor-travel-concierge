@@ -25,6 +25,7 @@ from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.dagster import runtime as rt
 from ktc.dagster.runtime import active
+from ktc.dagster.terminal_monitor import observe_terminal_runs
 from ktc.services import settings_service
 from ktc.services.scheduler_control import admitted
 
@@ -446,6 +447,8 @@ def reconcile(context):
     if processed == len(rows) and len(rows) < rt.PAGE_SIZE:
         after = 0
     context.update_cursor(str(after))
+    if deadline - time.monotonic() >= 5:  # 조회 2초씩과 공용 루프 취소 유예 1초
+        observe_terminal_runs(context)
     return recovered
 
 
