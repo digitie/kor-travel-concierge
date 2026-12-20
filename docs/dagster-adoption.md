@@ -38,6 +38,22 @@ metadata UNKNOWN에서는 owner를 보존하며 cursor는 다음 행으로 진�
 5. shared daemon의 세 sensor, gRPC child load health, native/domain 결과, 로그인→대시보드→로그아웃을 확인한다.
    API internal URL은 `11002`, browser public URL은 `11001` gateway를 사용한다.
 
+## 종료 작업과 활성 실행 대조
+
+`concierge_recovery`는 기존 회수를 마친 뒤 25초 예산이 5초 이상 남으면 한 번 대조한다.
+Dagster 조회와 업무 DB 조회의 대기 상한은 각각 2초다. 시간 초과 뒤에도 진행 중인 Dagster 조회는
+전용 슬롯 하나를 계속 점유하므로 조회가 밀려도 스레드가 늘지 않는다.
+
+- 이 위치에서 Concierge가 발화한 활성 실행을 오래된 순으로 최대 10건 확인한다. 11번째가 있으면
+  `조회 상한 초과=True`를 남긴다. 앞선 실행이 계속 남아 있으면 뒤쪽은 확인하지 못할 수 있다.
+- 실행 ID로 업무 DB를 한 번 조회한다. 실패·취소 시각부터 `KTC_DAGSTER_MISSING_GRACE_SECONDS`(기본 600초)가
+  지났고 위치·저장소·레인별 작업·업무 ID·재시도 횟수·실행 회차가 모두 일치해야 한다.
+  출처나 연결 ID 또는 종료 시각이 없으면 판정을 보류한다. 취소 처리 중인 실행도 유예가 지나면 대조한다.
+- 센서 로그의 `종료 작업 활성 실행 불일치`는 해당 시점의 업무 행 번호를 뜻한다. 두 조회 사이에 상태가 바뀔 수 있으므로
+  작업 상세와 Dagster 실행 상태를 다시 확인한다. 조회 장애는 `UNKNOWN`으로 남긴다.
+  진단은 물리 실행 잠금을 획득하지 않으며 업무 변경, 실행 취소·재시도, 별도 경보 발송을 하지 않는다.
+  기존 회수 건수와 커서도 그대로 유지한다.
+
 ## 장애와 rollback
 
 - failed/cancelled 작업은 기존 `/jobs/{id}` 재시작으로 새 lineage를 만든다. 유료 provider 오류는 원인을
