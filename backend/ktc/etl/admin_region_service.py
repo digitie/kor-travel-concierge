@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
@@ -459,40 +459,35 @@ async def fetch_admin_region_lookup(
                 candidate[field], dict
             ):
                 raise TypeError("geo reverse candidate 필드 형식 오류")
-    best_region: AdminRegion | None = None
-    sido_hint = None
+    best = _RegionParts()
     for candidate in candidates:
-        region = _region_from_candidate(candidate)
-        if region is None and sido_hint is None:
-            # 시도만 받은 후보는 시군구로 저장하지 않고 반경 결과의 범위만 제한한다.
-            sido_hint = _clean_str((candidate.get("region") or {}).get("sig_cd"))
-        if region is not None:
-            region = replace(region, data_token=data_token)
-        if _is_complete(region):
-            return AdminLookup(region, region.data_token)
-        if best_region is None:
-            best_region = region
-    radius_region = await _fetch_region_within_radius(
-        client,
-        lat=lat,
-        lon=lon,
-        base_url=base_url,
-        api_key=api_key,
+        parts = _region_from_candidate(candidate)
+        if parts.sigungu_code and parts.dong_code:
+            return _lookup(parts, _RegionParts(), data_token)
+        # 기존 후보 순서를 유지하되 시도만 있는 후보보다 저장 가능한 후보를 우선한다.
+        if best.sigungu_code or best.dong_code:
+            continue
+        if parts.sigungu_code or parts.dong_code or not best.sido_code:
+            best = parts
+    radius, radius_token = await _fetch_region_within_radius(
+        client, lat=lat, lon=lon, base_url=base_url, api_key=api_key
     )
-    if best_region is None and radius_region.region is not None:
-        _compatible_code(
-            sido_hint,
-            radius_region.region.sigungu_code,
-            radius_region.region.legal_dong_code,
-        )
-    if best_region is not None and radius_region.region is not None:
-        merged = _merge_region(best_region, radius_region.region)
-        return AdminLookup(merged, merged.data_token)
-    # 코드가 없더라도 두 정상 응답의 버전이 일치할 때만 시도 완료로 삼는다.
-    region = best_region or radius_region.region
-    if compare_data_tokens(data_token, radius_region.data_token) != "match":
-        return AdminLookup(replace(region, data_token=None) if region else None, None)
-    return AdminLookup(region, data_token)
+    token = (
+        data_token if compare_data_tokens(data_token, radius_token) == "match" else None
+    )
+    return _lookup(best, radius, token)
+
+
+@dataclass(frozen=True)
+class _RegionParts:
+    """저장 전 대조할 원본 계층. 시도 단독과 8자리 읍면동도 그대로 유지한다."""
+
+    sido_code: str | None = None
+    sigungu_code: str | None = None
+    dong_code: str | None = None
+    sido: str | None = None
+    sigungu: str | None = None
+    dong: str | None = None
 
 
 async def _fetch_region_within_radius(
@@ -502,7 +497,7 @@ async def _fetch_region_within_radius(
     lon: float,
     base_url: str,
     api_key: str,
-) -> AdminLookup:
+) -> tuple[_RegionParts, str | None]:
     response = await client.post(
         f"{base_url.rstrip('/')}/v2/regions/within-radius",
         headers=_geo_headers(api_key),
@@ -516,58 +511,29 @@ async def _fetch_region_within_radius(
     response.raise_for_status()
     payload = _validated_payload(response, allow_not_found=False)
     data_token = _payload_data_token(payload)
-    for field in ("sido", "sigungu", "emd"):
+
+    def first(field: str, width: int) -> tuple[str | None, str | None]:
         values = payload.get(field)
-        if not isinstance(values, list) or any(
-            not isinstance(item, dict) for item in values
-        ):
+        if not isinstance(values, list):
             raise TypeError("geo radius collection 형식 오류")
-        for item in values:
-            code = _clean_str(item.get("code"))
+        selected: tuple[str | None, str | None] = (None, None)
+        for index, item in enumerate(values):
+            if not isinstance(item, dict):
+                raise TypeError("geo radius collection 형식 오류")
+            code = _validate_code(item.get("code"), (width,))
             if code is None:
                 raise ValueError("geo radius code 누락")
-            _validate_code(
-                code,
-                (2,) if field == "sido" else (5,) if field == "sigungu" else (8,),
-            )
-            _clean_str(item.get("name"))
-    region = _region_from_radius_payload(payload)
-    if region is not None:
-        region = replace(region, data_token=data_token)
-    return AdminLookup(region, data_token)
+            name = _clean_str(item.get("name"))
+            if index == 0:
+                selected = (code, name)
+        return selected
 
-
-def _region_from_radius_payload(payload: Any) -> AdminRegion | None:
-    if not isinstance(payload, dict):
-        return None
-    sido = _first_region_item(payload.get("sido"))
-    sigungu = _first_region_item(payload.get("sigungu"))
-    emd = _first_region_item(payload.get("emd"))
-    sigungu_code = _clean_str(sigungu.get("code")) if sigungu else None
-    emd_code = _normalize_legal_dong_code(_clean_str(emd.get("code")) if emd else None)
-    _compatible_code(
-        _clean_str(sido.get("code")) if sido else None, sigungu_code, emd_code
-    )
-    if not sigungu_code and not emd_code:
-        return None
-    sido_name = _clean_str(sido.get("name")) if sido else None
-    sigungu_name = _clean_str(sigungu.get("name")) if sigungu else None
-    emd_name = _clean_str(emd.get("name")) if emd else None
-    return AdminRegion(
-        sigungu_code=_validate_code(sigungu_code, (5,)),
-        sigungu_name=_join_name(sido_name, sigungu_name),
-        legal_dong_code=emd_code,
-        legal_dong_name=_join_name(sido_name, sigungu_name, emd_name),
-    )
-
-
-def _first_region_item(value: Any) -> dict[str, Any] | None:
-    if not isinstance(value, list):
-        return None
-    for item in value:
-        if isinstance(item, dict):
-            return item
-    return None
+    sido_code, sido = first("sido", 2)
+    sigungu_code, sigungu = first("sigungu", 5)
+    dong_code, dong = first("emd", 8)
+    return _RegionParts(
+        sido_code, sigungu_code, dong_code, sido, sigungu, dong
+    ), data_token
 
 
 def apply_admin_region(place: TravelPlace, region: AdminRegion) -> None:
@@ -581,35 +547,31 @@ def apply_admin_region(place: TravelPlace, region: AdminRegion) -> None:
     place.admin_code_updated_at = utcnow()
 
 
-def _region_from_candidate(candidate: Any) -> AdminRegion | None:
-    if not isinstance(candidate, dict):
-        return None
-    region = candidate.get("region")
-    address = candidate.get("address")
-    if not isinstance(region, dict):
-        region = {}
-    if not isinstance(address, dict):
-        address = {}
-    sig_cd = _validate_code(_clean_str(region.get("sig_cd")), (2, 5))
-    sigungu_code = sig_cd if sig_cd and len(sig_cd) == 5 else None
-    legal_dong_code = _compatible_code(
-        _validate_code(_clean_str(region.get("bjd_cd")), (8, 10)),
-        _validate_code(_clean_str(address.get("legal_dong_code")), (8, 10)),
+def _region_from_candidate(candidate: dict[str, Any]) -> _RegionParts:
+    region = candidate.get("region") or {}
+    address = candidate.get("address") or {}
+    sig = _validate_code(region.get("sig_cd"), (2, 5))
+    bjd = _validate_code(region.get("bjd_cd"), (8, 10))
+    dong = _compatible_code(
+        bjd, _validate_code(address.get("legal_dong_code"), (8, 10))
     )
-    _compatible_code(sig_cd, legal_dong_code)
-    legal_dong_code = _normalize_legal_dong_code(legal_dong_code)
-    if not sigungu_code and not legal_dong_code:
-        return None
-    sido = _clean_str(region.get("sido"))
-    sigungu = _clean_str(region.get("sigungu"))
-    legal_dong = _clean_str(region.get("legal_dong")) or _clean_str(
-        region.get("eup_myeon_dong")
-    )
-    return AdminRegion(
-        sigungu_code=sigungu_code,
-        sigungu_name=_join_name(sido, sigungu),
-        legal_dong_code=legal_dong_code,
-        legal_dong_name=_join_name(sido, sigungu, legal_dong),
+    _compatible_code(sig, dong)
+    sido_name = _clean_str(region.get("sido"))
+    sigungu_name = _clean_str(region.get("sigungu"))
+    legal_name = _clean_str(region.get("legal_dong"))
+    emd_name = _clean_str(region.get("eup_myeon_dong"))
+    # Geo의 legal_dong은 리 명칭일 수 있다. 주소만 더 구체적이면 읍면동 명칭을 승격하지 않는다.
+    if dong and len(dong) == 10 and not dong.endswith("00"):
+        dong_name = legal_name if bjd == dong and legal_name != emd_name else None
+    else:
+        dong_name = legal_name or emd_name
+    return _RegionParts(
+        sido_code=sig if sig and len(sig) == 2 else None,
+        sigungu_code=sig if sig and len(sig) == 5 else None,
+        dong_code=dong,
+        sido=sido_name if sig or bjd else None,
+        sigungu=sigungu_name if bjd or (sig and len(sig) == 5) else None,
+        dong=dong_name if bjd else None,
     )
 
 
@@ -624,27 +586,38 @@ def _compatible_code(*codes: str | None) -> str | None:
     return deepest
 
 
-def _merge_region(primary: AdminRegion, fallback: AdminRegion) -> AdminRegion:
-    # 반경의 읍면동은 8자리다. 저장용 00 패딩과 역지오코딩의 실제 리 코드를 비교하지 않는다.
+def _lookup(
+    primary: _RegionParts, radius: _RegionParts, token: str | None
+) -> AdminLookup:
+    # 저장할 하위 코드가 없어도 시도 충돌을 먼저 검사한다.
     _compatible_code(
+        primary.sido_code,
         primary.sigungu_code,
-        primary.legal_dong_code,
-        fallback.sigungu_code,
-        fallback.legal_dong_code[:8] if fallback.legal_dong_code else None,
+        primary.dong_code,
+        radius.sido_code,
+        radius.sigungu_code,
+        radius.dong_code,
     )
-    return AdminRegion(
-        sigungu_code=primary.sigungu_code or fallback.sigungu_code,
-        sigungu_name=primary.sigungu_name or fallback.sigungu_name,
-        legal_dong_code=primary.legal_dong_code or fallback.legal_dong_code,
-        legal_dong_name=primary.legal_dong_name or fallback.legal_dong_name,
-        data_token=primary.data_token
-        if compare_data_tokens(primary.data_token, fallback.data_token) == "match"
-        else None,
+    sig = primary.sigungu_code or radius.sigungu_code
+    dong = _normalize_legal_dong_code(primary.dong_code or radius.dong_code)
+    if not sig and not dong:
+        return AdminLookup(None, token)
+    sido = primary.sido or radius.sido
+    sigungu = primary.sigungu or radius.sigungu
+    legal = primary.dong
+    if dong and dong.endswith("00"):
+        legal = legal or radius.dong
+    elif legal == radius.dong:
+        # Geo가 리 명칭이 없을 때 level4L에 읍면동 명칭을 넣을 수 있다.
+        legal = None
+    region = AdminRegion(
+        sigungu_code=sig,
+        sigungu_name=_join_name(sido, sigungu) if sig and sigungu else None,
+        legal_dong_code=dong,
+        legal_dong_name=_join_name(sido, sigungu, legal) if dong and legal else None,
+        data_token=token,
     )
-
-
-def _is_complete(region: AdminRegion | None) -> bool:
-    return bool(region and region.sigungu_code and region.legal_dong_code)
+    return AdminLookup(region, token)
 
 
 def _normalize_legal_dong_code(value: str | None) -> str | None:
@@ -707,6 +680,8 @@ def _validated_payload(
 
 
 def _validate_code(value: str | None, widths: tuple[int, ...]) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise TypeError("geo 행정코드 형식 오류")
     if value is not None and (
         len(value) not in widths or any(c not in "0123456789" for c in value)
     ):

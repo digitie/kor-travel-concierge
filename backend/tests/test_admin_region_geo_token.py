@@ -1,6 +1,7 @@
 """geo 토큰·격리 재해결·오류·dirty 공급 효과 회귀."""
 
 import asyncio
+from itertools import product
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -443,7 +444,7 @@ async def test_forced_refresh_requires_a_version_before_opening_session(token):
         )
 
 
-def read_only_place_factory(monkeypatch):
+def mock_place_factory(monkeypatch):
     place = TravelPlace(place_id=1, latitude=37.5, longitude=127.0)
     factory = MagicMock()
     session = factory.return_value.__aenter__.return_value
@@ -452,14 +453,17 @@ def read_only_place_factory(monkeypatch):
     session.execute = AsyncMock(return_value=row)
     session.commit = AsyncMock()
     monkeypatch.setattr(settings_service, "get_secret", secret)
-    return factory
+    place.sigungu_code = "11680"
+    place.legal_dong_code = "1168010100"
+    place.admin_code_geo_data_token = OTHER
+    return factory, place
 
 
 @pytest.mark.parametrize("observed", [None, OTHER])
 async def test_forced_refresh_stops_before_write_on_version_drift(
     monkeypatch, observed
 ):
-    factory = read_only_place_factory(monkeypatch)
+    factory, _ = mock_place_factory(monkeypatch)
     lookup = AsyncMock(return_value=service.AdminLookup(region(observed), observed))
     monkeypatch.setattr(service, "resolve_admin_region_lookup", lookup)
 
@@ -701,7 +705,9 @@ async def lookup_region(client):
 
 def region_client(candidate, *, sido=None, sigungu=None, emd=None, status="OK"):
     def items(code):
-        return [{"code": code, "relation": "contains"}] if code else []
+        if isinstance(code, dict):
+            return [code]
+        return [] if code is None else [{"code": code, "relation": "contains"}]
 
     def handler(request):
         payload = {"status": "OK", "dataset": {"data_token": TOKEN}}
@@ -743,6 +749,16 @@ def region_client(candidate, *, sido=None, sigungu=None, emd=None, status="OK"):
         ),
         ({}, {"status": "NOT_FOUND", "sigungu": "11680"}),
         ({}, {"emd": "1168010100"}),
+        ({"region": {"sig_cd": "11"}}, {"sido": "41"}),
+        ({"region": {"sig_cd": "11680"}}, {"sido": "26"}),
+        ({"region": {"bjd_cd": "11680101"}}, {"sido": "26"}),
+        ({"address": {"legal_dong_code": "1168010123"}}, {"sido": "26"}),
+        ({"region": {"sig_cd": "11 "}}, {}),
+        ({"region": {"bjd_cd": ""}}, {}),
+        ({"address": {"legal_dong_code": "116801010"}}, {}),
+        ({}, {"sido": " 11"}),
+        ({}, {"sigungu": "11680 "}),
+        ({}, {"emd": "11680101\n"}),
     ],
 )
 async def test_region_contract_refuses_conflict_before_write(
@@ -751,11 +767,16 @@ async def test_region_contract_refuses_conflict_before_write(
     async with region_client(candidate, **radius) as client:
         with pytest.raises(ValueError):
             await lookup_region(client)
-        factory = read_only_place_factory(monkeypatch)
+        factory, place = mock_place_factory(monkeypatch)
         result = await service.refresh_place_admin_codes_isolated(
             factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
         )
     assert result.outcome == "errored" and not result.dirty
+    assert (
+        place.sigungu_code,
+        place.legal_dong_code,
+        place.admin_code_geo_data_token,
+    ) == ("11680", "1168010100", OTHER)
     factory.assert_called_once_with()
 
 
@@ -832,3 +853,169 @@ async def test_region_contract_allows_neighboring_radius_rows():
     assert lookup.region.sigungu_code == "11680"
     assert lookup.region.legal_dong_code == "1168010100"
     assert lookup.data_token == TOKEN
+
+
+@pytest.mark.parametrize(
+    "reverse",
+    [
+        {"sig_cd": "11", "bjd_cd": "11680101", "sido": "서울특별시"},
+        {"sig_cd": "11680", "sido": "서울특별시", "sigungu": "강남구"},
+        {
+            "sig_cd": "11",
+            "sido": "서울특별시",
+            "sigungu": "다른 구",
+            "legal_dong": "다른 동",
+        },
+    ],
+)
+async def test_region_contract_matches_names_to_levels(monkeypatch, reverse):
+    factory, place = mock_place_factory(monkeypatch)
+    monkeypatch.setattr(
+        feature_export_service, "acquire_feature_export_lock", AsyncMock()
+    )
+    monkeypatch.setattr(
+        feature_export_service, "mark_place_candidates_dirty", AsyncMock()
+    )
+    async with region_client(
+        {"region": reverse},
+        sido={"code": "11", "name": "서울특별시"},
+        sigungu={"code": "11680", "name": "강남구"},
+        emd={"code": "11680101", "name": "역삼동"},
+    ) as client:
+        result = await service.refresh_place_admin_codes_isolated(
+            factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
+        )
+    assert result.outcome == "resolved" and result.dirty
+    assert (place.sigungu_code, place.sigungu_name) == ("11680", "서울특별시 강남구")
+    assert (place.legal_dong_code, place.legal_dong_name) == (
+        "1168010100",
+        "서울특별시 강남구 역삼동",
+    )
+    assert place.admin_code_geo_data_token == TOKEN
+    # 모의 세션 하나가 스냅샷 읽기와 갱신을 모두 기록한다.
+    assert factory.return_value.__aenter__.return_value.commit.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "bjd,legal,emd,expected",
+    [
+        ("5011025626", None, "구좌읍", None),
+        ("5011025626", "구좌읍", None, None),
+        ("5011025626", "월정리", None, "제주특별자치도 제주시 월정리"),
+        ("50110256", "구좌읍", None, None),
+    ],
+)
+async def test_region_contract_li_requires_own_name(bjd, legal, emd, expected):
+    async with region_client(
+        {
+            "region": {"bjd_cd": bjd, "legal_dong": legal, "eup_myeon_dong": emd},
+            "address": {"legal_dong_code": "5011025626"},
+        },
+        sido={"code": "50", "name": "제주특별자치도"},
+        sigungu={"code": "50110", "name": "제주시"},
+        emd={"code": "50110256", "name": "구좌읍"},
+    ) as client:
+        lookup = await lookup_region(client)
+    assert lookup.region.legal_dong_code == "5011025626"
+    assert lookup.region.legal_dong_name == expected
+
+
+async def test_region_contract_hierarchy_matrix():
+    # 완전한 역지오코딩이면 반경을 조회하지 않는다. 각 깊이별 접두어 집합으로 대조한다.
+    for sig, bjd, addr, sido, sgg, emd in product(
+        (None, "11", "11680", "26", "26110"),
+        (None, "11680101", "1168010123", "26110101"),
+        (None, "11680101", "1168010124"),
+        (None, "11", "26"),
+        (None, "11680", "11650", "26110"),
+        (None, "11680101", "11680102", "26110101"),
+    ):
+        candidate = {
+            "region": {"sig_cd": sig, "bjd_cd": bjd},
+            "address": {"legal_dong_code": addr},
+        }
+        district = sig if sig and len(sig) == 5 else None
+        complete = district and (bjd or addr)
+        codes = [sig, bjd, addr] if complete else [sig, bjd, addr, sido, sgg, emd]
+        conflict = any(
+            len({c[:n] for c in codes if c and len(c) >= n}) > 1 for n in (2, 5, 8, 10)
+        )
+        async with region_client(candidate, sido=sido, sigungu=sgg, emd=emd) as client:
+            if conflict:
+                with pytest.raises(ValueError):
+                    await lookup_region(client)
+                continue
+            lookup = await lookup_region(client)
+        district = district or sgg
+        dong = max((bjd or "", addr or "", "" if complete else emd or ""), key=len)
+        expected = (
+            service.AdminRegion(
+                district, None, dong.ljust(10, "0") if dong else None, None, TOKEN
+            )
+            if district or dong
+            else None
+        )
+        assert lookup == service.AdminLookup(expected, TOKEN), codes
+
+
+@pytest.mark.parametrize(
+    "field,widths",
+    [
+        ("sig_cd", (2, 5)),
+        ("bjd_cd", (8, 10)),
+        ("legal_dong_code", (8, 10)),
+        ("sido", (2,)),
+        ("sigungu", (5,)),
+        ("emd", (8,)),
+    ],
+)
+async def test_region_contract_exact_code_widths(field, widths):
+    for code in [
+        *("1" * n for n in range(12)),
+        "１" * widths[0],
+        " " + "1" * widths[0],
+        "1" * widths[0] + "\n",
+        True,
+        11,
+    ]:
+        candidate = {}
+        radius = {}
+        if field in ("sig_cd", "bjd_cd"):
+            candidate["region"] = {field: code}
+        elif field == "legal_dong_code":
+            candidate["address"] = {field: code}
+        else:
+            radius[field] = code
+        async with region_client(candidate, **radius) as client:
+            if (
+                isinstance(code, str)
+                and code.isascii()
+                and code.isdigit()
+                and len(code) in widths
+            ):
+                assert (await lookup_region(client)).data_token == TOKEN
+            else:
+                with pytest.raises((TypeError, ValueError)):
+                    await lookup_region(client)
+
+
+@pytest.mark.parametrize(
+    "reverse,radius",
+    [
+        ({"sig_cd": "11680", "sido": "서울특별시", "bjd_cd": "11680101"}, {}),
+        (
+            {},
+            {
+                "sido": {"code": "11", "name": "서울특별시"},
+                "sigungu": "11680",
+                "emd": "11680101",
+            },
+        ),
+    ],
+)
+async def test_region_contract_parent_name_alone_is_not_a_child(reverse, radius):
+    async with region_client({"region": reverse}, **radius) as client:
+        lookup = await lookup_region(client)
+    assert lookup.region == service.AdminRegion(
+        "11680", None, "1168010100", None, TOKEN
+    )
