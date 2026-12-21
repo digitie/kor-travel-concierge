@@ -1,0 +1,10 @@
+version = 1
+
+[ids]
+task = 'T-[A-Z0-9][A-Z0-9-]*'
+
+[ledger]
+active = "docs/tasks.md"
+done = "docs/tasks.md"
+# 단일 원장에서 진행과 완료를 함께 추적한다.
+active_markers = [" ", "~", "x"]
