@@ -979,8 +979,16 @@ async def test_region_contract_li_refresh_requires_parent_evidence(
             factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
         )
     assert calls == (
-        ["/v2/reverse"] if complete else ["/v2/reverse", "/v2/regions/within-radius"]
+        ["/v2/reverse"]
+        if complete and (not legal or (explicit or "").strip())
+        else ["/v2/reverse", "/v2/regions/within-radius"]
     )
+    parent = (explicit or "").strip()
+    if not complete and parent and nearby and parent != nearby:
+        assert result.outcome == "errored" and not result.dirty
+        assert place.admin_code_geo_data_token == OTHER
+        factory.assert_called_once_with()
+        return
     assert result.outcome == "resolved" and result.dirty
     assert place.admin_code_geo_data_token == TOKEN
     assert (place.sigungu_code, place.sigungu_name) == (
@@ -1030,6 +1038,10 @@ async def test_region_contract_li_cannot_use_ambiguous_radius(
         return httpx.Response(200, json={"status": "OK", **payload})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        if explicit and version == TOKEN and explicit != nearby:
+            with pytest.raises(ValueError, match="명칭 불일치"):
+                await lookup_region(client)
+            return
         lookup = await lookup_region(client)
     assert lookup.region.legal_dong_code == "5011025626"
     assert lookup.region.legal_dong_name is None
@@ -1134,4 +1146,279 @@ async def test_region_contract_parent_name_alone_is_not_a_child(reverse, radius)
         lookup = await lookup_region(client)
     assert lookup.region == service.AdminRegion(
         "11680", None, "1168010100", None, TOKEN
+    )
+
+
+# Geo acc89c76 ReverseLookup → structure_from_lookup → _candidate_from_reverse_item.
+# model_dump(mode='json', exclude_none=True). 리가 없으면 같은 필드에 읍을 보낸다.
+GEO_LI = {
+    "confidence": 1.0,
+    "match_kind": "parcel",
+    "address": {
+        "type": "parcel",
+        "full": "제주특별자치도 제주시 구좌읍",
+        "parcel_address": "제주특별자치도 제주시 구좌읍",
+        "legal_dong_code": "5011025626",
+    },
+    "distance_m": 0.0,
+    "region": {
+        "sig_cd": "50110",
+        "bjd_cd": "5011025626",
+        "sido": "제주특별자치도",
+        "sigungu": "제주시",
+        "legal_dong": "월정리",
+    },
+    "source": "local",
+    "metadata": {
+        "distance_m": 0.0,
+        "zip_source": None,
+        "bd_mgt_sn": None,
+        "rncode_full": None,
+    },
+}
+GEO_EMD_FALLBACK = {
+    **GEO_LI,
+    "region": {**GEO_LI["region"], "legal_dong": "구좌읍"},
+}
+
+
+async def refresh_existing(
+    monkeypatch, candidate, radius, *, li=False, version=TOKEN, success=False
+):
+    factory, place = mock_place_factory(monkeypatch)
+    place.sigungu_code = "50110" if li else "11680"
+    place.sigungu_name = "제주특별자치도 제주시" if li else "서울특별시 강남구"
+    place.legal_dong_code = "5011025626" if li else "1168010100"
+    place.legal_dong_name = place.sigungu_name + (" 월정리" if li else " 역삼동")
+    before = service._admin_snapshot(place, 1)
+    dirty = AsyncMock()
+    monkeypatch.setattr(
+        feature_export_service, "acquire_feature_export_lock", AsyncMock()
+    )
+    monkeypatch.setattr(feature_export_service, "mark_place_candidates_dirty", dirty)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/v2/reverse":
+            body = {"candidates": [candidate], "dataset": {"data_token": TOKEN}}
+        else:
+            body = {
+                "sido": [],
+                "sigungu": [],
+                "emd": [],
+                **radius,
+                "dataset": {"data_token": version},
+            }
+        return httpx.Response(200, json={"status": "OK", **body})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await service.refresh_place_admin_codes_isolated(
+            factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
+        )
+    if success:
+        assert result.outcome == "resolved"
+        assert place.admin_code_geo_data_token == TOKEN
+        assert factory.call_count == 2
+        dirty.assert_awaited_once()
+    else:
+        assert result.outcome == "errored" and not result.dirty
+        factory.assert_called_once_with()
+        dirty.assert_not_awaited()
+        assert service._admin_snapshot(place, 1) == before
+        assert place.admin_code_geo_data_token == OTHER
+    return place, calls
+
+
+@pytest.mark.parametrize("complete", [True, False])
+async def test_region_contract_geo_producer_li(monkeypatch, complete):
+    candidate = {**GEO_LI, "region": dict(GEO_LI["region"])}
+    if not complete:
+        del candidate["region"]["sig_cd"]
+    place, calls = await refresh_existing(
+        monkeypatch,
+        candidate,
+        {
+            "sigungu": [{"code": "50110", "name": "제주시", "relation": "contains"}],
+            "emd": [{"code": "50110256", "name": "구좌읍", "relation": "contains"}],
+        },
+        li=True,
+        success=True,
+    )
+    assert place.legal_dong_name == "제주특별자치도 제주시 월정리"
+    assert place.legal_dong_code == "5011025626"
+    assert calls == ["/v2/reverse", "/v2/regions/within-radius"]
+
+
+@pytest.mark.parametrize(
+    "candidate,code,name,version",
+    [
+        (GEO_EMD_FALLBACK, "50110256", "구좌읍", TOKEN),
+        (GEO_LI, "50110256", "월정리", TOKEN),
+        (GEO_LI, "50110256", None, TOKEN),
+        (GEO_LI, "50110255", "한림읍", TOKEN),
+        (GEO_LI, "50110256", "구좌읍", OTHER),
+        (GEO_LI, "50110256", "구좌읍", None),
+    ],
+)
+async def test_region_contract_preserve_unverified_li(
+    monkeypatch, candidate, code, name, version
+):
+    await refresh_existing(
+        monkeypatch,
+        candidate,
+        {"emd": [{"code": code, "name": name, "relation": "contains"}]},
+        li=True,
+        version=version,
+    )
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"sido": "부산광역시"},
+        {"sigungu": "서초구"},
+        {"legal_dong": "개포동"},
+        {"sigungu": "서초구", "legal_dong": "개포동"},
+    ],
+)
+async def test_region_contract_same_code_conflicting_names(monkeypatch, changed):
+    await refresh_existing(
+        monkeypatch,
+        {
+            "region": {
+                "sig_cd": "11",
+                "bjd_cd": "11680101",
+                "sido": "서울특별시",
+                **changed,
+            }
+        },
+        {
+            "sido": [{"code": "11", "name": "서울특별시", "relation": "contains"}],
+            "sigungu": [{"code": "11680", "name": "강남구"}],
+            "emd": [{"code": "11680101", "name": "역삼동", "relation": "contains"}],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("overlaps", "contains"),
+        ("overlaps", "overlaps"),
+        ("contains", "contains"),
+        ("invalid", "contains"),
+    ],
+)
+async def test_region_contract_relation_selection(monkeypatch, first, second):
+    ok = (first, second) == ("overlaps", "contains")
+    place, _ = await refresh_existing(
+        monkeypatch,
+        {"region": {"sig_cd": "11", "sido": "서울특별시"}},
+        {
+            "sigungu": [{"code": "11680", "name": "강남구", "relation": "contains"}],
+            "emd": [
+                {"code": "11680103", "name": "개포동", "relation": first},
+                {"code": "11680101", "name": "역삼동", "relation": second},
+            ],
+        },
+        success=ok,
+    )
+    assert place.legal_dong_code == "1168010100"
+    assert place.legal_dong_name == "서울특별시 강남구 역삼동"
+
+
+@pytest.mark.parametrize(
+    "radius",
+    [
+        {"sido": [{"code": "11", "name": "부산광역시", "relation": "contains"}]},
+        {"emd": [{"code": "11680101", "name": "역삼동", "relation": "overlaps"}]},
+        {
+            "emd": [
+                {"code": "11680101", "name": "역삼동", "relation": "contains"},
+                {"code": "11680101", "name": "개포동", "relation": "contains"},
+            ]
+        },
+        {
+            "emd": [
+                {"code": "11680101", "name": "역삼동", "relation": "contains"},
+                {"code": "11680101", "name": "역삼동", "relation": "overlaps"},
+            ]
+        },
+    ],
+)
+async def test_region_contract_ambiguous_radius_preserves_existing(monkeypatch, radius):
+    await refresh_existing(
+        monkeypatch, {"region": {"sig_cd": "11", "sido": "서울특별시"}}, radius
+    )
+
+
+@pytest.mark.parametrize("name", ["강남구", None])
+async def test_region_contract_compatible_names(monkeypatch, name):
+    place, _ = await refresh_existing(
+        monkeypatch,
+        {
+            "region": {
+                "sig_cd": "11",
+                "sido": "서울특별시",
+                "sigungu": "강남구",
+                "bjd_cd": "11680101",
+                "legal_dong": "역삼동",
+            }
+        },
+        {
+            "sido": [{"code": "11", "name": "서울 특별시", "relation": "contains"}],
+            "sigungu": [{"code": "11680", "name": name, "relation": "contains"}],
+            "emd": [{"code": "11680101", "relation": "contains"}],
+        },
+        success=True,
+    )
+    assert place.sigungu_name == "서울특별시 강남구"
+    assert place.legal_dong_name == "서울특별시 강남구 역삼동"
+
+
+@pytest.mark.parametrize(
+    "candidate,expected", [(GEO_LI, "resolved"), (GEO_EMD_FALLBACK, "errored")]
+)
+async def test_refresh_li_keeps_persisted_name(
+    session_factory, monkeypatch, candidate, expected
+):
+    monkeypatch.setattr(settings_service, "get_secret", secret)
+    name = "제주특별자치도 제주시 월정리"
+    place_id = await seed(
+        session_factory,
+        sigungu_code="50110",
+        sigungu_name="제주특별자치도 제주시",
+        legal_dong_code="5011025626",
+        legal_dong_name=name,
+        admin_code_geo_data_token=OTHER,
+    )
+    async with region_client(
+        candidate, emd={"code": "50110256", "name": "구좌읍", "relation": "contains"}
+    ) as client:
+        result = await service.refresh_place_admin_codes_isolated(
+            session_factory,
+            place_id,
+            data_token=TOKEN,
+            settings=SETTINGS,
+            http_client=client,
+        )
+    assert result.outcome == expected
+    async with session_factory() as session:
+        place = await session.get(TravelPlace, place_id)
+        assert place.legal_dong_name == name
+        assert place.legal_dong_code == "5011025626"
+        assert place.admin_code_geo_data_token == (
+            TOKEN if expected == "resolved" else OTHER
+        )
+
+
+async def test_region_contract_address_li_does_not_hide_emd_conflict(monkeypatch):
+    await refresh_existing(
+        monkeypatch,
+        {
+            "region": {"bjd_cd": "50110256", "legal_dong": "한림읍"},
+            "address": {"legal_dong_code": "5011025626"},
+        },
+        {"emd": [{"code": "50110256", "name": "구좌읍", "relation": "contains"}]},
     )
