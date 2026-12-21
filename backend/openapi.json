@@ -6243,7 +6243,7 @@
     },
     "/api/v1/categories": {
       "get": {
-        "description": "검수/보정 시 강제 선택할 8자리 카테고리 카탈로그(krtour 코드표 사본, T-070).\n\n프런트 드롭다운이 코드를 골라 `category_code`로 보내면, 확정 장소의\n`category_code_suggestion`과 표시 `category`를 그 코드 기준으로 강제한다.",
+        "description": "검수/보정 시 강제 선택할 8자리 카테고리 카탈로그(Common 장소 분류).\n\n프런트 드롭다운이 코드를 골라 `category_code`로 보내면, 확정 장소의\n`category_code_suggestion`과 표시 `category`를 그 코드 기준으로 강제한다.",
         "operationId": "list_categories_api_v1_categories_get",
         "parameters": [
           {
