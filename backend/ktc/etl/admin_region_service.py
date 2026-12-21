@@ -277,7 +277,7 @@ async def _enrich_place_admin_codes_isolated(
             if region is None:
                 return EnrichResult("skipped")
 
-        if region is not None and _loses_li_name(snapshot, region):
+        if region is not None and _loses_admin_name(snapshot, region):
             return EnrichResult("errored")
 
         async with session_factory() as write_session:
@@ -400,7 +400,7 @@ async def enrich_place_admin_codes(
                 region = await _fetch(client)
     except Exception:  # noqa: BLE001 - 선택적 Geo 조회 실패가 장소 확정을 막지 않게 한다
         return False
-    if region is None or _loses_li_name(place, region):
+    if region is None or _loses_admin_name(place, region):
         return False
     apply_admin_region(place, region)
     return True
@@ -571,15 +571,23 @@ def _is_li(code: str | None) -> bool:
     return bool(code and len(code) == 10 and not code.endswith("00"))
 
 
-def _loses_li_name(
+def _loses_admin_name(
     place: TravelPlace | AdminEnrichmentSnapshot, region: AdminRegion
 ) -> bool:
-    """같은 리의 기존 이름을 검증 불가로 지우거나 새 지문으로 봉인하지 않는다."""
+    """부분 응답으로 같은 지역의 이름을 지운 채 새 지문을 기록하지 않는다."""
     return bool(
-        _is_li(region.legal_dong_code)
-        and place.legal_dong_code == region.legal_dong_code
-        and place.legal_dong_name
-        and not region.legal_dong_name
+        (
+            place.sigungu_code
+            and place.sigungu_name
+            and region.sigungu_code in (None, place.sigungu_code)
+            and not region.sigungu_name
+        )
+        or (
+            place.legal_dong_code
+            and place.legal_dong_name
+            and region.legal_dong_code in (None, place.legal_dong_code)
+            and not region.legal_dong_name
+        )
     )
 
 
@@ -607,6 +615,7 @@ def _region_from_candidate(candidate: dict[str, Any]) -> _RegionParts:
     sigungu_name = _clean_str(region.get("sigungu"))
     legal_name = _clean_str(region.get("legal_dong"))
     emd_name = _clean_str(region.get("eup_myeon_dong"))
+    # 같은 후보의 주소 코드도 읍면동과 상위 명칭의 근거가 된다.
     # 주소만 리까지 구체적이면 region의 읍면동 명칭을 리 후보로 쓰지 않는다.
     if _is_li(dong):
         if bjd and len(bjd) == 8:
@@ -618,9 +627,9 @@ def _region_from_candidate(candidate: dict[str, Any]) -> _RegionParts:
         sido_code=sig if sig and len(sig) == 2 else None,
         sigungu_code=sig if sig and len(sig) == 5 else None,
         dong_code=dong,
-        sido=sido_name if sig or bjd else None,
-        sigungu=sigungu_name if bjd or (sig and len(sig) == 5) else None,
-        dong=dong_name if bjd else None,
+        sido=sido_name if sig or dong else None,
+        sigungu=sigungu_name if dong or (sig and len(sig) == 5) else None,
+        dong=dong_name if dong else None,
         eup_myeon_dong=emd_name,
     )
 

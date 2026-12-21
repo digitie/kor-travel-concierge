@@ -1422,3 +1422,138 @@ async def test_region_contract_address_li_does_not_hide_emd_conflict(monkeypatch
         },
         {"emd": [{"code": "50110256", "name": "구좌읍", "relation": "contains"}]},
     )
+
+
+@pytest.mark.parametrize("code", ["11680101", "1168010100"])
+@pytest.mark.parametrize("field", ["legal_dong", "eup_myeon_dong"])
+@pytest.mark.parametrize("sig", ["11680", "11", None])
+async def test_address_only_emd_retains_names(monkeypatch, code, field, sig):
+    place, calls = await refresh_existing(
+        monkeypatch,
+        {
+            "region": {
+                "sig_cd": sig,
+                "sido": "서울특별시",
+                "sigungu": "강남구",
+                field: "역삼동",
+            },
+            "address": {"legal_dong_code": code},
+        },
+        {"sigungu": [{"code": "11680", "relation": "contains"}]},
+        success=True,
+    )
+    assert place.sigungu_name == "서울특별시 강남구"
+    assert place.legal_dong_code == "1168010100"
+    assert place.legal_dong_name == "서울특별시 강남구 역삼동"
+    assert calls == (
+        ["/v2/reverse"]
+        if sig == "11680"
+        else ["/v2/reverse", "/v2/regions/within-radius"]
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        {"region": {"sig_cd": "11680", "sigungu": "강남구", "bjd_cd": "11680101"}},
+        {"region": {"sig_cd": "11680", "legal_dong": "역삼동", "bjd_cd": "11680101"}},
+        {"region": {"sig_cd": "11680", "sigungu": "강남구"}},
+        {
+            "address": {"legal_dong_code": "11680101"},
+            "region": {"legal_dong": "역삼동"},
+        },
+        {
+            "region": {"sig_cd": "11680", "sigungu": "강남구"},
+            "address": {"legal_dong_code": "1168010100"},
+        },
+    ],
+)
+async def test_partial_response_cannot_erase_existing_name(monkeypatch, candidate):
+    await refresh_existing(monkeypatch, candidate, {})
+
+
+@pytest.mark.parametrize(
+    "field,wrong", [("sigungu", "서초구"), ("legal_dong", "개포동")]
+)
+async def test_address_only_emd_checks_radius_names(monkeypatch, field, wrong):
+    await refresh_existing(
+        monkeypatch,
+        {
+            "region": {
+                "sido": "서울특별시",
+                "sigungu": "강남구",
+                "legal_dong": "역삼동",
+                field: wrong,
+            },
+            "address": {"legal_dong_code": "11680101"},
+        },
+        {
+            "sigungu": [{"code": "11680", "name": "강남구"}],
+            "emd": [{"code": "11680101", "name": "역삼동"}],
+        },
+    )
+
+
+async def test_partial_enrichment_preserves_known_district(monkeypatch):
+    _, place = mock_place_factory(monkeypatch)
+    place.legal_dong_code = None
+    place.sigungu_name = "서울특별시 강남구"
+    before = service._admin_snapshot(place, 1)
+    async with region_client(
+        {
+            "region": {"sig_cd": "11680", "legal_dong": "역삼동"},
+            "address": {"legal_dong_code": "11680101"},
+        }
+    ) as client:
+        assert not await service.enrich_place_admin_codes(
+            MagicMock(), place, http_client=client, settings=SETTINGS
+        )
+    assert service._admin_snapshot(place, 1) == before
+
+
+async def test_new_emd_code_does_not_inherit_old_name(monkeypatch):
+    place, _ = await refresh_existing(
+        monkeypatch,
+        {
+            "region": {"sig_cd": "11680", "sido": "서울특별시", "sigungu": "강남구"},
+            "address": {"legal_dong_code": "11680103"},
+        },
+        {},
+        success=True,
+    )
+    assert place.legal_dong_code == "1168010300"
+    assert place.legal_dong_name is None
+
+
+async def test_unversioned_li_enrichment_can_recover_name_on_refresh(monkeypatch):
+    factory, place = mock_place_factory(monkeypatch)
+    place.sigungu_code = place.legal_dong_code = None
+    place.admin_code_geo_data_token = None
+
+    def unversioned(request):
+        assert request.url.path == "/v2/reverse"
+        return httpx.Response(200, json={"status": "OK", "candidates": [GEO_LI]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unversioned)) as client:
+        assert await service.enrich_place_admin_codes(
+            MagicMock(), place, http_client=client, settings=SETTINGS
+        )
+    assert place.legal_dong_code == "5011025626"
+    assert place.legal_dong_name is None
+    assert place.admin_code_geo_data_token is None
+
+    monkeypatch.setattr(
+        feature_export_service, "acquire_feature_export_lock", AsyncMock()
+    )
+    monkeypatch.setattr(
+        feature_export_service, "mark_place_candidates_dirty", AsyncMock()
+    )
+    async with region_client(
+        GEO_LI, emd={"code": "50110256", "name": "구좌읍"}
+    ) as client:
+        result = await service.refresh_place_admin_codes_isolated(
+            factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
+        )
+    assert result.outcome == "resolved" and result.dirty
+    assert place.legal_dong_name == "제주특별자치도 제주시 월정리"
+    assert place.admin_code_geo_data_token == TOKEN
