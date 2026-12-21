@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Literal
 
 import httpx
+from kortravelcommon.geo_data_version import DATA_TOKEN_PATTERN, compare_data_tokens
 from kortravelcommon.ops.request_id import current_request_id
 from sqlalchemy import BigInteger, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -149,7 +151,7 @@ async def refresh_place_admin_codes_isolated(
     settings: Settings | None = None,
 ) -> EnrichResult:
     """코드가 이미 있어도 재해결하되 정상 응답·요청 snapshot만 조건부 적용한다."""
-    if parse_data_token(data_token) != data_token:
+    if parse_data_token(data_token) is None:
         raise ValueError("유효한 geo 데이터 토큰이 필요합니다")
     return await _enrich_place_admin_codes_isolated(
         session_factory,
@@ -262,7 +264,7 @@ async def _enrich_place_admin_codes_isolated(
             )
             region = lookup.region
             # 릴리스가 호출 사이에 바뀌거나 옛 서버가 토큰을 주지 않으면 봉인하지 않는다.
-            if lookup.data_token != force_token:
+            if compare_data_tokens(force_token, lookup.data_token) != "match":
                 return EnrichResult("errored")
         else:
             region = await resolve_admin_region(
@@ -318,7 +320,7 @@ async def _enrich_place_admin_codes_isolated(
                 )
             await write_session.commit()
             return EnrichResult(outcome, dirty=dirty)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 격리 세션의 실패는 장소별 재시도 대상으로 반환한다
         return EnrichResult("errored")
 
 
@@ -392,7 +394,7 @@ async def enrich_place_admin_codes(
         else:
             async with ops_console.http_client(timeout=GEO_HTTP_TIMEOUT) as client:
                 region = await _fetch(client)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 선택적 Geo 조회 실패가 장소 확정을 막지 않게 한다
         return False
     if region is None:
         return False
@@ -474,18 +476,11 @@ async def fetch_admin_region_lookup(
     if best_region is not None and radius_region.region is not None:
         merged = _merge_region(best_region, radius_region.region)
         return AdminLookup(merged, merged.data_token)
-    if best_region is not None:
-        if best_region.data_token != radius_region.data_token:
-            best_region = replace(best_region, data_token=None)
-        return AdminLookup(best_region, best_region.data_token)
-    if radius_region.region is not None:
-        if data_token != radius_region.data_token:
-            return AdminLookup(replace(radius_region.region, data_token=None), None)
-        return radius_region
-    # 코드가 없더라도 두 정상 응답이 같은 릴리스에서 왔을 때만 시도 완료로 삼는다.
-    return AdminLookup(
-        None, data_token if data_token == radius_region.data_token else None
-    )
+    # 코드가 없더라도 두 정상 응답의 버전이 일치할 때만 시도 완료로 삼는다.
+    region = best_region or radius_region.region
+    if compare_data_tokens(data_token, radius_region.data_token) != "match":
+        return AdminLookup(replace(region, data_token=None) if region else None, None)
+    return AdminLookup(region, data_token)
 
 
 async def _fetch_region_within_radius(
@@ -607,7 +602,7 @@ def _merge_region(primary: AdminRegion, fallback: AdminRegion) -> AdminRegion:
         legal_dong_code=primary.legal_dong_code or fallback.legal_dong_code,
         legal_dong_name=primary.legal_dong_name or fallback.legal_dong_name,
         data_token=primary.data_token
-        if primary.data_token == fallback.data_token
+        if compare_data_tokens(primary.data_token, fallback.data_token) == "match"
         else None,
     )
 
@@ -648,12 +643,7 @@ def _configured(value: str | None) -> bool:
 
 def parse_data_token(value: Any) -> str | None:
     """geo ADR-069의 dd1- 서빙 내용 지문 토큰만 인정한다."""
-    if (
-        isinstance(value, str)
-        and len(value) == 36
-        and value.startswith("dd1-")
-        and all(c in "0123456789abcdef" for c in value[4:])
-    ):
+    if isinstance(value, str) and re.fullmatch(DATA_TOKEN_PATTERN, value):
         return value
     return None
 

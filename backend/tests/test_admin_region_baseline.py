@@ -220,3 +220,16 @@ def test_changed_release_resets_baseline_and_keeps_legacy_progress():
         None,
         False,
     )
+
+
+@pytest.mark.parametrize("saved", [None, "", TOKEN + "\n", 123])
+def test_invalid_progress_is_not_a_release_change(saved):
+    raw = json.dumps({"token": saved, "after": 7, "ceiling": 12})
+    with pytest.raises(ValueError, match="진행 위치 형식 오류"):
+        refresh.read_progress(raw, OTHER)
+
+
+def test_progress_keeps_the_sweep_bounds_only_for_the_same_release():
+    raw = json.dumps({"token": TOKEN, "after": 7, "ceiling": 12})
+    assert refresh.read_progress(raw, TOKEN) == (7, 12, False)
+    assert refresh.read_progress(raw, OTHER) == (0, None, False)

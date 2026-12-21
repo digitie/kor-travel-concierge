@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -412,10 +413,93 @@ async def test_empty_radius_of_other_release_cannot_seal_partial_reverse():
 
 
 @pytest.mark.parametrize(
-    "token", ["a" * 40, "dd1-" + "A" * 32, "dd1-" + "0" * 31, "dd1-" + "g" * 32]
+    "token",
+    [
+        "a" * 40,
+        "dd1-" + "A" * 32,
+        "dd1-" + "0" * 31,
+        "dd1-" + "g" * 32,
+        TOKEN + "\n",
+        " " + TOKEN,
+        "dd1-" + "０" * 32,
+        None,
+        False,
+        [TOKEN],
+    ],
 )
 def test_invalid_token_format_rejected(token):
     assert service.parse_data_token(token) is None
+
+
+@pytest.mark.parametrize("token", [None, "", TOKEN + "\n", False])
+async def test_forced_refresh_requires_a_version_before_opening_session(token):
+    def forbidden():
+        pytest.fail("버전 없는 재해결은 일반 보강으로 전환하면 안 된다")
+
+    with pytest.raises(ValueError, match="유효한 geo 데이터 토큰"):
+        await service.refresh_place_admin_codes_isolated(
+            forbidden, 1, data_token=token, settings=SETTINGS
+        )
+
+
+@pytest.mark.parametrize("observed", [None, OTHER])
+async def test_forced_refresh_stops_before_write_on_version_drift(
+    monkeypatch, observed
+):
+    place = TravelPlace(place_id=1, latitude=37.5, longitude=127.0)
+    factory = MagicMock()
+    session = factory.return_value.__aenter__.return_value
+    row = MagicMock()
+    row.one_or_none.return_value = (place, 1)
+    session.execute = AsyncMock(return_value=row)
+    session.commit = AsyncMock()
+    monkeypatch.setattr(settings_service, "get_secret", secret)
+    lookup = AsyncMock(return_value=service.AdminLookup(region(observed), observed))
+    monkeypatch.setattr(service, "resolve_admin_region_lookup", lookup)
+
+    result = await service.refresh_place_admin_codes_isolated(
+        factory, 1, data_token=TOKEN, settings=SETTINGS
+    )
+
+    lookup.assert_awaited_once()
+    assert result.outcome == "errored" and not result.dirty
+    factory.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "reverse,radius,expected",
+    [
+        (TOKEN, TOKEN, TOKEN),
+        (TOKEN, OTHER, None),
+        (None, TOKEN, None),
+        (TOKEN, None, None),
+        (None, None, None),
+    ],
+)
+async def test_empty_lookups_only_seal_a_shared_version(reverse, radius, expected):
+    def handler(request):
+        if request.url.path == "/v2/reverse":
+            payload = {"candidates": [], "dataset": {"data_token": reverse}}
+        else:
+            assert request.url.path == "/v2/regions/within-radius"
+            payload = {
+                "sido": [],
+                "sigungu": [],
+                "emd": [],
+                "dataset": {"data_token": radius},
+            }
+        return httpx.Response(200, json={"status": "OK", **payload})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        lookup = await service.fetch_admin_region_lookup(
+            client,
+            lat=37.5,
+            lon=127,
+            base_url=SETTINGS.KOR_TRAVEL_GEO_V2_BASE_URL,
+            api_key="fixture",
+        )
+    assert lookup.region is None
+    assert lookup.data_token == expected
 
 
 async def test_coordinate_correction_clears_attempt_before_new_enrichment(
