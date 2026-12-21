@@ -57,7 +57,8 @@ _GROUPS = {
 }
 _RUN = """runId jobName status creationTime startTime endTime updateTime
           repositoryOrigin { repositoryLocationName repositoryName } tags { key value }"""
-_TICK = "status ticks(limit: 1) { status timestamp runIds }"
+# 네 상태를 모두 지정해야 Dagster가 전체 이력 순위 계산 대신 대상별 최신 한 건을 읽는다.
+_TICK = "status ticks(limit: 1, statuses: [STARTED, SKIPPED, SUCCESS, FAILURE]) { status timestamp runIds }"
 _OPERATIONS = {
     "KtOpsConciergeRepository": """
         query KtOpsConciergeRepository($selector: RepositorySelector!) {

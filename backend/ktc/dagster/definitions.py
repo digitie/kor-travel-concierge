@@ -444,7 +444,12 @@ def reconcile(context):
             )
             continue
         recovered += int(rt.sensor_run(reclaim(row, native)))
-    if processed == len(rows) and len(rows) < rt.PAGE_SIZE:
+    if processed < len(rows):
+        context.log.info(
+            "소유 실행 회수 예산 소진 checked=%d pending=%d recovered=%d",
+            processed, len(rows) - processed, recovered,
+        )
+    elif len(rows) < rt.PAGE_SIZE:
         after = 0
     context.update_cursor(str(after))
     if deadline - time.monotonic() >= 5:  # 조회 2초씩과 공용 루프 취소 유예 1초
