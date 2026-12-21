@@ -2030,7 +2030,7 @@ async def trigger_deep_research(
 
 @router.get("/categories")
 async def list_categories() -> list[dict[str, Any]]:
-    """검수/보정 시 강제 선택할 8자리 카테고리 카탈로그(krtour 코드표 사본, T-070).
+    """검수/보정 시 강제 선택할 8자리 카테고리 카탈로그(Common 장소 분류).
 
     프런트 드롭다운이 코드를 골라 `category_code`로 보내면, 확정 장소의
     `category_code_suggestion`과 표시 `category`를 그 코드 기준으로 강제한다.
