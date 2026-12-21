@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import OverviewPage from "@/app/(admin)/ops/overview/page";
-import { session } from "@/lib/ops-read";
+import { accessKey, session } from "@/lib/ops-read";
 import { OpsLiveProvider } from "./OpsLive";
 import { OpsObservations } from "./OpsObservations";
 
@@ -338,4 +338,12 @@ it("실시간 티켓 403은 개요와 두 캐시를 닫고 재검증 뒤 새 연
   expect(cache().some(q => previous.includes(q.queryHash))).toBe(false);
   expect(issue).toHaveBeenCalledTimes(2);
   expect(socket).toHaveBeenCalledExactlyOnceWith("wss://admin.invalid/live", ["kt-ops-live.v1", "new-ticket"]);
+});
+
+it("권한 순서와 중복은 무시하고 세션 변경과 토픽 회수는 구분한다", () => {
+  const access = { revision: "a", capabilities: ["logs", "live"], actions: [], topics: ["log.tail"] };
+  const key = accessKey(access);
+  expect(accessKey({ ...access, capabilities: ["live", "logs", "logs"] })).toBe(key);
+  expect(accessKey({ ...access, revision: "b" })).not.toBe(key);
+  expect(accessKey({ ...access, topics: [] })).not.toBe(key);
 });

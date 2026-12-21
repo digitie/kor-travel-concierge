@@ -366,3 +366,15 @@ async def test_stop_during_database_retry_keeps_old_link_unverified(
     assert candidate.orchestrator_run_id == run.run_id
     assert (candidate.retry_count, candidate.orchestrator_attempt) == (3, 3)
     assert not monitor._matches(candidate, run)
+
+
+def test_budget_before_first_owner_keeps_cursor(observation, monkeypatch):
+    context, _ = observation
+    monkeypatch.setattr(definitions, "owned_page", AsyncMock(return_value=[NS(id=8)]))
+    monkeypatch.setattr(definitions, "time", NS(monotonic=Mock(side_effect=[0, 25, 25])))
+    assert definitions.reconcile(context) == 0
+    context.update_cursor.assert_called_once_with("7")
+    context.log.info.assert_called_once()
+    assert context.log.info.call_args.args[1:] == (0, 1, 0)
+    assert context.log.info.call_args.kwargs["extra"]["recovery_scan"] == "partial"
+    context.store.get_runs.assert_not_called()

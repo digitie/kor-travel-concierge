@@ -1,4 +1,4 @@
-import { createOpsLiveReaders, createOpsSessionEvents, type OpsCapabilities, type OpsGet, type OpsEnvelope } from "@kor-travel/ui/ops";
+import { createOpsLiveReaders, createOpsSessionEvents, opsCapabilitiesKey, type OpsCapabilities, type OpsGet, type OpsEnvelope } from "@kor-travel/ui/ops";
 
 export async function readOps<T>(path: string, signal: AbortSignal): Promise<OpsEnvelope<T>> {
   const response = await fetch("/api/v1/admin/ops" + path, { cache: "no-store", signal });
@@ -27,15 +27,20 @@ export async function verifyAdmin(signal: AbortSignal, retryUnavailable = false)
 
 export type Access = OpsCapabilities & { revision: string };
 
+export function accessKey(access: Access) {
+  return JSON.stringify([access.revision, opsCapabilitiesKey(access)]);
+}
+
 export async function readAccess(signal: AbortSignal, expectedRevision?: string) {
   const revision = await verifyAdmin(signal, expectedRevision !== undefined);
   signal.throwIfAborted();
   if (!revision?.trim() || (expectedRevision !== undefined && revision !== expectedRevision)) return null;
   const { data, meta } = await readOps<OpsCapabilities>("/capabilities", signal);
   signal.throwIfAborted();
-  if (!Array.isArray(data?.capabilities) || !Array.isArray(data.actions)) return null;
-  const access: Access = { revision, capabilities: [...data.capabilities].sort(),
-    actions: [...data.actions].sort(), topics: [...(data.topics ?? [])].sort() };
+  const topics = data?.topics ?? [];
+  if (![data?.capabilities, data?.actions, topics].every(values =>
+    Array.isArray(values) && values.every(value => typeof value === "string"))) return null;
+  const access: Access = { revision, capabilities: data.capabilities, actions: data.actions, topics };
   return { access, meta };
 }
 

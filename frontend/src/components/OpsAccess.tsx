@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 
 import { MenuAccessContext } from "@/lib/ops-menu-access";
 import { useLiveSession } from "@/components/OpsLive";
-import { readAccess, session, type Access } from "@/lib/ops-read";
+import { accessKey, readAccess, session, type Access } from "@/lib/ops-read";
 
 const AccessContext = createContext<Access>({ capabilities: [], actions: [], topics: [], revision: "" });
 
@@ -22,7 +22,7 @@ export function OpsAccess({ required, children }: { required: readonly string[];
   const verify = useCallback(async (signal: AbortSignal) => {
     const next = await readAccess(AbortSignal.any([signal, AbortSignal.timeout(10_000)])).catch(() => null);
     signal.throwIfAborted();
-    const key = next && JSON.stringify(next.access);
+    const key = next && accessKey(next.access);
     const capabilities = new Set(next?.access.capabilities);
     const allowed = next && required.every(name => capabilities.has(name));
     publish(next?.access.capabilities ?? []);
@@ -67,7 +67,7 @@ export function useOpsActions(refresh: () => void) {
       const signal = AbortSignal.any([active, AbortSignal.timeout(10_000)]);
       const current = await readAccess(signal);
       signal.throwIfAborted();
-      if (JSON.stringify(current?.access) !== JSON.stringify(access)) {
+      if (!current || accessKey(current.access) !== accessKey(access)) {
         session.invalidate();
         throw new Error("운영 권한을 다시 확인하세요.");
       }

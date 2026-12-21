@@ -5,9 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 from kortravelcommon.testing.prometheus import (
+    assert_promtool_rules,
     assert_rules_metrics_exposed,
-    run_promtool_check,
-    run_promtool_test,
 )
 from starlette.requests import Request
 
@@ -19,8 +18,7 @@ RULES = Path(__file__).resolve().parents[2] / "deploy/prometheus/alerts.yml"
 
 
 def test_alert_rules_with_promtool():
-    run_promtool_check(RULES).assert_ok()
-    run_promtool_test(RULES, RULES.parent / "tests/alerts_test.yml").assert_ok()
+    assert_promtool_rules(RULES, RULES.parent / "tests/alerts_test.yml")
 
 
 def _request(

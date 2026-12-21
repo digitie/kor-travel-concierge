@@ -181,6 +181,8 @@ tests:
         values: '1x42'
       - series: 'ktc_crawl_runs{job="kor-travel-concierge-api",state="running"}'
         values: '_x32 1x10'
+      - series: 'ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"}'
+        values: '1+60x42'
     alert_rule_test:
       - eval_time: 29m
         alertname: KorTravelConciergeQueueStuck
@@ -248,4 +250,15 @@ tests:
               description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
       - eval_time: 26m
         alertname: KorTravelConciergeSecretUnreadable
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'ktc_crawl_runs{job="kor-travel-concierge-api",state="pending"}'
+        values: '1x42'
+      - series: 'ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"}'
+        values: '1x42'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: KorTravelConciergeQueueStuck
         exp_alerts: []

@@ -83,6 +83,8 @@ jobs:
             -r backend/requirements.txt -r etl/requirements.txt \
             -r mcp/requirements.txt -r dagster/requirements.txt
           python -m pip check
+      - name: Check OpenAPI snapshot
+        run: python backend/scripts/export_openapi.py --check
       - name: pytest
         working-directory: backend
         # 느린 시험 상위 목록을 남겨 다음 최적화(샤딩·고정 비용)의 근거로 쓴다.

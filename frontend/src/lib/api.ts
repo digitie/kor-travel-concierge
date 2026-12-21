@@ -1,3 +1,4 @@
+import { readAdminIdentityResponse } from "@kor-travel/ui/admin-identity";
 import type { SecretStatus } from "@kor-travel/ui/settings";
 import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
 import {
@@ -567,10 +568,12 @@ export function formatApiErrorDetail(body: unknown, rawBody: string): string {
   return rawBody.trim();
 }
 
-async function requestJson<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await requestOk(path, init);
+  return (await response.json()) as T;
+}
+
+async function requestOk(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: buildHeaders(init.headers),
@@ -601,7 +604,7 @@ async function requestJson<T>(
         : `API 요청 실패(${response.status})`,
     );
   }
-  return (await response.json()) as T;
+  return response;
 }
 
 // 외부 공급 API 테스트용 raw 프로브. requestJson과 달리 실패해도 throw/redirect 하지
@@ -1266,7 +1269,10 @@ export async function listLoginEvents(): Promise<LoginEventSummary[]> {
  * `useAdminRoles`/`hasAdminRole`로만 읽는다(AC-17, `@/lib/admin-identity`).
  */
 export async function getAdminIdentity(): Promise<unknown> {
-  return requestJson<unknown>("/api/v1/admin/me");
+  // HTTP 오류는 기존 처리를 유지하고, 2xx 형식 오류는 이전 권한을 대체한다.
+  const result = await readAdminIdentityResponse(await requestOk("/api/v1/admin/me"));
+  if (result.kind !== "identity") throw new Error("관리자 응답을 읽지 못했습니다.");
+  return result.body;
 }
 
 export async function resolveCandidate(

@@ -2,7 +2,7 @@
 
 import type { UseQueryResult } from "@tanstack/react-query";
 
-import { OpsFacts, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
+import { OpsFacts, OpsMeter, OpsToneBadge, redactText } from "@kor-travel/ui/ops";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useQuery } from "@tanstack/react-query";
@@ -299,9 +299,7 @@ function RunProgressPanel({
             {targetName}
           </h2>
           <p className="mt-2 line-clamp-2 text-[13px] text-text-secondary">
-            {run.last_error ??
-              run.current_message ??
-              runResultLabel(result, Boolean(run.result))}
+            {redactText(run.last_error ?? run.current_message ?? runResultLabel(result, Boolean(run.result)))}
           </p>
           <p className="mt-2 break-all font-mono text-[11px] text-text-secondary">
             {run.job_id}

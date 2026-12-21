@@ -6,6 +6,7 @@ import signal
 import time
 
 from kortravelcommon.dagster import reconciliation_sensor
+from kortravelcommon.dagster_diagnostics import RecoveryObservation
 from kortravelcommon.dagster_retry import retry_in_op
 
 from dagster import (
@@ -444,7 +445,15 @@ def reconcile(context):
             )
             continue
         recovered += int(rt.sensor_run(reclaim(row, native)))
-    if processed == len(rows) and len(rows) < rt.PAGE_SIZE:
+    if processed < len(rows):
+        # owned_page 조회는 끝났다. 남은 페이지 행 수는 전체 잔여 실행 수가 아니다.
+        scan = RecoveryObservation(scan_started=True, scan_complete=False, recovered_count=recovered)
+        context.log.info(
+            "소유 실행 회수 예산 소진 checked=%d pending=%d recovered=%d",
+            processed, len(rows) - processed, recovered,
+            extra={"recovery_scan": scan.scan_state},
+        )
+    elif len(rows) < rt.PAGE_SIZE:
         after = 0
     context.update_cursor(str(after))
     if deadline - time.monotonic() >= 5:  # 조회 2초씩과 공용 루프 취소 유예 1초

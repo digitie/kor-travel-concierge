@@ -6,7 +6,7 @@ import type {
   UseInfiniteQueryResult,
 } from "@tanstack/react-query";
 
-import { CursorPager, FilterBar, OpsMeter, OpsToneBadge } from "@kor-travel/ui/ops";
+import { CursorPager, FilterBar, OpsMeter, OpsToneBadge, redactText } from "@kor-travel/ui/ops";
 import { RefreshButton } from "@kor-travel/ui/refresh-button";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
@@ -312,13 +312,11 @@ function RunStatusTable({
               <>
                 <div className="max-w-[22rem] text-text-secondary">
                   <p className="line-clamp-2 whitespace-normal">
-                    {run.current_message ??
-                      run.status_logs.at(-1)?.message ??
-                      "-"}
+                    {redactText(run.current_message ?? run.status_logs.at(-1)?.message ?? "-")}
                   </p>
                   {run.last_error ? (
                     <p className="line-clamp-1 text-destructive">
-                      {run.last_error}
+                      {redactText(run.last_error)}
                     </p>
                   ) : null}
                 </div>
