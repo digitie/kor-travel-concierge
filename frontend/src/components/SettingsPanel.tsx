@@ -107,6 +107,19 @@ function SessionSettings({ view, sessionKey, canEdit }: SettingsView & { session
   );
 }
 
+function auditSection(view: SettingsView["view"], canEdit: boolean, sessionKey: string) {
+  if (view === "credentials") return null;
+  if (!canEdit) {
+    return view === "audit" ? <p role="status">로그인 기록은 관리자만 볼 수 있습니다.</p> : null;
+  }
+  return (
+    <>
+      <LoginEventSettings sessionKey={sessionKey} />
+      {view === "audit" ? <AdminAuditHistory /> : null}
+    </>
+  );
+}
+
 function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { sessionKey: string; canEdit: boolean }) {
   // 감사 전용 URL에서는 일반 설정이나 키를 요청하지 않는다.
   const showSettings = view !== "audit";
@@ -133,16 +146,7 @@ function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { session
           {settings && <PublicApiKeySettings canEdit={canEdit} />}
         </>
       ),
-      audit: view !== "credentials" && (
-        canEdit ? (
-          <>
-            <LoginEventSettings sessionKey={sessionKey} />
-            {view === "audit" ? <AdminAuditHistory /> : null}
-          </>
-        ) : view === "audit" ? (
-          <p role="status">로그인 기록은 관리자만 볼 수 있습니다.</p>
-        ) : null
-      ),
+      audit: auditSection(view, canEdit, sessionKey),
     }} />
   );
 }
