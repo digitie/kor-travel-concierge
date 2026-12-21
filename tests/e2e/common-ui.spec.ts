@@ -8,7 +8,7 @@ import {
   expectCallTimeline,
   expectInboundCall,
 } from "../vendor/common-ui/ops-browser-test";
-import { login, mockApi } from "./common-ui-fixtures";
+import { candidates, envelope, login, mockApi } from "./common-ui-fixtures";
 
 test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적용한다", async ({ page }) => {
   await mockApi(page);
@@ -693,3 +693,132 @@ for (const width of [390, 1440]) {
     await expectCallTimeline(page, link, href, "Concierge inbound trace");
   });
 }
+
+async function openReviewSearch(page: Page) {
+  await login(page, "/review");
+  await page.getByRole("button", { name: "목록/관리", exact: true }).click();
+  await expect(page.getByRole("table").filter({ hasText: "검증 장소 1" })).toBeVisible();
+  return page.getByRole("textbox", { name: "검수 후보 검색" });
+}
+
+test("검수 검색은 한글 조합 후 한 번 제출하고 늦은 목록 응답과 새 입력을 분리한다", async ({ page }) => {
+  await mockApi(page);
+  const queries: string[] = [];
+  const first = "검증 장소 1";
+  const second = "검증 장소 2";
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/destinations/unmatched?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const q = params.get("q") ?? "";
+    if (q && !params.has("newer_than_id")) {
+      queries.push(q);
+      if (q === first) await gate;
+    }
+    const items = candidates.filter(item => item.ai_place_name?.includes(q));
+    await route.fulfill({ json: { ...envelope(items), newest_id: items.at(-1)?.id ?? 0 } });
+  });
+  const input = await openReviewSearch(page);
+  const node = await input.elementHandle();
+  const currentQuery = () => new URL(page.url()).searchParams.get("q");
+  await expect(input).toHaveAttribute("maxlength", "255");
+  await input.focus();
+  await input.dispatchEvent("compositionstart");
+  await input.fill("검증 장");
+  await page.waitForTimeout(500);
+  expect(queries).toEqual([]);
+  expect(currentQuery()).toBeNull();
+  await input.fill("  " + first + " ");
+  await input.dispatchEvent("compositionend", { data: first });
+  const lateResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/destinations/unmatched" && url.searchParams.get("q") === first;
+  });
+  try {
+    await expect.poll(() => queries).toEqual([first]);
+    expect(currentQuery()).toBe(first);
+    await input.fill(second);
+    await expect.poll(() => queries).toEqual([first, second]);
+    await expect(page.getByRole("table").filter({ hasText: first })).toHaveCount(0);
+    await expect(page.getByRole("table").filter({ hasText: second })).toBeVisible();
+    await input.dispatchEvent("compositionstart");
+    await input.fill("새 초안");
+  } finally {
+    release();
+  }
+  await (await lateResponse).finished();
+  await page.waitForTimeout(500);
+  expect(queries).toEqual([first, second]);
+  expect(currentQuery()).toBe(second);
+  await expect(page.getByRole("table").filter({ hasText: second })).toBeVisible();
+  await expect(input).toHaveValue("새 초안");
+  expect(await node!.evaluate(el => document.activeElement === el)).toBe(true);
+});
+
+test("검수 검색은 빈 q의 필터 해제와 같은 q의 뒤로 가기에서 이전 입력을 폐기한다", async ({ page }) => {
+  await mockApi(page);
+  const queries: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/destinations/unmatched" && url.searchParams.has("q"))
+      queries.push(url.searchParams.get("q")!);
+  });
+  const input = await openReviewSearch(page);
+  await page.evaluate(() => {
+    const url = new URL(location.href);
+    url.searchParams.set("is_domestic", "true");
+    history.pushState(null, "", url);
+    window.dispatchEvent(new Event("ktc:review-url-change"));
+  });
+  const clear = page.getByRole("button", { name: "필터 해제", exact: true });
+  await expect(clear).toBeVisible();
+  const old = await input.elementHandle();
+  await input.dispatchEvent("compositionstart");
+  await input.fill("취소할 조합");
+  await clear.click();
+  await expect(input).toHaveValue("");
+  await old!.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await page.waitForTimeout(500);
+  await expect(input).toHaveValue("");
+  await input.fill("예약한 초안");
+  await page.goBack();
+  await expect(input).toHaveValue("");
+  await page.waitForTimeout(500);
+  expect(new URL(page.url()).searchParams.has("q")).toBe(false);
+  expect(queries).toEqual([]);
+  await input.fill("  제주 + %  ");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("제주 + %");
+  await page.goForward();
+  await expect(input).toHaveValue("");
+});
+
+test("검수 검색은 잘못된 퍼센트 인코딩을 안전하게 읽고 정렬 시 조합을 보존한다", async ({ page }) => {
+  await mockApi(page);
+  await login(page, "/review");
+  await page.getByRole("button", { name: "목록/관리", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "검수 후보 검색" });
+  await expect(input).toBeVisible();
+  await page.evaluate(() => {
+    history.pushState(null, "", location.href + "&q=%20%EC%84%9C%EC%9A%B8%ZZ%20");
+    window.dispatchEvent(new Event("ktc:review-url-change"));
+  });
+  await expect(input).toHaveValue("서울%ZZ");
+  const original = await input.elementHandle();
+  await input.dispatchEvent("compositionstart");
+  await input.fill("제주");
+  const sort = page.getByRole("combobox", { name: "검수 후보 정렬" });
+  if (await sort.evaluate(el => el.tagName === "SELECT")) {
+    await sort.selectOption("newest");
+  } else {
+    await sort.click();
+    await page.getByRole("option", { name: "최신 후보 우선" }).click();
+  }
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("newest");
+  await expect(input).toHaveValue("제주");
+  expect(await original!.evaluate(el => el.isConnected)).toBe(true);
+  await input.dispatchEvent("compositionend", { data: "제주" });
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("제주");
+  await input.fill("   ");
+  await expect.poll(() => new URL(page.url()).searchParams.has("q")).toBe(false);
+  expect(new URL(page.url()).searchParams.get("sort")).toBe("newest");
+});

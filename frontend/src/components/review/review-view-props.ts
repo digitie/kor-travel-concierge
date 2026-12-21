@@ -85,6 +85,7 @@ const reviewQueueSidebarKeys = [
   "candidates",
   "candidateTotal",
   "reviewQuery",
+  "reviewSearchResetKey",
   "updateReviewQuery",
   "reviewStatus",
   "updateReviewListState",

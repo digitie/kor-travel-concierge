@@ -25,10 +25,10 @@ import type { ReprocessStage } from "@/lib/api";
 import { REVIEW_BULK_SELECTION_MAX } from "@/lib/api";
 import {
   DEFAULT_REVIEW_LIST_STATE,
-  reconcileReviewSearchDraft,
+  normalizeReviewQuery,
 } from "@/lib/review-list-state";
 import { RefreshCwIcon, SearchIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useImeSearch } from "@kor-travel/ui/use-ime-search";
 
 import { reprocessStageLabel } from "./review-workspace-model";
 import { ReviewQueueFilters } from "./ReviewQueueFilters";
@@ -36,44 +36,20 @@ import { ReviewQueueRows } from "./ReviewQueueRows";
 
 function ReviewQueueSearch({
   value,
+  resetKey,
   onDebouncedChange,
 }: {
   value: string;
+  resetKey: number;
   onDebouncedChange: (value: string) => void;
 }) {
-  const [searchDraft, setSearchDraft] = useState({
-    draft: value,
-    previousValue: value,
-    pendingValue: null as string | null,
+  const { inputKey, inputProps } = useImeSearch({
+    value,
+    resetKey,
+    delayMs: 300,
+    normalize: normalizeReviewQuery,
+    onCommit: onDebouncedChange,
   });
-  const [isComposing, setIsComposing] = useState(false);
-  if (value !== searchDraft.previousValue) {
-    const reconciled = reconcileReviewSearchDraft({
-      draft: searchDraft.draft,
-      previousValue: searchDraft.previousValue,
-      value,
-      pendingValue: searchDraft.pendingValue,
-    });
-    setSearchDraft({
-      draft: reconciled.draft,
-      previousValue: value,
-      pendingValue: null,
-    });
-  }
-  const draft = searchDraft.draft;
-  const setDraft = (draft: string) =>
-    setSearchDraft((current) => ({ ...current, draft }));
-
-  useEffect(() => {
-    if (isComposing) return;
-    const normalized = draft.trim().slice(0, 255);
-    if (normalized === value) return;
-    const timer = window.setTimeout(() => {
-      setSearchDraft((current) => ({ ...current, pendingValue: normalized }));
-      onDebouncedChange(normalized);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [draft, isComposing, onDebouncedChange, value]);
 
   return (
     <div className="relative">
@@ -83,13 +59,8 @@ function ReviewQueueSearch({
         className="pl-8"
         maxLength={255}
         placeholder="후보명·위치 힌트 검색"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onCompositionStart={() => setIsComposing(true)}
-        onCompositionEnd={(event) => {
-          setDraft(event.currentTarget.value);
-          setIsComposing(false);
-        }}
+        key={inputKey}
+        {...inputProps}
       />
     </div>
   );
@@ -106,6 +77,7 @@ export function ReviewQueueSidebar(
     candidates,
     candidateTotal,
     reviewQuery,
+    reviewSearchResetKey,
     updateReviewQuery,
     reviewStatus,
     updateReviewListState,
@@ -161,6 +133,7 @@ export function ReviewQueueSidebar(
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto lg:flex lg:flex-col lg:gap-2 lg:space-y-0 lg:overflow-hidden">
           <ReviewQueueSearch
             value={reviewQuery}
+            resetKey={reviewSearchResetKey}
             onDebouncedChange={updateReviewQuery}
           />
           <ReviewQueueFilters {...reviewQueueFiltersProps(model)} />
