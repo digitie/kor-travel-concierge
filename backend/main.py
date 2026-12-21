@@ -29,7 +29,7 @@ from kortravelcommon.secrets import (
     SecretKeyMissing,
 )
 from kortravelcommon.validation import safe_validation_errors
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from kortravelcommon.web.metrics_response import metrics_response
 from sqlalchemy import text
 
 from ktc import telemetry
@@ -197,7 +197,7 @@ def create_app() -> FastAPI:
         dependencies=[Depends(require_prometheus_access)],
     )
     async def prometheus_metrics() -> Response:
-        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+        return metrics_response()
 
     app.include_router(router)
     # 운영 콘솔 `{ops}`(T-221): 실시간 채널·브리지·capabilities. 수명은 lifespan이 쥔다.

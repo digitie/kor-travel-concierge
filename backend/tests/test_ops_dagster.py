@@ -117,12 +117,30 @@ def test_ops_dagster_native_links_and_domain_tags(monkeypatch, public, valid):
     async def fake_request(_client, method, url, *, json, **kwargs):
         payload = {
             "repositoryOrError": repo,
-            "runsOrError": {"__typename": "Runs", "results": []},
+            "runsOrError": {
+                "__typename": "Runs",
+                "results": [
+                    {
+                        "runId": str(i),
+                        "jobName": "concierge_batch",
+                        "status": status,
+                        "repositoryOrigin": {
+                            "repositoryLocationName": location,
+                            "repositoryName": "__repository__" if i < 3 else "other",
+                        },
+                    }
+                    for i, status in enumerate(["SUCCESS", "CANCELED", "CANCELING", "FAILURE"])
+                ],
+            },
             "runOrError": {
                 "__typename": "Run",
                 "runId": run_id,
                 "jobName": "concierge_batch",
                 "status": "SUCCESS",
+                "stepStats": [
+                    {"stepKey": "load", "status": "SUCCESS", "attempts": [{}, {}]},
+                    {"stepKey": "other", "status": "NEW", "attempts": []},
+                ],
                 "tags": tags,
                 "repositoryOrigin": {
                     "repositoryLocationName": location,
@@ -142,9 +160,15 @@ def test_ops_dagster_native_links_and_domain_tags(monkeypatch, public, valid):
     ) as client:
         catalog = client.get(path + "/catalog")
         detail = client.get(path + "/runs/" + run_id)
-        assert catalog.json()["data"]["locations"][0]["jobs"][0]["label"] == "대량 수집"
+        job = catalog.json()["data"]["locations"][0]["jobs"][0]
+        assert job["label"] == "대량 수집"
+        assert job["stats_7d"]["runs"] == 3
+        assert job["stats_7d"]["success_rate"] == 0.5
         assert detail.json()["data"]["run"]["tags"] == {"concierge/crawl_run_id": "25"}
         assert detail.json()["data"]["run"]["max_runtime_ms"] == 600000
+        step, other = detail.json()["data"]["steps"]
+        assert [a["status"] for a in step["attempts"]] == ["RETRYING", "SUCCEEDED"]
+        assert other["status"] == "PENDING"
         if valid:
             assert catalog.headers["link"].endswith(
                 f'/locations/__repository__%40{location}>; rel="alternate"'

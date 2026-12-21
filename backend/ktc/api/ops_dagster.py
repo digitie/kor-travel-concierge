@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from kortravelcommon.dagster_diagnostics import TICK_STATUSES, run_phase, step_status
 from kortravelcommon.dagster_run_scope import matches_run, matches_run_events
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
@@ -58,7 +59,9 @@ _GROUPS = {
 _RUN = """runId jobName status creationTime startTime endTime updateTime
           repositoryOrigin { repositoryLocationName repositoryName } tags { key value }"""
 # 네 상태를 모두 지정해야 Dagster가 전체 이력 순위 계산 대신 대상별 최신 한 건을 읽는다.
-_TICK = "status ticks(limit: 1, statuses: [STARTED, SKIPPED, SUCCESS, FAILURE]) { status timestamp runIds }"
+_TICK = (
+    "status ticks(limit: 1, statuses: [" + ", ".join(TICK_STATUSES) + "]) { status timestamp runIds }"
+)
 _OPERATIONS = {
     "KtOpsConciergeRepository": """
         query KtOpsConciergeRepository($selector: RepositorySelector!) {
@@ -103,9 +106,6 @@ _OPERATIONS = {
 _FAILURE = "Dagster에서 운영 정보를 확인하지 못했습니다."
 # 목록 cursor 종류별 길이 상한(query 매개변수 `CURSOR`의 2048과 같다). Dagster 원 cursor가 길어지면 여기만 늘린다.
 CURSOR_MAX_LENGTHS = {"dagster-runs": 2048, "dagster-events": 2048}
-_STEP_STATUSES = {
-    "IN_PROGRESS": "RUNNING", "SUCCESS": "SUCCEEDED", "FAILURE": "FAILED", "SKIPPED": "SKIPPED",
-}
 
 
 def instant(seconds):
@@ -261,7 +261,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
             key = job_key(row["name"])
             history = [run for run in latest if run.job_key == key]
             durations = sorted(run.duration_ms for run in history if run.duration_ms is not None)
-            finished = [run for run in history if run.status in {"SUCCESS", "FAILURE", "CANCELED"}]
+            finished = [run for run in history if run_phase(run.status) == "terminal"]
             next_times = [item.next_tick_at for item in schedules if item.job_key == key and item.next_tick_at]
             jobs.append(OpsCatalogJob(
                 job_key=key, name=row["name"], label=_JOB_LABELS.get(row["name"]), last_runs=[
@@ -328,7 +328,7 @@ def build_dagster_router(settings: Settings, client: httpx.AsyncClient) -> APIRo
         limit = run_tags.get("dagster/max_runtime", "")
         steps = []
         for step in node.get("stepStats") or []:
-            state = _STEP_STATUSES.get(step["status"], "PENDING")
+            state = step_status(step["status"]) or "PENDING"
             steps.append(OpsStep(
                 step_key=step["stepKey"], status=state, started_at=instant(step.get("startTime")),
                 ended_at=instant(step.get("endTime")), attempts=[

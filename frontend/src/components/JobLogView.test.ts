@@ -40,3 +40,24 @@ it("결과가 없으면 성공, 로그 시각은 KST 시각만이고 해석할 �
   expect(log?.textContent).toContain("해석 불가 [정보] 옛 기록");
   unmount();
 });
+
+it("오류 상세와 보고서 복사에서 토큰을 가리고 보고서에는 원래 로그 시각을 보존한다", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const { container, unmount } = render({
+    ...base, current_message: "진행 token=fixture-current", last_error: "오류 token=fixture-error",
+    status_logs: [{ ...base.status_logs[0]!, message: "token=fixture-line" }],
+  });
+  try {
+    expect(container.textContent).not.toContain("fixture-");
+    expect(container.textContent).toContain("오류 token=[REDACTED]");
+    const copy = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "작업 보고 복사");
+    await act(async () => { copy!.click(); });
+    expect(writeText).toHaveBeenCalledOnce();
+    const text = writeText.mock.calls[0]?.[0];
+    expect(text).not.toContain("fixture-");
+    expect(text).toContain("2026-12-17T03:04:05+00:00 [success] token=[REDACTED]");
+  } finally {
+    unmount();
+  }
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatKst, OpsStaticLog, OpsToneBadge } from "@kor-travel/ui/ops";
+import { formatKst, OpsStaticLog, OpsToneBadge, prepareOpsStaticLog, redactText } from "@kor-travel/ui/ops";
 
 import type { RunStatusLog } from "@/lib/api";
 import { crawlLogLevel, crawlRunStatus } from "@/lib/crawl-run-status";
@@ -31,17 +31,19 @@ function statusLogLines(logs: readonly RunStatusLog[]): string[] {
 }
 
 function buildJobReport(status: JobLogLike): string {
+  // 복사에서도 화면과 같은 최근 행만 남긴다. 보고서의 전체 시각·원래 수준은 유지한다.
+  const log = prepareOpsStaticLog(status.status_logs.map(
+    entry => `${entry.timestamp} [${entry.level}] ${entry.message}`,
+  ));
   const lines = [
     "[작업 정보]",
-    `job_id: ${status.job_id ?? "-"}`,
-    `상태: ${crawlRunStatus({ state: status.state, result: status.result ?? null }).label}`,
-    `현재 메시지: ${status.current_message ?? "-"}`,
-    `오류: ${status.last_error ?? "-"}`,
+    "job_id: " + redactText(status.job_id ?? "-"),
+    "상태: " + redactText(crawlRunStatus({ state: status.state, result: status.result ?? null }).label),
+    "현재 메시지: " + redactText(status.current_message ?? "-"),
+    "오류: " + redactText(status.last_error ?? "-"),
     "",
-    `[상태 로그] (${status.status_logs.length})`,
-    ...status.status_logs.map(
-      (log) => `${log.timestamp} [${log.level}] ${log.message}`,
-    ),
+    "[상태 로그] (" + status.status_logs.length + ")" + (log.omitted ? " 앞 " + log.omitted + "줄 생략" : ""),
+    ...log.shown,
   ];
   return lines.join("\n");
 }
@@ -63,7 +65,7 @@ export function JobLogView({ status }: { status: JobLogLike }) {
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted-foreground">현재 메시지</p>
           <p className="break-words whitespace-pre-wrap">
-            {status.current_message}
+            {redactText(status.current_message)}
           </p>
         </div>
       ) : null}
@@ -77,7 +79,7 @@ export function JobLogView({ status }: { status: JobLogLike }) {
             tabIndex={0}
             className="max-h-48 overflow-auto break-words whitespace-pre-wrap text-xs text-destructive"
           >
-            {status.last_error}
+            {redactText(status.last_error)}
           </pre>
         </div>
       ) : null}

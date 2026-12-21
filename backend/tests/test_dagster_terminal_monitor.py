@@ -376,4 +376,5 @@ def test_budget_before_first_owner_keeps_cursor(observation, monkeypatch):
     context.update_cursor.assert_called_once_with("7")
     context.log.info.assert_called_once()
     assert context.log.info.call_args.args[1:] == (0, 1, 0)
+    assert context.log.info.call_args.kwargs["extra"]["recovery_scan"] == "partial"
     context.store.get_runs.assert_not_called()
