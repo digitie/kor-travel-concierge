@@ -102,76 +102,67 @@ function SessionSettings({ view, sessionKey, canEdit }: SettingsView & { session
   const [client] = useState(() => new QueryClient({ defaultOptions: parent.getDefaultOptions() }));
   return (
     <QueryClientProvider client={client}>
-      <SettingsWorkspace sections={{
-        credentials: view !== "audit" && (
-          <div className="grid min-w-0 gap-5">
-            {canEdit ? <AdminPasswordSection sessionKey={sessionKey} /> : null}
-            <RuntimeSections canEdit={canEdit} />
-          </div>
-        ),
-        audit: view !== "credentials" && (
-          canEdit ? (
-            <div className="grid min-w-0 gap-4">
-              <LoginEventSettings sessionKey={sessionKey} />
-              {view === "audit" ? <AdminAuditHistory /> : null}
-            </div>
-          ) : view === "audit" ? (
-            <p role="status">로그인 기록은 관리자만 볼 수 있습니다.</p>
-          ) : null
-        ),
-      }} />
+      <SettingsContent view={view} sessionKey={sessionKey} canEdit={canEdit} />
     </QueryClientProvider>
   );
 }
 
-function RuntimeSections({ canEdit }: { canEdit: boolean }) {
-  const settingsQuery = useQuery({
+function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { sessionKey: string; canEdit: boolean }) {
+  // 감사 전용 URL에서는 일반 설정이나 키를 요청하지 않는다.
+  const showSettings = view !== "audit";
+  const query = useQuery({
     queryKey: RUNTIME_SETTINGS_KEY,
     queryFn: getRuntimeSettings,
+    enabled: showSettings,
   });
-  const settings = settingsQuery.data;
-  if (settingsQuery.isLoading) {
-    return (
-      <p className="rounded-panel border border-border bg-card p-4 text-sm text-text-secondary">
-        설정을 불러오는 중입니다.
-      </p>
-    );
-  }
-
-  if (!settings) {
-    return (
-      <p
-        role="alert"
-        className="rounded-panel border border-destructive bg-card p-4 text-sm text-destructive"
-      >
-        설정을 불러오지 못했습니다.
-      </p>
-    );
-  }
-
+  const settings = showSettings ? query.data : undefined;
   return (
-    <div className="ktc-workspace grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-[1.1fr_0.9fr]">
-      <AiEngineSettings settings={settings} canEdit={canEdit} />
-      <ProviderKeySettings settings={settings} canEdit={canEdit} />
-      <PlaceResearchSettings />
-      <PublicApiKeySettings canEdit={canEdit} />
-    </div>
+    <SettingsWorkspace sections={{
+      general: showSettings && (
+        <SettingsBoundary sessionKey={sessionKey}
+          state={settings ? "ready" : query.isError ? "error" : "loading"}
+          onRetry={() => void query.refetch()}>
+          {settings && <AiEngineSettings settings={settings} canEdit={canEdit} />}
+          {settings && <PlaceResearchSettings sessionKey={sessionKey} />}
+        </SettingsBoundary>
+      ),
+      providers: settings && <ProviderKeySettings settings={settings} canEdit={canEdit} />,
+      credentials: showSettings && (canEdit || settings) && (
+        <>
+          {canEdit ? <AdminPasswordSection sessionKey={sessionKey} /> : null}
+          {settings && <PublicApiKeySettings canEdit={canEdit} />}
+        </>
+      ),
+      audit: view !== "credentials" && (
+        canEdit ? (
+          <>
+            <LoginEventSettings sessionKey={sessionKey} />
+            {view === "audit" ? <AdminAuditHistory /> : null}
+          </>
+        ) : view === "audit" ? (
+          <p role="status">로그인 기록은 관리자만 볼 수 있습니다.</p>
+        ) : null
+      ),
+    }} />
   );
 }
 
-function PlaceResearchSettings() {
+function PlaceResearchSettings({ sessionKey }: { sessionKey: string }) {
   const requireSession = useRequireSession();
   const queryClient = useQueryClient();
-  const { data, isError } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: AI_SEARCH_KEY,
     queryFn: getAiSearchSettings,
     staleTime: 0,
   });
 
-  if (isError) {
-    return <p role="alert">심층 조사 설정을 불러오지 못했습니다.</p>;
+  if (isError || !data) {
+    return (
+      <SettingsBoundary sessionKey={sessionKey} state={isError ? "error" : "loading"}
+        loadingMessage="심층 조사 설정을 불러오는 중입니다."
+        errorMessage="심층 조사 설정을 불러오지 못했습니다." onRetry={() => void refetch()} />
+    );
   }
-  if (!data) return <p>심층 조사 설정을 불러오는 중입니다.</p>;
 
   return (
     <AiSearchSettings
@@ -307,7 +298,7 @@ function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings;
   const writable = settings.secret_storage?.writable !== false;
   return (
     <SecretSettingsForm
-      title="API 키"
+      title="제공기관 API 키"
       description="값은 암호화해 저장하고 저장 후 화면에 표시되지 않습니다. 비워 두면 기존 값을 유지합니다."
       canEdit={canEdit && writable}
       readOnlyNotice={
@@ -348,7 +339,7 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
   const keysQuery = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
   return (
     <PublicApiKeyPanel
-      title="외부 공개 API 키"
+      title="공개 API 키"
       description={
         <>
           외부 소비자에는 공급 API만 허용하는 읽기 전용 키를, 운영 자동화에만 관리자 키를 발급합니다.

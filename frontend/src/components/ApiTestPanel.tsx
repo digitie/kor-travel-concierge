@@ -1,7 +1,7 @@
 "use client";
 
 import { useSettingsSession } from "@/components/settings-session";
-import { ApiCheckSection, SettingsBoundary } from "@kor-travel/ui/settings";
+import { ApiCheckSection, SettingsWorkspace, SettingsBoundary } from "@kor-travel/ui/settings";
 
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
@@ -126,18 +126,21 @@ const PARAM_LABELS: Record<ParamKind, string> = {
 function DatabaseCheck({ access }: { access: ReturnType<typeof useSettingsSession> }) {
   if (!access.isAdmin) return null;
   return (
-    <div className="xl:col-span-2">
-      <ApiCheckSection
-        sessionKey={access.sessionKey}
-        checks={[{ id: "database", label: "여행 데이터베이스" }]}
-        run={async (_id, signal) => {
-          if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
-          const response = await fetch("/api/v1/admin/api-checks/database", { method: "POST", signal });
-          if (!response.ok) throw new Error("점검 실패");
-          return response.json();
-        }}
-      />
-    </div>
+    <SettingsWorkspace className="xl:col-span-2" sections={{
+      checks: (
+        <ApiCheckSection
+          title="연결 검사"
+          sessionKey={access.sessionKey}
+          checks={[{ id: "database", label: "여행 데이터베이스" }]}
+          run={async (_id, signal) => {
+            if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
+            const response = await fetch("/api/v1/admin/api-checks/database", { method: "POST", signal });
+            if (!response.ok) throw new Error("점검 실패");
+            return response.json();
+          }}
+        />
+      ),
+    }} />
   );
 }
 

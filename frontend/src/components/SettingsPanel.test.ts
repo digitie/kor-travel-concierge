@@ -69,7 +69,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
   // AppShell처럼 공통 Toast provider와 viewport 아래에 그린다.
   await act(async () => root.render(createElement(QueryClientProvider, { client },
     createElement(Toast.Provider, { label: "알림" },
-      createElement(SettingsPanel, { view }),
+      createElement<NonNullable<Parameters<typeof SettingsPanel>[0]>>(SettingsPanel, { view }),
       createElement(Toast.Viewport, { label: "알림 ({hotkey})" }),
     ),
   )));
@@ -98,6 +98,11 @@ async function save() {
 it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", async () => {
   await render(200);
   expect(document.body.textContent).toContain("관리자 비밀번호");
+  const groups = [...document.querySelectorAll("[data-section]")];
+  expect(groups.map(group => group.getAttribute("data-section"))).toEqual(["general", "providers", "credentials", "audit"]);
+  expect(groups[0].contains(aiSection()!)).toBe(true);
+  expect(groups[1].textContent).toContain("제공기관 API 키");
+  expect(groups[2].textContent).toContain("공개 API 키");
   const status = () => aiSection()?.querySelector('[data-slot="settings-notice"][role="status"]');
   expect(status()?.textContent).toBe("");
   await save();
@@ -125,6 +130,9 @@ it("identity 응답에 roles가 없으면 관리자로 보지 않고 편집을 �
 it("감사 화면에서는 로그인과 관리자 감사만 표시한다", async () => {
   await render(200, undefined, "audit");
   expect(document.body.textContent).toContain("최근 감사 로그");
+  expect(document.querySelectorAll("[data-section]")).toHaveLength(1);
+  expect(document.querySelector('[data-section="audit"]')).not.toBeNull();
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/api/v1/settings"))).toBe(false);
   expect(document.body.textContent).toContain("로그인 기록");
   expect(document.querySelector('[data-section="credentials"]')).toBeNull();
 });
