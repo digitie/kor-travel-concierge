@@ -101,8 +101,10 @@ it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", 
   const groups = [...document.querySelectorAll("[data-section]")];
   expect(groups.map(group => group.getAttribute("data-section"))).toEqual(["general", "providers", "credentials", "audit"]);
   expect(groups[0].contains(aiSection()!)).toBe(true);
-  expect(groups[1].textContent).toContain("제공기관 API 키");
-  expect(groups[2].textContent).toContain("공개 API 키");
+  const headings = (section: Element) =>
+    [...section.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading]")].map(node => node.textContent?.trim());
+  expect(headings(groups[1])).toContain("제공기관 API 키");
+  expect(headings(groups[2])).toContain("공개 API 키");
   const status = () => aiSection()?.querySelector('[data-slot="settings-notice"][role="status"]');
   expect(status()?.textContent).toBe("");
   await save();

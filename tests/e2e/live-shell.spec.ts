@@ -131,9 +131,9 @@ test.describe('n150 live UI 셸 검증', () => {
     await page.waitForURL('**/settings');
     await expect(page.getByRole('heading', { name: '시스템 - 설정', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'AI 엔진', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'API 키', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '제공기관 API 키', exact: true })).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: '외부 공개 API 키', exact: true }),
+      page.getByRole('heading', { name: '공개 API 키', exact: true }),
     ).toBeVisible();
     await expect(page.locator('#ai-engine-select')).toBeVisible();
 
