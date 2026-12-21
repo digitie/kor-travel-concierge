@@ -3,7 +3,7 @@
 // 운영 콘솔 실시간 채널(T-221, common 설계 §5). 작업 큐 상태 이벤트(`x.concierge.crawl_run`)를 받아 작업 목록·상세
 // 질의를 다시 읽게 한다 — 이벤트 payload를 데이터로 쓰지 않는다(스냅샷 정본은 각 목록 API). 실시간 채널이 꺼져
 // 있으면(설정 없음) 아무것도 하지 않고 기존 polling이 그대로 동작한다.
-import { liveReaders, readAccess, readOps, session, type Access } from "@/lib/ops-read";
+import { accessKey, liveReaders, readAccess, readOps, session, type Access } from "@/lib/ops-read";
 import { createOpsRefreshQueue, isOpsAccessDenied, OpsLiveBadge, type OpsCapabilities, type OpsMeta, type OpsLiveState, type OpsLiveSubscription, type OpsLogRecord, useOpsLive, useOpsQuery } from "@kor-travel/ui/ops";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -50,7 +50,7 @@ async function snapshotWithRetry(signal: AbortSignal, verified?: Verified): Prom
       if (verified) {
         const next = await readAccess(request, verified.data.revision);
         request.throwIfAborted();
-        if (!next || JSON.stringify(next.access) !== verified.key) {
+        if (!next || accessKey(next.access) !== verified.key) {
           session.invalidate();
           return null;
         }

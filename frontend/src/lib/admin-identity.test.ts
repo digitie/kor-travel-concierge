@@ -56,3 +56,18 @@ it("한 번도 받지 못하고 실패하면 역할 없음이고 unavailable이�
   expect(warn.mock.calls.map(String)).toEqual([]); // 조회 실패는 형식 오류 경고로 세지 않는다
   warn.mockRestore();
 });
+
+it("관리자 조회 뒤 비JSON 성공은 이전 역할을 보존하지 않는다", async () => {
+  let malformed = false;
+  const client = await mount(async () => malformed
+    ? new Response("<html>invalid</html>")
+    : Response.json({ actor: "ops", roles: ["admin"] }));
+  expect(hasAdminRole(latest!.roles, "admin")).toBe(true);
+  malformed = true;
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ADMIN_IDENTITY_KEY });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(latest!.roles.status).toBe("malformed");
+  expect(hasAdminRole(latest!.roles, "admin")).toBe(false);
+});
