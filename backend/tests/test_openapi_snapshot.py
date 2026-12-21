@@ -22,3 +22,21 @@ def test_openapi_snapshot(tmp_path: Path) -> None:
     result = subprocess.run([*command, "--output", str(changed)], cwd=tmp_path, check=False)
     assert result.returncode == 1
     assert changed.read_text(encoding="utf-8") == "{}"
+
+
+def test_ops_require_proxy_and_actor() -> None:
+    schema = json.loads((ROOT / "openapi.json").read_text(encoding="utf-8"))
+    schemes = schema["components"]["securitySchemes"]
+    for name, header in (("AdminProxy", "X-KTC-Admin-Proxy-Secret"), ("AdminActor", "X-KTC-Actor")):
+        assert schemes[name]["type"] == "apiKey"
+        assert schemes[name]["in"] == "header"
+        assert schemes[name]["name"] == header
+    paths = schema["paths"]
+    ops = {path: item for path, item in paths.items() if path.startswith("/api/v1/admin/ops/")}
+    assert "post" in ops["/api/v1/admin/ops/actions"]
+    assert "get" in ops["/api/v1/admin/ops/capabilities"]
+    for item in ops.values():
+        for method, operation in item.items():
+            if method not in {"parameters", "summary", "description", "servers", "$ref"}:
+                assert operation["security"] == [{"AdminProxy": [], "AdminActor": []}]
+    assert not paths["/health"]["get"].get("security")

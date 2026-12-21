@@ -39,7 +39,11 @@ from ktc.api.routes import SELECTED_HIT_ERRORS
 from ktc.core import database, ops_console
 from ktc.core.config import get_settings
 from ktc.core.database import init_db
-from ktc.core.security import require_prometheus_access
+from ktc.core.security import (
+    ADMIN_ACTOR_HEADER_NAME,
+    ADMIN_PROXY_SECRET_HEADER_NAME,
+    require_prometheus_access,
+)
 from ktc.services import settings_service
 
 
@@ -199,7 +203,30 @@ def create_app() -> FastAPI:
     # 운영 콘솔 `{ops}`(T-221): 실시간 채널·브리지·capabilities. 수명은 lifespan이 쥔다.
     app.state.ops_runtime = ops_api.OpsRuntime(settings)
     app.include_router(ops_api.build_router(app.state.ops_runtime))
+    _describe_ops_proxy(app)
     return app
+
+
+def _describe_ops_proxy(app: FastAPI) -> None:
+    """실제 검증은 require_admin_proxy에서 수행한다. 두 헤더는 OR가 아닌 AND다."""
+    generate = app.openapi
+
+    def openapi():
+        schema = generate()
+        schemes = schema["components"].setdefault("securitySchemes", {})
+        for name, header, description in (
+            ("AdminProxy", ADMIN_PROXY_SECRET_HEADER_NAME, "신뢰된 관리자 프록시에서만 전달하는 내부 인증값"),
+            ("AdminActor", ADMIN_ACTOR_HEADER_NAME, "프록시가 세션에서 확인한 운영 사용자. 작업별 권한 필요"),
+        ):
+            schemes[name] = {"type": "apiKey", "in": "header", "name": header, "description": description}
+        for path, operations in schema["paths"].items():
+            if path.startswith(ops_api.OPS_PREFIX + "/"):
+                for method, operation in operations.items():
+                    if method in {"get", "put", "post", "delete", "patch", "head", "options", "trace"}:
+                        operation["security"] = [{"AdminProxy": [], "AdminActor": []}]
+        return schema
+
+    app.openapi = openapi
 
 
 app = create_app()

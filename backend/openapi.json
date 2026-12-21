@@ -4351,6 +4351,18 @@
         "in": "header",
         "name": "X-API-Key",
         "type": "apiKey"
+      },
+      "AdminActor": {
+        "description": "프록시가 세션에서 확인한 운영 사용자. 작업별 권한 필요",
+        "in": "header",
+        "name": "X-KTC-Actor",
+        "type": "apiKey"
+      },
+      "AdminProxy": {
+        "description": "신뢰된 관리자 프록시에서만 전달하는 내부 인증값",
+        "in": "header",
+        "name": "X-KTC-Admin-Proxy-Secret",
+        "type": "apiKey"
       }
     }
   },
@@ -4690,6 +4702,12 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Submit",
         "tags": [
           "ops"
@@ -4762,6 +4780,12 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Status",
         "tags": [
           "ops"
@@ -4844,6 +4868,12 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Recover",
         "tags": [
           "ops"
@@ -4916,6 +4946,12 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Resolve",
         "tags": [
           "ops"
@@ -4976,6 +5012,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Inbound",
         "tags": [
           "ops"
@@ -5021,6 +5063,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Outbound",
         "tags": [
           "ops"
@@ -5098,6 +5146,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Outbound Records",
         "tags": [
           "ops"
@@ -5143,6 +5197,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Call Detail",
         "tags": [
           "ops"
@@ -5162,6 +5222,12 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Capabilities",
         "tags": [
           "ops"
@@ -5181,6 +5247,12 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Catalog",
         "tags": [
           "ops"
@@ -5304,6 +5376,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Runs",
         "tags": [
           "ops"
@@ -5344,6 +5422,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Detail",
         "tags": [
           "ops"
@@ -5457,6 +5541,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Events",
         "tags": [
           "ops"
@@ -5476,6 +5566,12 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Schedules",
         "tags": [
           "ops"
@@ -5570,6 +5666,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Failures",
         "tags": [
           "ops"
@@ -5614,6 +5716,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Failure Detail",
         "tags": [
           "ops"
@@ -5747,6 +5855,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Logs",
         "tags": [
           "ops"
@@ -5801,6 +5915,12 @@
             "description": "Service Unavailable"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "호스트·컨테이너·Dagster·데이터베이스 자원 상태",
         "tags": [
           "ops"
@@ -5856,6 +5976,12 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminActor": [],
+            "AdminProxy": []
+          }
+        ],
         "summary": "Timeline",
         "tags": [
           "ops"
