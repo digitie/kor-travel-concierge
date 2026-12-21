@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -28,6 +29,7 @@ import {
   applyReviewListStatePatch,
   DEFAULT_REVIEW_LIST_STATE,
   hasReviewListStateParams,
+  normalizeReviewQuery,
   parseReviewListState,
   parseReviewMode,
   reviewListStateHasFilters,
@@ -56,33 +58,71 @@ export type ReviewCandidatesKey = readonly [
   "needs_review" | "removed",
 ];
 
-function subscribeReviewUrl(onStoreChange: () => void): () => void {
-  window.addEventListener("popstate", onStoreChange);
-  window.addEventListener(REVIEW_URL_CHANGE_EVENT, onStoreChange);
-  return () => {
-    window.removeEventListener("popstate", onStoreChange);
-    window.removeEventListener(REVIEW_URL_CHANGE_EVENT, onStoreChange);
-  };
+// 공백 제거와 퍼센트 재인코딩으로 URL이 바뀌어도 같은 검색이다.
+function queryFromSearch(search: string) {
+  return normalizeReviewQuery(new URLSearchParams(search).get("q") ?? "");
 }
 
-function getReviewUrlSnapshot(): string {
-  return window.location.search.slice(1);
+// URL과 입력 세대를 함께 읽는다. URL 문자열만으로는 같은 q로 돌아오는
+// popstate나 검색어가 이미 비어 있을 때의 명시적 해제를 구별할 수 없다.
+function createReviewUrlStore(initialSearch: string) {
+  const initial = { search: initialSearch, resetKey: 0 };
+  let snapshot = initial;
+
+  function read(intent: "edit" | "reset" | "sync" = "sync") {
+    const search = window.location.search.slice(1);
+    if (search === snapshot.search && intent !== "reset") return snapshot;
+    const reset =
+      intent === "reset" ||
+      (intent === "sync" && queryFromSearch(search) !== queryFromSearch(snapshot.search));
+    snapshot = { search, resetKey: snapshot.resetKey + Number(reset) };
+    return snapshot;
+  }
+
+  function subscribe(notify: () => void) {
+    const onHistory = () => {
+      read("reset");
+      notify();
+    };
+    window.addEventListener("popstate", onHistory);
+    window.addEventListener(REVIEW_URL_CHANGE_EVENT, notify);
+    return () => {
+      window.removeEventListener("popstate", onHistory);
+      window.removeEventListener(REVIEW_URL_CHANGE_EVENT, notify);
+    };
+  }
+
+  function commitReviewUrl(
+    params: URLSearchParams,
+    intent: "edit" | "reset" | "sync" = "sync",
+  ) {
+    const url = new URL(window.location.href);
+    url.search = params.toString();
+    if (url.href !== window.location.href) {
+      window.history.replaceState(window.history.state, "", url.href);
+    } else if (intent !== "reset") {
+      return;
+    }
+    // 자체 입력 반영은 기존 DOM과 조합을 보존한다.
+    read(intent);
+    window.dispatchEvent(new Event(REVIEW_URL_CHANGE_EVENT));
+  }
+
+  return {
+    subscribe,
+    getSnapshot: () => read(),
+    getServerSnapshot: () => initial,
+    commitReviewUrl,
+  };
 }
 
 export function useReviewQueue() {
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
-  const getReviewServerSnapshot = useCallback(
-    () => searchString,
-    [searchString],
-  );
-  // native History patch와 back/forward를 외부 store로 구독해 목록 요청과 deep-link
-  // 판정이 언제나 실제 browser URL의 같은 snapshot을 읽게 한다.
-  const reviewUrlSnapshot = useSyncExternalStore(
-    subscribeReviewUrl,
-    getReviewUrlSnapshot,
-    getReviewServerSnapshot,
-  );
+  const [store] = useState(() => createReviewUrlStore(searchString));
+  const { commitReviewUrl } = store;
+  const { search: reviewUrlSnapshot, resetKey: reviewSearchResetKey } =
+    useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   const reviewSearchParams = useMemo(
     () => new URLSearchParams(reviewUrlSnapshot),
     [reviewUrlSnapshot],
@@ -110,31 +150,23 @@ export function useReviewQueue() {
     status: "needs_review",
   });
   const initialUrlNormalizationRef = useRef(false);
-  const commitReviewUrl = useCallback((params: URLSearchParams) => {
-    const url = new URL(window.location.href);
-    url.search = params.toString();
-    const next = `${url.pathname}${url.search}${url.hash}`;
-    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (next === current) return;
-    window.history.replaceState(window.history.state, "", next);
-    window.dispatchEvent(new Event(REVIEW_URL_CHANGE_EVENT));
-  }, []);
-
   const updateReviewListState = useCallback(
-    (patch: Partial<ReviewListState>) => {
+    (patch: Partial<ReviewListState>, editKey?: number) => {
+      if (editKey !== undefined && editKey !== store.getSnapshot().resetKey) return;
       const current = new URL(window.location.href);
       const optimistic = applyReviewListStatePatch(
         current.searchParams,
         parseReviewListState(current.searchParams),
         patch,
       );
-      commitReviewUrl(optimistic.params);
+      const intent = editKey !== undefined ? "edit" : "reset";
+      commitReviewUrl(optimistic.params, "query" in patch ? intent : "sync");
     },
-    [commitReviewUrl],
+    [commitReviewUrl, store],
   );
   const updateReviewQuery = useCallback(
-    (query: string) => updateReviewListState({ query }),
-    [updateReviewListState],
+    (query: string) => updateReviewListState({ query }, reviewSearchResetKey),
+    [updateReviewListState, reviewSearchResetKey],
   );
   // 모드는 filter가 아니라 뷰 concern이라 목록 상태와 분리해 URL만 갱신한다.
   const setReviewMode = useCallback(
@@ -366,6 +398,7 @@ export function useReviewQueue() {
     reviewListStateRef,
     reviewMode,
     reviewQuery,
+    reviewSearchResetKey,
     reviewSearchParams,
     reviewSort,
     reviewStatus,

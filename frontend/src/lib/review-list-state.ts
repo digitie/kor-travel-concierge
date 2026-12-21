@@ -166,6 +166,10 @@ export function parseReviewCandidateId(params: SearchParamsReader): number | nul
   return null;
 }
 
+export function normalizeReviewQuery(draft: string): string {
+  return draft.trim().slice(0, 255);
+}
+
 export function parseReviewListState(params: SearchParamsReader): ReviewListState {
   const rawGroupValue = params.get("group_value")?.trim() || null;
   const rawGroupDim = params.get("group");
@@ -180,7 +184,7 @@ export function parseReviewListState(params: SearchParamsReader): ReviewListStat
   return {
     groupDim,
     groupValue: groupDim === "none" ? null : rawGroupValue,
-    query: (params.get("q") ?? "").trim().slice(0, 255),
+    query: normalizeReviewQuery(params.get("q") ?? ""),
     sort: sortParam === "newest" ? "newest" : "oldest",
     isDomestic:
       domesticParam === "true" ? true : domesticParam === "false" ? false : null,
@@ -212,7 +216,7 @@ export function writeReviewListState(
     next.set("group", state.groupDim);
     if (state.groupValue) next.set("group_value", state.groupValue);
   }
-  const query = state.query.trim().slice(0, 255);
+  const query = normalizeReviewQuery(state.query);
   if (query) next.set("q", query);
   if (state.isDomestic != null) {
     next.set("is_domestic", String(state.isDomestic));
@@ -232,26 +236,6 @@ export function applyReviewListStatePatch(
 ): { params: URLSearchParams; state: ReviewListState } {
   const params = writeReviewListState(current, { ...state, ...patch });
   return { params, state: parseReviewListState(params) };
-}
-
-/**
- * debounce commit 응답이 늦게 도착해도 그 사이 입력한 최신 draft를 보존하고,
- * back/forward처럼 외부에서 value가 바뀐 경우에만 prop을 draft 정본으로 삼는다.
- */
-export function reconcileReviewSearchDraft({
-  draft,
-  previousValue,
-  value,
-  pendingValue,
-}: {
-  draft: string;
-  previousValue: string;
-  value: string;
-  pendingValue: string | null;
-}): { draft: string; pendingValue: string | null } {
-  if (value === previousValue) return { draft, pendingValue };
-  if (value === pendingValue) return { draft, pendingValue: null };
-  return { draft: value, pendingValue: null };
 }
 
 /** 후보/필터가 A→B→A로 돌아와도 과거 workflow command를 다시 활성화하지 않는다. */

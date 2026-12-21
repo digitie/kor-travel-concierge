@@ -9,7 +9,7 @@ import {
   isCurrentReviewWorkflow,
   parseReviewCandidateId,
   parseReviewListState,
-  reconcileReviewSearchDraft,
+  normalizeReviewQuery,
   REVIEW_GROUNDING_STATUSES,
   reviewCandidateMatchesStatus,
   reviewListStateHasFilters,
@@ -519,28 +519,21 @@ describe("page 밖 검수 후보 분류", () => {
   });
 });
 
-describe("검수 검색 draft 동기화", () => {
-  it("늦게 도착한 자기 commit은 그 사이 입력한 최신 draft를 덮지 않는다", () => {
-    expect(
-      reconcileReviewSearchDraft({
-        draft: "제주 여행",
-        previousValue: "",
-        value: "제주",
-        pendingValue: "제주",
-      }),
-    ).toEqual({ draft: "제주 여행", pendingValue: null });
-  });
-
-  it("pending commit이 아닌 back/forward value는 draft에 반영한다", () => {
-    expect(
-      reconcileReviewSearchDraft({
-        draft: "제주 여행",
-        previousValue: "제주 여행",
-        value: "부산",
-        pendingValue: null,
-      }),
-    ).toEqual({ draft: "부산", pendingValue: null });
-  });
+describe("검수 검색어 정규화", () => {
+  it.each(["  서울 + 제주%  ", "가".repeat(256), "  ", "%E0%A4%A", "ㄱㅏ"])(
+    "입력과 URL에서 같은 검색어를 사용한다 (%s)",
+    (draft) => {
+      const query = normalizeReviewQuery(draft);
+      expect(query).toBe(draft.trim().slice(0, 255));
+      const params = new URLSearchParams({ q: draft });
+      expect(parseReviewListState(params).query).toBe(query);
+      const written = writeReviewListState(params, {
+        ...DEFAULT_REVIEW_LIST_STATE,
+        query: draft,
+      });
+      expect(written.get("q")).toBe(query || null);
+    },
+  );
 });
 
 describe("검수 workflow 세대", () => {
