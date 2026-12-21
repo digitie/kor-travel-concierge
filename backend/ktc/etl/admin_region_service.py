@@ -488,6 +488,7 @@ class _RegionParts:
     sido: str | None = None
     sigungu: str | None = None
     dong: str | None = None
+    eup_myeon_dong: str | None = None
 
 
 async def _fetch_region_within_radius(
@@ -560,9 +561,9 @@ def _region_from_candidate(candidate: dict[str, Any]) -> _RegionParts:
     sigungu_name = _clean_str(region.get("sigungu"))
     legal_name = _clean_str(region.get("legal_dong"))
     emd_name = _clean_str(region.get("eup_myeon_dong"))
-    # Geo의 legal_dong은 리 명칭일 수 있다. 주소만 더 구체적이면 읍면동 명칭을 승격하지 않는다.
+    # 주소만 리까지 구체적이면 region의 읍면동 명칭을 리 후보로 쓰지 않는다.
     if dong and len(dong) == 10 and not dong.endswith("00"):
-        dong_name = legal_name if bjd == dong and legal_name != emd_name else None
+        dong_name = legal_name if bjd == dong else None
     else:
         dong_name = legal_name or emd_name
     return _RegionParts(
@@ -572,6 +573,7 @@ def _region_from_candidate(candidate: dict[str, Any]) -> _RegionParts:
         sido=sido_name if sig or bjd else None,
         sigungu=sigungu_name if bjd or (sig and len(sig) == 5) else None,
         dong=dong_name if bjd else None,
+        eup_myeon_dong=emd_name,
     )
 
 
@@ -584,6 +586,26 @@ def _compatible_code(*codes: str | None) -> str | None:
     if any(not deepest.startswith(code) for code in present):
         raise ValueError("geo 행정구역 코드 불일치")
     return deepest
+
+
+def _li_name(
+    primary: _RegionParts, radius: _RegionParts, token: str | None
+) -> str | None:
+    """Geo의 legal_dong은 리 명칭이 없으면 읍면동명이다. 상위 명칭과 구별될 때만 쓴다."""
+    name = primary.dong
+    if not name or name in (primary.sido, primary.sigungu, radius.sido, radius.sigungu):
+        return None
+    # 상위 지명 형태이거나 반경의 읍면동명과 같으면 리로 확정할 수 없다.
+    if name.endswith(("읍", "면", "동", "가")) or name == radius.dong:
+        return None
+    # 완전한 reverse는 추가 조회하지 않는다. 부분 응답은 계층 대조를 마친
+    # 같은 버전의 반경 읍면동명으로만 누락된 상위 명칭을 보완할 수 있다.
+    parent = primary.eup_myeon_dong
+    if radius.dong and token is not None:
+        if parent and parent != radius.dong:
+            return None
+        parent = radius.dong
+    return name if parent and name != parent else None
 
 
 def _lookup(
@@ -604,12 +626,10 @@ def _lookup(
         return AdminLookup(None, token)
     sido = primary.sido or radius.sido
     sigungu = primary.sigungu or radius.sigungu
-    legal = primary.dong
-    if dong and dong.endswith("00"):
-        legal = legal or radius.dong
-    elif legal == radius.dong:
-        # Geo가 리 명칭이 없을 때 level4L에 읍면동 명칭을 넣을 수 있다.
-        legal = None
+    if dong and not dong.endswith("00"):
+        legal = _li_name(primary, radius, token)
+    else:
+        legal = primary.dong or radius.dong
     region = AdminRegion(
         sigungu_code=sig,
         sigungu_name=_join_name(sido, sigungu) if sig and sigungu else None,

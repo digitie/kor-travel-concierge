@@ -920,6 +920,122 @@ async def test_region_contract_li_requires_own_name(bjd, legal, emd, expected):
     assert lookup.region.legal_dong_name == expected
 
 
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize(
+    "legal,explicit,nearby,expected",
+    [
+        ("구좌읍", None, "구좌읍", None),
+        ("구좌읍", "구좌읍", "구좌읍", None),
+        ("월정리", "구좌읍", "구좌읍", "월정리"),
+        ("월정리", "구좌읍", None, "월정리"),
+        ("월정리", None, None, None),
+        ("월정리", "월정리", None, None),
+        ("월정리", "  월정리  ", "구좌읍", None),
+        ("제주시", "구좌읍", "구좌읍", None),
+        ("한림읍", "구좌읍", "구좌읍", None),
+        ("월정리", "  ", None, None),
+        (None, "구좌읍", "구좌읍", None),
+    ],
+)
+async def test_region_contract_li_refresh_requires_parent_evidence(
+    monkeypatch, complete, legal, explicit, nearby, expected
+):
+    factory, place = mock_place_factory(monkeypatch)
+    monkeypatch.setattr(
+        feature_export_service, "acquire_feature_export_lock", AsyncMock()
+    )
+    monkeypatch.setattr(
+        feature_export_service, "mark_place_candidates_dirty", AsyncMock()
+    )
+    region = {
+        "bjd_cd": "5011025626",
+        "sido": "제주특별자치도",
+        "sigungu": "제주시",
+        "legal_dong": legal,
+    }
+    if explicit is not None:
+        region["eup_myeon_dong"] = explicit
+    if complete:
+        region["sig_cd"] = "50110"
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        payload = {"status": "OK", "dataset": {"data_token": TOKEN}}
+        if request.url.path == "/v2/reverse":
+            payload["candidates"] = [
+                {"region": region, "address": {"legal_dong_code": "5011025626"}}
+            ]
+        else:
+            payload.update(
+                sido=[{"code": "50", "name": "제주특별자치도"}],
+                sigungu=[{"code": "50110", "name": "제주시"}],
+                emd=[{"code": "50110256", "name": nearby}],
+            )
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await service.refresh_place_admin_codes_isolated(
+            factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
+        )
+    assert calls == (
+        ["/v2/reverse"] if complete else ["/v2/reverse", "/v2/regions/within-radius"]
+    )
+    assert result.outcome == "resolved" and result.dirty
+    assert place.admin_code_geo_data_token == TOKEN
+    assert (place.sigungu_code, place.sigungu_name) == (
+        "50110",
+        "제주특별자치도 제주시",
+    )
+    assert place.legal_dong_code == "5011025626"
+    assert place.legal_dong_name == (
+        f"제주특별자치도 제주시 {expected}" if expected else None
+    )
+
+
+@pytest.mark.parametrize(
+    "explicit,nearby,version",
+    [
+        ("한림읍", "구좌읍", TOKEN),
+        (None, "월정리", TOKEN),
+        ("구좌읍", "월정리", OTHER),
+        (None, "구좌읍", OTHER),
+        (None, "구좌읍", None),
+    ],
+)
+async def test_region_contract_li_cannot_use_ambiguous_radius(
+    explicit, nearby, version
+):
+    def handler(request):
+        if request.url.path == "/v2/reverse":
+            payload = {
+                "dataset": {"data_token": TOKEN},
+                "candidates": [
+                    {
+                        "region": {
+                            "bjd_cd": "5011025626",
+                            "legal_dong": "월정리",
+                            "eup_myeon_dong": explicit,
+                        }
+                    }
+                ],
+            }
+        else:
+            payload = {
+                "dataset": {"data_token": version},
+                "sido": [],
+                "sigungu": [],
+                "emd": [{"code": "50110256", "name": nearby}],
+            }
+        return httpx.Response(200, json={"status": "OK", **payload})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        lookup = await lookup_region(client)
+    assert lookup.region.legal_dong_code == "5011025626"
+    assert lookup.region.legal_dong_name is None
+    assert lookup.data_token == (TOKEN if version == TOKEN else None)
+
+
 async def test_region_contract_hierarchy_matrix():
     # 완전한 역지오코딩이면 반경을 조회하지 않는다. 각 깊이별 접두어 집합으로 대조한다.
     for sig, bjd, addr, sido, sgg, emd in product(
