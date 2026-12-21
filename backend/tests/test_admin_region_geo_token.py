@@ -99,6 +99,7 @@ async def test_partial_merge_never_seals_mixed_dataset(fallback_token, expected)
     [
         [],
         {"status": "ERROR"},
+        {"status": "NOT_FOUND", "candidates": [{"region": {"sig_cd": "11680"}}]},
         {"status": "OK", "dataset": "bad"},
         {"status": "OK", "dataset": {"data_token": "invalid"}},
     ],
@@ -442,10 +443,7 @@ async def test_forced_refresh_requires_a_version_before_opening_session(token):
         )
 
 
-@pytest.mark.parametrize("observed", [None, OTHER])
-async def test_forced_refresh_stops_before_write_on_version_drift(
-    monkeypatch, observed
-):
+def read_only_place_factory(monkeypatch):
     place = TravelPlace(place_id=1, latitude=37.5, longitude=127.0)
     factory = MagicMock()
     session = factory.return_value.__aenter__.return_value
@@ -454,6 +452,14 @@ async def test_forced_refresh_stops_before_write_on_version_drift(
     session.execute = AsyncMock(return_value=row)
     session.commit = AsyncMock()
     monkeypatch.setattr(settings_service, "get_secret", secret)
+    return factory
+
+
+@pytest.mark.parametrize("observed", [None, OTHER])
+async def test_forced_refresh_stops_before_write_on_version_drift(
+    monkeypatch, observed
+):
+    factory = read_only_place_factory(monkeypatch)
     lookup = AsyncMock(return_value=service.AdminLookup(region(observed), observed))
     monkeypatch.setattr(service, "resolve_admin_region_lookup", lookup)
 
@@ -681,3 +687,148 @@ async def test_empty_reverse_of_other_release_cannot_seal_radius_result():
         )
     assert lookup.region.sigungu_code == "11680"
     assert lookup.data_token is None and lookup.region.data_token is None
+
+
+async def lookup_region(client):
+    return await service.fetch_admin_region_lookup(
+        client,
+        lat=37.5,
+        lon=127,
+        base_url=SETTINGS.KOR_TRAVEL_GEO_V2_BASE_URL,
+        api_key="fixture",
+    )
+
+
+def region_client(candidate, *, sido=None, sigungu=None, emd=None, status="OK"):
+    def items(code):
+        return [{"code": code, "relation": "contains"}] if code else []
+
+    def handler(request):
+        payload = {"status": "OK", "dataset": {"data_token": TOKEN}}
+        if request.url.path == "/v2/reverse":
+            payload["candidates"] = [candidate]
+        else:
+            assert request.url.path == "/v2/regions/within-radius"
+            payload.update(
+                status=status, sido=items(sido), sigungu=items(sigungu), emd=items(emd)
+            )
+        return httpx.Response(200, json=payload)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize(
+    "candidate,radius",
+    [
+        ({"region": {"sig_cd": "11680"}}, {"sigungu": "11650", "emd": "11650108"}),
+        ({"region": {"bjd_cd": "1168010100"}}, {"sigungu": "11650"}),
+        ({"region": {"sig_cd": "11680"}}, {"emd": "11650108"}),
+        ({"region": {"sig_cd": "11680"}}, {"sigungu": "11650"}),
+        ({"region": {"bjd_cd": "1168010100"}}, {"emd": "11680102"}),
+        ({}, {"sigungu": "11680", "emd": "11650108"}),
+        ({}, {"sido": "26", "sigungu": "11680"}),
+        ({"region": {"sig_cd": "26"}}, {"sigungu": "11680"}),
+        ({"region": {"sig_cd": "11", "bjd_cd": "26110101"}}, {}),
+        ({"region": {"sig_cd": "11680", "bjd_cd": "1165010800"}}, {}),
+        (
+            {"region": {"sig_cd": "11680"}, "address": {"legal_dong_code": "11650108"}},
+            {},
+        ),
+        (
+            {
+                "region": {"bjd_cd": "11680101"},
+                "address": {"legal_dong_code": "11650108"},
+            },
+            {},
+        ),
+        ({}, {"status": "NOT_FOUND", "sigungu": "11680"}),
+        ({}, {"emd": "1168010100"}),
+    ],
+)
+async def test_region_contract_refuses_conflict_before_write(
+    monkeypatch, candidate, radius
+):
+    async with region_client(candidate, **radius) as client:
+        with pytest.raises(ValueError):
+            await lookup_region(client)
+        factory = read_only_place_factory(monkeypatch)
+        result = await service.refresh_place_admin_codes_isolated(
+            factory, 1, data_token=TOKEN, settings=SETTINGS, http_client=client
+        )
+    assert result.outcome == "errored" and not result.dirty
+    factory.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "candidate,radius,expected",
+    [
+        ({"region": {"sig_cd": "11680", "bjd_cd": "11680101"}}, {}, "1168010100"),
+        (
+            {"region": {"bjd_cd": "1168010123"}},
+            {"sigungu": "11680", "emd": "11680101"},
+            "1168010123",
+        ),
+        (
+            {"region": {"sig_cd": "11"}},
+            {"sigungu": "11680", "emd": "11680101"},
+            "1168010100",
+        ),
+        (
+            {
+                "region": {"sig_cd": "11680"},
+                "address": {"legal_dong_code": "1168010123"},
+            },
+            {},
+            "1168010123",
+        ),
+    ],
+)
+async def test_region_contract_preserves_matching_levels(candidate, radius, expected):
+    async with region_client(candidate, **radius) as client:
+        lookup = await lookup_region(client)
+    assert lookup.region.sigungu_code == "11680"
+    assert lookup.region.legal_dong_code == expected
+    assert lookup.region.data_token == lookup.data_token == TOKEN
+
+
+@pytest.mark.parametrize("extra", [{}, {"candidates": []}])
+async def test_region_contract_reverse_not_found_needs_no_radius(extra):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(
+            200, json={"status": "NOT_FOUND", "dataset": {"data_token": TOKEN}, **extra}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        lookup = await lookup_region(client)
+    assert calls == ["/v2/reverse"]
+    assert lookup == service.AdminLookup(None, TOKEN)
+
+
+async def test_region_contract_allows_neighboring_radius_rows():
+    def handler(request):
+        if request.url.path == "/v2/reverse":
+            body = {"candidates": [{"region": {"sig_cd": "11680"}}]}
+        else:
+            body = {
+                "sido": [{"code": "11", "relation": "contains"}],
+                "sigungu": [
+                    {"code": "11680", "relation": "contains"},
+                    {"code": "11650", "relation": "overlaps"},
+                ],
+                "emd": [
+                    {"code": "11680101", "relation": "contains"},
+                    {"code": "11650108", "relation": "overlaps"},
+                ],
+            }
+        return httpx.Response(
+            200, json={"status": "OK", "dataset": {"data_token": TOKEN}, **body}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        lookup = await lookup_region(client)
+    assert lookup.region.sigungu_code == "11680"
+    assert lookup.region.legal_dong_code == "1168010100"
+    assert lookup.data_token == TOKEN

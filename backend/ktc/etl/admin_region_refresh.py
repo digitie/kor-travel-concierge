@@ -155,10 +155,8 @@ async def current_token(
     )
     response.raise_for_status()
     payload = response.json()
-    if not isinstance(payload, dict) or payload.get("status") not in {
-        "OK",
-        "NOT_FOUND",
-    }:
+    # 버전 API는 활성 릴리스가 없어도 OK와 available=false를 보낸다.
+    if not isinstance(payload, dict) or payload.get("status") != "OK":
         raise ValueError("geo 버전 응답 형식 오류")
     if not isinstance(payload.get("available"), bool):
         raise TypeError("geo 버전 available 형식 오류")
