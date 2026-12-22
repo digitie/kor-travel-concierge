@@ -421,10 +421,3 @@
     padding-right: 2.75rem;
   }
 }
-
-/* Common #289 반영본 채택 시 제거. UI 1.7.3의 min-h-10이 기본 터치 하한을 덮는다. */
-@media (width < 48rem) {
-  [data-slot="settings-jump"] > button {
-    min-height: 2.75rem;
-  }
-}
