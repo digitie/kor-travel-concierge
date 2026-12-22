@@ -24,12 +24,12 @@ usage() {
   KTC_LIVE_E2E_GATE         test gate 실행 파일(기본 ~/gate-slot.sh)
   KTC_LIVE_E2E_IMAGE        Playwright 이미지(기본 tests/package.json 버전의 공식 noble 이미지)
   KTC_LIVE_E2E_SKIP_NPM_CI  1이면 named volume의 node_modules를 lockfile 검사 없이 재사용한다(디버깅용)
-  KTC_LIVE_E2E_FORCE_NPM_CI 1이면 설치 키가 같아도 npm ci를 다시 한다
+  KTC_LIVE_E2E_FORCE_NPM_CI 1이면 캐시한 Node·npm을 다시 만들고 npm ci도 다시 한다
   KTC_LIVE_E2E_WRITE        1이면 쓰기 스펙(*.write.live.spec.ts)도 수집한다(기본 제외)
 
 의존성: tests/package-lock.json·package.json·.npmrc, Node/npm 버전, 이미지, 아키텍처의 sha256(설치 키)이
-node_modules volume의 stamp와 같고 tests/scripts/verify-node-modules-lock.mjs가 트리 = lockfile을 확인하면
-npm ci를 건너뛴다. 아니면 nice/ionice·--prefer-offline으로 npm ci를 한 뒤 같은 검사를 거쳐 stamp를 쓴다.
+node_modules volume의 stamp와 같고 tests/scripts/verify-node-modules-lock.mjs가 트리 = lockfile을 확인하고
+Playwright가 실제로 실행되면 npm ci를 건너뛴다. 아니면 nice/ionice·--prefer-offline으로 npm ci를 한 뒤 같은 검사를 거쳐 stamp를 쓴다.
 I/O: ~/gate-slot.sh가 ~/io-guard.sh(PSI io full avg60 ≤ 20%)를 통과한 뒤에만 docker를 띄운다.
 
 자격 파일에 허용하는 키: E2E_ADMIN_USERNAME, E2E_ADMIN_PASSWORD(필수), E2E_BASE_URL(선택,
@@ -195,10 +195,17 @@ if [[ ! -f "$node_tarball" ]] || ! printf '%s  %s\n' "$node_sha" "$node_tarball"
   mv -f "$node_part" "$node_tarball"
 fi
 # 검증된 tarball을 풀고 exact npm을 얹은 Node는 cache volume에 한 번만 만든다(매 실행 압축 해제·
-# npm 전역 설치를 하지 않는다). ready 표식은 tarball SHA-256과 npm 버전이다.
+# npm 전역 설치를 하지 않는다). ready 표식은 tarball SHA-256과 npm 버전이다. 표식이 있어도 실행해 본 버전이
+# 다르면(volume 손상) 다시 만들고, LIVE_E2E_FORCE_NPM_CI=1이면 늘 다시 만든다.
 node_root="$node_cache/${node_dist}-npm${LIVE_E2E_NPM_VERSION}"
 node_ready="${node_sha} npm@${LIVE_E2E_NPM_VERSION}"
-if [[ ! -f "$node_root/.live-e2e-node-ready" || "$(cat "$node_root/.live-e2e-node-ready")" != "$node_ready" ]]; then
+node_root_ok() {
+  [[ -f "$node_root/.live-e2e-node-ready" && "$(cat "$node_root/.live-e2e-node-ready")" == "$node_ready" ]] \
+    && [[ "$("$node_root/bin/node" --version 2>/dev/null)" == "v${LIVE_E2E_NODE_VERSION}" ]] \
+    && [[ "$(PATH="$node_root/bin:$PATH" "$node_root/bin/npm" --version 2>/dev/null)" == "$LIVE_E2E_NPM_VERSION" ]]
+}
+if [[ "$LIVE_E2E_FORCE_NPM_CI" == 1 ]] || ! node_root_ok; then
+  echo "live_e2e_node=build"
   rm -rf "$node_root" "$node_root.part"
   mkdir -p "$node_root.part"
   tar -xzf "$node_tarball" -C "$node_root.part" --strip-components=1 --no-same-owner
@@ -206,25 +213,29 @@ if [[ ! -f "$node_root/.live-e2e-node-ready" || "$(cat "$node_root/.live-e2e-nod
     --no-audit --no-fund "npm@${LIVE_E2E_NPM_VERSION}" >/dev/null
   printf '%s\n' "$node_ready" >"$node_root.part/.live-e2e-node-ready"
   mv "$node_root.part" "$node_root"
+  node_root_ok || { echo "error: 새로 만든 Node·npm의 버전이 고정 값과 다릅니다" >&2; exit 1; }
 fi
 export PATH="$node_root/bin:$PATH"
 hash -r
-[[ "$(node --version)" == "v${LIVE_E2E_NODE_VERSION}" ]] || { echo "error: Node 버전 불일치" >&2; exit 1; }
-[[ "$(npm --version)" == "$LIVE_E2E_NPM_VERSION" ]] || { echo "error: npm 버전 불일치" >&2; exit 1; }
-# node_modules 재사용: 설치 키 stamp가 같고 트리가 package-lock.json과 같을 때만 npm ci를 건너뛴다.
+# node_modules 재사용: 설치 키 stamp가 같고 트리가 package-lock.json과 같고 Playwright가 실제로 실행될 때만
+# npm ci를 건너뛴다(트리 검사는 package.json만 보므로 빠지거나 빈 실행 파일은 실행해 봐야 안다).
 # 설치가 필요하면 nice/ionice(idle)로 낮춘 npm ci가 cache volume을 먼저 본다(--prefer-offline).
 install_stamp=/work/node_modules/.live-e2e-install-key
+node_modules_ok() {
+  node scripts/verify-node-modules-lock.mjs /work >/dev/null \
+    && [[ "$(env "${unset_args[@]}" node_modules/.bin/playwright --version 2>/dev/null)" == "Version ${LIVE_E2E_PLAYWRIGHT_VERSION}" ]]
+}
 if [[ "$LIVE_E2E_SKIP_NPM_CI" == 1 ]]; then
   echo "live_e2e_npm=reuse-unchecked"
 elif [[ "$LIVE_E2E_FORCE_NPM_CI" != 1 && -f "$install_stamp" && "$(cat "$install_stamp")" == "$LIVE_E2E_INSTALL_KEY" ]] \
-  && node scripts/verify-node-modules-lock.mjs /work >/dev/null; then
+  && node_modules_ok; then
   echo "live_e2e_npm=reuse key=${LIVE_E2E_INSTALL_KEY:0:12}"
 else
   rm -f "$install_stamp"
   echo "live_e2e_npm=install key=${LIVE_E2E_INSTALL_KEY:0:12}"
   env "${unset_args[@]}" nice -n 19 ionice -c 3 -t npm ci --no-audit --no-fund --engine-strict \
     --strict-peer-deps --ignore-scripts --prefer-offline >/dev/null
-  node scripts/verify-node-modules-lock.mjs /work >/dev/null
+  node_modules_ok || { echo "error: npm ci 뒤에도 node_modules가 lockfile과 다르거나 Playwright가 실행되지 않습니다" >&2; exit 1; }
   printf '%s\n' "$LIVE_E2E_INSTALL_KEY" >"$install_stamp"
 fi
 
@@ -337,6 +348,7 @@ docker_args=(
   -e "LIVE_E2E_INSTALL_KEY=$install_key"
   -e "LIVE_E2E_NODE_VERSION=$node_version"
   -e "LIVE_E2E_NPM_VERSION=$npm_version"
+  -e "LIVE_E2E_PLAYWRIGHT_VERSION=$pw_version"
   -e "LIVE_E2E_NODE_SHA256_X64=$node_sha256_x64"
   -e "LIVE_E2E_NODE_SHA256_ARM64=$node_sha256_arm64"
   -e HOME=/tmp/live-e2e-home

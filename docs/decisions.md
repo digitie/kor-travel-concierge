@@ -605,7 +605,7 @@ Docker Compose 실행 계약을 다음으로 확정한다.
   - 포트 정책의 단일 출처는 `kor-travel-docker-manager`이며 concierge는 이를 따른다. 새 포트 변경은 docker-manager 정책을 먼저 갱신한 뒤 본 repo에 반영한다.
 - **결과 (긍정)**: 통합 docker-manager 스택과 concierge 단독 `docker compose`가 동일한 포트 계약을 사용한다. 대역 충돌 없이 geo/map/pinvi 등 형제 서비스와 공존한다.
 - **결과 (부정)**: 과거 문서·이력에 남은 `124xx` 참조와 새 `126xx`가 공존한다(이력은 의도적으로 보존). 외부에서 `124xx`를 가정한 사용자 설정/북마크는 갱신이 필요하다.
-- **개정 (2026-12-22)**: 컨테이너 내부 MCP bind 포트도 `12602`로 바꾼다(`MCP_PORT=12602`). `124xx`는 이제 kor-travel-forest 대역이고, 운영 Manager Compose는 이미 `12602`를 쓴다. host 포트는 그대로다.
+- **개정 (2026-12-22)**: 컨테이너 내부 MCP bind 포트도 `12602`로 바꾼다(`MCP_PORT=12602`). `124xx`는 kor-travel-forest에 배정할 예정이고(Manager #753, 병합 전), 운영 Manager Compose는 이미 `12602`를 쓴다. host 포트는 그대로다.
 - **관련**: ADR-18, ADR-23을 보강·대체한다. 포트 정책 출처는 `kor-travel-docker-manager`의 `docs/ports.md`.
 
 ---
