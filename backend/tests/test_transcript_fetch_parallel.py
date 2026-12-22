@@ -114,8 +114,8 @@ async def test_caption_fetch_respects_concurrency_semaphore(session, monkeypatch
         whisper_fetcher=None,
     )
 
-    # 병렬은 되되(1 초과) semaphore 상한(3)은 절대 넘지 않는다.
-    assert 1 < peak <= max_allowed
+    # semaphore 상한(3)을 넘지 않으면서 상한까지 다 쓴다. 일부만 병렬이어도 실패한다.
+    assert peak == max_allowed
     assert summary["processed_videos"] == 8
     assert summary["created_candidates"] == 0
 
