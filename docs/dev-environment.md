@@ -14,7 +14,7 @@
 ### 앱 런타임/개발 (Linux 또는 WSL2)
 - **Docker Engine / Docker Compose**: 기본 실행 경로(단일 호스트 Compose). Windows 사용자는 Docker Desktop의 WSL2 backend 또는 WSL2 내부 Docker Engine을 사용합니다.
 - **Node.js**: v20.9 이상. Next.js 16 기준 Node.js 20.9 이상이 필요합니다. ([다운로드](https://nodejs.org/))
-- **Python**: v3.10 이상(컨테이너 밖 로컬 개발 시). Linux/WSL의 `python3 -m venv`를 사용합니다.
+- **Python**: v3.12(컨테이너 밖 로컬 개발 시). Linux/WSL의 `python3 -m venv`를 사용합니다.
 - **PostgreSQL + PostGIS**: 로컬 개발은 `python-kraddr-geo`가 쓰는 PostgreSQL/PostGIS 서버를 재사용하되 별도 DB `kor_travel_concierge`를 사용합니다.
 - **Git**: Linux/WSL 패키지 관리자로 설치해 Linux bash에서 실행합니다.
 
