@@ -2,8 +2,8 @@
 // sudo·stat·docker·gate는 가짜로 바꿔 root 없이 돈다(실제 브라우저·운영 접속 없음).
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -208,6 +208,19 @@ test('설치 키는 lockfile·Node/npm·이미지 해시로 docker에 넘기고,
   assert.equal(run(box, { env: { KTC_LIVE_E2E_FORCE_NPM_CI: 'yes' } }).status, 2);
 });
 
+test('강제 재설치와 검사 생략을 함께 쓰거나 잠금 대기 시간이 숫자가 아니면 거부한다', () => {
+  const box = sandbox();
+  writeFileSync(box.cred, validFile);
+  const both = run(box, { env: { KTC_LIVE_E2E_FORCE_NPM_CI: '1', KTC_LIVE_E2E_SKIP_NPM_CI: '1' } });
+  assert.equal(both.status, 2);
+  assert.match(both.output, /함께 쓸 수 없습니다/);
+  for (const wait of ['0', '-1', '1m', '100000'])
+    assert.equal(run(box, { env: { KTC_LIVE_E2E_LOCK_WAIT: wait } }).status, 2, wait);
+  assert.equal(existsSync(box.args), false);
+  assert.equal(run(box).status, 0);
+  assert.match(readFileSync(box.args, 'utf8'), /^LIVE_E2E_LOCK_WAIT=900$/m);
+});
+
 // 여기부터는 컨테이너 안 설치 단계를 실제로 실행한다. 러너를 작은 가짜 저장소에 복사하고, docker 대신 fake-container-docker.mjs가
 // 컨테이너 스크립트를 돌린다. 가짜 npm이 부른 횟수와 인자를 남긴다.
 const helper = name => fileURLToPath(new URL(`./${name}`, import.meta.url));
@@ -228,7 +241,9 @@ function installSandbox() {
   const tests = join(repo, 'tests');
   mkdirSync(join(repo, 'scripts'), { recursive: true });
   mkdirSync(join(tests, 'scripts'), { recursive: true });
-  copyFileSync(script, join(repo, 'scripts', 'n150-live-ui-e2e.sh'));
+  const runner = join(repo, 'scripts', 'n150-live-ui-e2e.sh');
+  copyFileSync(script, runner);
+  cpSync(helper('install-probe'), join(tests, 'scripts', 'install-probe'), { recursive: true });
   copyFileSync(helper('verify-node-modules-lock.mjs'), join(tests, 'scripts', 'verify-node-modules-lock.mjs'));
   writeFileSync(join(tests, 'playwright.live-ui.config.ts'), '');
   writeFileSync(join(tests, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': '1.65.0' } }, null, 2));
@@ -243,16 +258,23 @@ function installSandbox() {
   // 한 번 돌리고 그 실행에서 npm ci와 Playwright가 몇 번 불렸는지 돌려준다.
   const live = (env = {}) => {
     rmSync(log, { force: true });
-    const result = run({ ...box, script: join(repo, 'scripts', 'n150-live-ui-e2e.sh') }, {
+    const result = run({ ...box, script: runner }, {
       env: { FAKE_VOLUMES: volumes, FAKE_CONTAINER_LOG: log, ...env },
     });
     const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
     assert.deepEqual(lines.filter(line => line.startsWith('network ')), [], '시험이 네트워크를 쓰려 했습니다');
+    // 자격 값은 운영 시험을 돌리는 Playwright와 그 출력을 가리는 단계에만 보인다.
+    const forTests = line => /^(playwright|node playwright) test /.test(line) && !line.includes(' --list')
+      || /^node -e (filter|scrub|summary) /.test(line);
+    const playwright = lines.filter(line => line.startsWith('playwright test --config playwright.live-ui.config.ts'));
+    assert.deepEqual(lines.filter(line => line.endsWith('secrets=1') && !forTests(line)), [], '준비 단계에 자격 값이 보입니다');
+    assert.deepEqual(playwright.filter(line => !line.endsWith('secrets=1')), [], 'Playwright에 자격 값이 없습니다');
     return {
       status: result.status, output: result.output,
       installs: lines.filter(line => line.startsWith('npm ci ')),
       nodeBuilds: lines.filter(line => line.startsWith('npm install --global ')).length,
-      playwright: lines.filter(line => line.startsWith('npx playwright test')).length,
+      downloads: lines.filter(line => line.startsWith('download ')).length,
+      playwright: playwright.length,
       mode: result.output.match(/^live_e2e_npm=(\S+)/m)?.[1],
     };
   };
@@ -264,11 +286,20 @@ function installSandbox() {
     assert.equal(seen.playwright, 1);
     return seen;
   };
-  const nodeBin = () => {
-    const cache = join(volumes, 'ktc-live-e2e-npm-cache', '_live-e2e-node');
-    return join(cache, readdirSync(cache).find(name => /-npm[0-9.]+$/.test(name)), 'bin');
+  const npmCache = join(volumes, 'ktc-live-e2e-npm-cache');
+  const nodeCache = join(npmCache, '_live-e2e-node');
+  const nodeRoot = () => join(nodeCache, readdirSync(nodeCache).find(name => /-npm[0-9.]+$/.test(name)));
+  const nodeBin = () => join(nodeRoot(), 'bin');
+  const tarball = () => join(nodeCache, readdirSync(nodeCache).find(name => name.endsWith('.tar.gz')));
+  const editRunner = (from, to) => {
+    const text = readFileSync(runner, 'utf8');
+    assert.equal(text.split(from).length, 2, `러너에서 한 번만 나와야 합니다: ${from}`);
+    writeFileSync(runner, text.replace(from, to));
   };
-  return { tests, modules, stamp, nodeBin, live, expectRun };
+  return {
+    root: box.root, bin: box.bin, tests, modules, stamp, volumes, lock: join(npmCache, '.live-e2e.lock'),
+    nodeRoot, nodeBin, tarball, editRunner, live, expectRun,
+  };
 }
 
 test('설치 단계: 첫 실행만 npm ci를 하고, 같은 입력의 다음 실행은 건너뛴다', () => {
@@ -291,7 +322,7 @@ test('설치 단계: 키가 같아도 트리가 lockfile과 다르면 다시 설
 });
 
 test('설치 단계: 설치가 실패하거나 결과가 lockfile과 다르면 멈추고 키를 남기지 않는다', () => {
-  for (const mode of ['fail', 'wrong-tree', 'broken-cli']) {
+  for (const mode of ['fail', 'fail-early', 'wrong-tree', 'broken-cli']) {
     const box = installSandbox();
     const seen = box.live({ FAKE_NPM_MODE: mode });
     assert.equal(seen.installs.length, 1, mode);
@@ -354,9 +385,112 @@ test('설치 단계: lockfile·package.json·.npmrc·이미지가 바뀌면 트�
   box.expectRun({ KTC_LIVE_E2E_IMAGE: 'mcr.microsoft.com/playwright:v0.0.0-noble' }, 'install');
 });
 
+test('설치 단계: Node·npm 버전, npm ci 옵션, 아키텍처가 바뀌면 설치 키가 달라진다', () => {
+  // 컨테이너 단계까지 가지 않고 docker에 넘긴 키만 본다. 아키텍처는 가짜 uname으로 바꾼다.
+  const box = installSandbox();
+  const args = join(box.root, 'key-args');
+  writeFileSync(join(box.bin, 'docker'), '#!/bin/bash\nprintf "%s\\n" "$@" > "$FAKE_DOCKER_ARGS"\n');
+  const uname = machine => {
+    writeFileSync(join(box.bin, 'uname'), `#!/bin/bash\necho ${machine}\n`);
+    chmodSync(join(box.bin, 'uname'), 0o755);
+  };
+  const keyOf = () => {
+    const seen = box.live({ FAKE_DOCKER_ARGS: args });
+    assert.equal(seen.status, 0, seen.output);
+    return readFileSync(args, 'utf8').match(/^LIVE_E2E_INSTALL_KEY=([0-9a-f]{64})$/m)[1];
+  };
+  uname('x86_64');
+  const keys = [keyOf()];
+  uname('aarch64');
+  keys.push(keyOf());
+  for (const [from, to] of [
+    ['node_version="26.13.1"', 'node_version="26.13.2"'],
+    ['npm_version="12.0.1"', 'npm_version="12.0.2"'],
+    [' --ignore-scripts --prefer-offline"', ' --prefer-offline"'],
+  ]) {
+    box.editRunner(from, to);
+    keys.push(keyOf());
+  }
+  assert.equal(new Set(keys).size, 5, keys.join('\n'));
+});
+
+test('설치 단계: 재설치가 시작하자마자 실패해도 이전 설치 키를 남기지 않는다', () => {
+  const box = installSandbox();
+  box.expectRun({}, 'install');
+  const seen = box.live({ KTC_LIVE_E2E_FORCE_NPM_CI: '1', FAKE_NPM_MODE: 'fail-early' });
+  assert.notEqual(seen.status, 0);
+  assert.equal(seen.playwright, 0);
+  assert.equal(existsSync(box.stamp), false);
+  box.expectRun({}, 'install');
+});
+
+test('설치 단계: Node ready 표식이 없거나 다르면 다시 만든다', () => {
+  const box = installSandbox();
+  box.expectRun({}, 'install');
+  const ready = () => join(box.nodeRoot(), '.live-e2e-node-ready');
+  for (const damage of [() => rmSync(ready()), () => writeFileSync(ready(), '이전 tarball의 표식\n')]) {
+    damage();
+    assert.equal(box.expectRun({}, 'reuse').nodeBuilds, 1);
+    assert.equal(box.expectRun({}, 'reuse').nodeBuilds, 0);
+  }
+});
+
+test('설치 단계: 캐시한 Node tarball이 바뀌었으면 다시 받고, 받은 파일도 다르면 멈춘다', () => {
+  const box = installSandbox();
+  assert.equal(box.expectRun({}, 'install').downloads, 0);
+  const tampered = readFileSync(join(box.volumes, 'stage', 'tampered.tar.gz'));
+  const original = readFileSync(join(box.volumes, 'stage', 'original.tar.gz'));
+  writeFileSync(box.tarball(), tampered);
+  const force = { KTC_LIVE_E2E_FORCE_NPM_CI: '1' };
+  const bad = box.live({ ...force, FAKE_DOWNLOAD: 'bad' });
+  assert.equal(bad.downloads, 1);
+  assert.equal(bad.status, 1, bad.output);
+  assert.match(bad.output, /SHA-256 불일치/);
+  assert.equal(bad.nodeBuilds, 0);
+  assert.equal(bad.playwright, 0);
+  assert.equal(box.expectRun({ ...force, FAKE_DOWNLOAD: 'good' }, 'install').downloads, 1);
+  assert.deepEqual(readFileSync(box.tarball()), original);
+  assert.equal(existsSync(join(box.nodeRoot(), 'tampered')), false);
+});
+
+test('설치 단계: 다른 러너가 잠그고 있으면 안내하고 기다리며, 제한 시간이 지나면 멈춘다', async () => {
+  const box = installSandbox();
+  box.expectRun({}, 'install');
+  const hold = async seconds => {
+    const holder = spawn('bash', ['-c', 'exec 9>"$1"; flock 9; echo ready; exec sleep "$2"', 'hold', box.lock, String(seconds)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('error', reject); });
+    return holder;
+  };
+  const holder = await hold(90);
+  try {
+    const started = Date.now();
+    const blocked = box.live({ KTC_LIVE_E2E_LOCK_WAIT: '1' });
+    assert.ok(Date.now() - started < 30_000, '정한 시간보다 오래 기다렸습니다');
+    assert.equal(blocked.status, 1, blocked.output);
+    assert.match(blocked.output, /live_e2e_lock=wait .*최대 1초/);
+    assert.match(blocked.output, /1초 안에 끝나지 않았습니다/);
+    assert.equal(blocked.playwright, 0);
+    assert.equal(blocked.mode, undefined);
+  } finally { holder.kill('SIGKILL'); }
+  await hold(2);
+  assert.match(box.expectRun({ KTC_LIVE_E2E_LOCK_WAIT: '120' }, 'reuse').output, /live_e2e_lock=wait/);
+  assert.doesNotMatch(box.expectRun({}, 'reuse').output, /live_e2e_lock/);
+});
+
 test('설치 단계: KTC_LIVE_E2E_SKIP_NPM_CI=1은 검사와 설치를 모두 건너뛴다', () => {
   const box = installSandbox();
   box.expectRun({}, 'install');
   writeFileSync(join(box.modules, 'typescript', 'package.json'), JSON.stringify({ version: '5.0.0' }));
   box.expectRun({ KTC_LIVE_E2E_SKIP_NPM_CI: '1' }, 'reuse-unchecked');
+  // 설치된 Playwright가 없으면 npx로 최신 버전을 받지 않고 멈춘다.
+  for (const damage of [
+    () => rmSync(join(box.modules, '.bin', 'playwright')),
+    () => { for (const name of readdirSync(box.modules)) rmSync(join(box.modules, name), { recursive: true }); },
+  ]) {
+    damage();
+    const seen = box.live({ KTC_LIVE_E2E_SKIP_NPM_CI: '1' });
+    assert.equal(seen.status, 1, seen.output);
+    assert.match(seen.output, /설치된 Playwright가 없습니다/);
+    assert.equal(seen.playwright, 0);
+  }
 });
