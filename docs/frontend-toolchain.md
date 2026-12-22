@@ -49,7 +49,7 @@ Next의 client 공개 값(`NEXT_PUBLIC_API_BASE_URL`)은 production build에 고
 
 웹 이미지에는 Next standalone이 고른 실행 파일만 담는다. eslint, typescript, 소스, `next` 명령은 없고, 이미지 안에서 다시 빌드할 수 없다. 서버는 `node server.js`로 뜨며 주소와 포트는 `HOSTNAME`과 `PORT`로 정한다. `next.config.mjs`는 빌드할 때 굳는다.
 
-Manager는 이미지에 `server.js`가 있으면 시작 모드(`build`, `prebuilt`)와 관계없이 `node server.js`로 띄우고, 없는 옛 이미지는 전과 같은 npm 명령으로 띄운다. 그래서 이 이미지는 두 명령을 모두 아는 Manager(digitie/kor-travel-docker-manager#760)를 설치한 뒤에 배포한다. 지도 키는 두 경우 모두 실행 env다. Manager가 root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY`를 `KTC_VWORLD_BROWSER_KEY`로 넘긴다. 공개 값 `NEXT_PUBLIC_API_BASE_URL`을 바꾸려면 이미지를 다시 빌드한다.
+Manager는 이미지에 `server.js`가 있으면 시작 모드(`build`, `prebuilt`)와 관계없이 `node server.js`로 띄우고, 없는 옛 이미지는 전과 같은 npm 명령으로 띄운다. 그래서 이 이미지는 두 명령을 모두 아는 Manager(digitie/kor-travel-docker-manager#762)를 설치한 뒤에 배포한다. 지도 키는 두 경우 모두 실행 env다. Manager가 root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY`를 `KTC_VWORLD_BROWSER_KEY`로 넘긴다. 공개 값 `NEXT_PUBLIC_API_BASE_URL`을 바꾸려면 이미지를 다시 빌드한다.
 
 이미지를 만들 때 코드가 문자열 경로로 읽는 파일은 자동으로 들어가지 않는다. Manager의 `ktdctl ui-password`가 쓰는 비밀번호 모듈은 `next.config.mjs`의 `outputFileTracingIncludes`로 담는다.
 

@@ -93,6 +93,22 @@ it("경로 탈출 segment는 내부 API로 보내지 않는다", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["읽기 전용", ["admin", "auth-events"], 403],
+  ["앞 segment의 `%`", ["%76ideos", "a"], 400],
+  ["뒤 segment의 `%`", ["videos", "a%2Db"], 400],
+  ["영상 ID", ["videos", "dQw4w9WgXcQ", "transcript"], 200],
+  ["한글과 콜론", ["videos", "제주:1", "transcript"], 200],
+] as const)("쓰기 요청의 경로를 확인한다: %s", async (_name, path, status) => {
+  const send = vi.fn(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", send);
+  const response = await POST(
+    new NextRequest("http://localhost/api/v1/x", { method: "POST", headers: { Origin: "http://localhost" } }), context([...path]),
+  );
+  expect(response.status).toBe(status);
+  expect(send).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+});
+
 it("브라우저가 끊은 요청은 499로 흡수한다", async () => {
   const controller = new AbortController();
   vi.stubGlobal("fetch", vi.fn((_url: URL, init: RequestInit) => new Promise((_resolve, reject) => {

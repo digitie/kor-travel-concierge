@@ -60,12 +60,16 @@ const proxy = createBffHandler({
 type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function handle(request: NextRequest, context: RouteContext): Promise<Response> {
-  const { path } = await context.params;
+  const path = (await context.params).path ?? [];
+  // 경로 검증은 weather 중계와 같다. `%`가 남은 segment는 받지 않는다.
+  if (path.some((segment) => segment.includes("%"))) {
+    return Response.json({ error: "INVALID_PATH" }, { status: 400, headers: NO_STORE });
+  }
   // 로그인 기록은 로그인·로그아웃 route가 서버에서만 남긴다. 브라우저는 읽기만 한다.
-  if ((path ?? []).join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
+  if (path.join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
     return Response.json({ error: "FORBIDDEN" }, { status: 403, headers: NO_STORE });
   }
-  return proxy(request, ["api", "v1", ...(path ?? [])]);
+  return proxy(request, ["api", "v1", ...path]);
 }
 
 export {
