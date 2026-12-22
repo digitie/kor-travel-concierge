@@ -2,9 +2,9 @@
 FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm install --global npm@12.0.1
 
 FROM base AS dependencies
+RUN npm install --global npm@12.0.1
 COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 RUN npm ci --engine-strict
@@ -17,11 +17,9 @@ ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL}
 COPY . .
 RUN npm run build
 
-FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runner
-WORKDIR /app
+FROM base AS runner
 # Docker가 HOSTNAME에 컨테이너 ID를 넣으므로 주소를 지정한다.
 ENV NODE_ENV=production \
-    NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 COPY --from=builder --chown=node:node /app/.next/standalone ./
