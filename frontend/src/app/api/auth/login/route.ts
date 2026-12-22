@@ -1,107 +1,86 @@
+import { readBoundedJsonObject } from "@kor-travel/ui/admin-request";
 import { NextRequest, NextResponse } from "next/server";
 
 import { recordAuthAuditEvent } from "@/lib/auth-audit";
 import {
   SESSION_COOKIE_NAME,
-  checkLoginRateLimit,
-  clearLoginFailures,
-  createSessionCookieValue,
-  recordLoginFailure,
+  adminSession,
+  adminUsernameFromEnv,
+  loginBucket,
+  loginGuard,
   requestHasSameOrigin,
-  revokeSessionCookieValue,
   sanitizeLocalPath,
-  sessionCookieOptions,
   verifyAdminLogin,
 } from "@/lib/auth";
 
+// 로그인 본문은 아이디·비밀번호·이동 경로뿐이다. 큰 본문은 읽기 전에 끊는다.
+const LOGIN_BODY_MAX_BYTES = 4096;
+
 export async function POST(request: NextRequest) {
   if (!requestHasSameOrigin(request)) {
-    await recordAuthAuditEvent(request, {
-      eventType: "login",
-      outcome: "denied",
-      reason: "invalid_origin",
-    });
+    await recordAuthAuditEvent(request, { eventType: "login", outcome: "denied", reason: "invalid_origin" });
     return NextResponse.json({ error: "INVALID_ORIGIN" }, { status: 403 });
   }
 
-  let payload: { username?: unknown; password?: unknown; next?: unknown };
-  try {
-    payload = (await request.json()) as typeof payload;
-  } catch {
+  const body = await readBoundedJsonObject(request, LOGIN_BODY_MAX_BYTES);
+  if (!body.ok) {
+    const tooLarge = body.reason === "too-large";
     await recordAuthAuditEvent(request, {
       eventType: "login",
       outcome: "denied",
-      reason: "invalid_json",
-    });
-    return NextResponse.json({ error: "INVALID_JSON" }, { status: 400 });
-  }
-
-  const username = typeof payload.username === "string" ? payload.username : "";
-  const password = typeof payload.password === "string" ? payload.password : "";
-  const nextPath = sanitizeLocalPath(typeof payload.next === "string" ? payload.next : null);
-  const rateLimit = checkLoginRateLimit(request, undefined, username);
-  if (!rateLimit.allowed) {
-    await recordAuthAuditEvent(request, {
-      attemptedUsername: username,
-      eventType: "login",
-      nextPath,
-      outcome: "denied",
-      reason: "rate_limited",
+      reason: tooLarge ? "body_too_large" : "invalid_json",
     });
     return NextResponse.json(
-      { error: "RATE_LIMITED" },
-      {
-        status: 429,
-        headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
-      },
+      { error: tooLarge ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON" },
+      { status: tooLarge ? 413 : 400 },
     );
   }
 
-  const result = await verifyAdminLogin({ username, password });
-  if (result === "misconfigured") {
-    await recordAuthAuditEvent(request, {
-      attemptedUsername: username,
-      eventType: "login",
-      nextPath,
-      outcome: "failed",
-      reason: "misconfigured",
-    });
-    return NextResponse.json({ error: "AUTH_MISCONFIGURED" }, { status: 503 });
-  }
-  if (result !== "ok") {
-    recordLoginFailure(request, undefined, username);
-    await recordAuthAuditEvent(request, {
-      attemptedUsername: username,
-      eventType: "login",
-      nextPath,
-      outcome: "denied",
-      reason: "invalid_credentials",
-    });
-    return NextResponse.json({ error: "INVALID_CREDENTIALS" }, { status: 401 });
+  const payload = body.value;
+  const username = typeof payload.username === "string" ? payload.username : "";
+  const password = typeof payload.password === "string" ? payload.password : "";
+  const nextPath = sanitizeLocalPath(typeof payload.next === "string" ? payload.next : null);
+  const audit = (outcome: "succeeded" | "failed" | "denied", reason: string) =>
+    recordAuthAuditEvent(request, { attemptedUsername: username, eventType: "login", nextPath, outcome, reason });
+
+  const attempt = await loginGuard.attempt(await loginBucket(request, username), () =>
+    verifyAdminLogin({ username, password }),
+  );
+  switch (attempt.outcome) {
+    case "limited":
+      await audit("denied", "rate_limited");
+      return NextResponse.json(
+        { error: "RATE_LIMITED" },
+        { status: 429, headers: { "Retry-After": String(attempt.retryAfterSeconds) } },
+      );
+    case "unavailable":
+      await audit("failed", "rate_limit_unavailable");
+      return NextResponse.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { "Retry-After": "1" } });
+    case "misconfigured":
+      await audit("failed", "misconfigured");
+      return NextResponse.json({ error: "AUTH_MISCONFIGURED" }, { status: 503 });
+    case "invalid":
+      await audit("denied", "invalid_credentials");
+      return NextResponse.json({ error: "INVALID_CREDENTIALS" }, { status: 401 });
+    case "ok":
+      break;
   }
 
+  // 기존 쿠키를 먼저 폐기한다. 폐기를 기록하지 못하면 복사된 쿠키가 계속 유효하므로 새 쿠키도 주지 않는다.
   let session: string;
   try {
-    await revokeSessionCookieValue(request.cookies.get(SESSION_COOKIE_NAME)?.value);
-    session = await createSessionCookieValue(request);
+    const previous = adminSession.readCookie(request);
+    if (previous && (await adminSession.revoke(previous, request)) === "unavailable") {
+      throw new Error("session revocation unavailable");
+    }
+    session = await adminSession.issue(adminUsernameFromEnv(), request);
   } catch {
-    await recordAuthAuditEvent(request, { attemptedUsername: username, eventType: "login", nextPath, outcome: "failed", reason: "session_state_unavailable" });
+    await audit("failed", "session_state_unavailable");
     return NextResponse.json({ error: "AUTH_UNAVAILABLE" }, { status: 503 });
   }
-  clearLoginFailures(request, username);
-  await recordAuthAuditEvent(request, {
-    attemptedUsername: username,
-    eventType: "login",
-    nextPath,
-    outcome: "succeeded",
-    reason: "authenticated",
-  });
+  await audit("succeeded", "authenticated");
 
   const response = NextResponse.json({ ok: true, next: nextPath });
-  response.cookies.set(
-    SESSION_COOKIE_NAME,
-    session,
-    sessionCookieOptions(request),
-  );
+  response.cookies.set(SESSION_COOKIE_NAME, session, adminSession.cookieOptions(request));
   return response;
 }

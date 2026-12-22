@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import Link from "next/link";
+import { createEmptyMessage } from "@kor-travel/ui/empty-filter";
+import type { ComponentProps, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -80,62 +80,6 @@ export function PanelHeader({
   );
 }
 
-/** KPI strip 단위. 개별 아이콘 타일 대신 얇은 경계와 숫자 위계만 사용한다. */
-export function MetricCard({
-  icon,
-  label,
-  value,
-  tone = "neutral",
-  href,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  tone?: "neutral" | "active" | "warn";
-  href?: string;
-}) {
-  const body = (
-    <>
-      <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-text-secondary">
-        <span
-          className={cn(
-            "shrink-0",
-            tone === "active"
-              ? "text-brand"
-              : tone === "warn"
-                ? "text-warning"
-                : "text-text-secondary",
-          )}
-        >
-          {icon}
-        </span>
-        <span className="truncate">
-          {label}
-        </span>
-      </span>
-      <span className="block min-w-0 text-md font-semibold leading-snug text-text-primary">
-        {value}
-      </span>
-    </>
-  );
-  const className =
-    "group flex min-w-0 flex-col gap-1 border-l border-border px-4 py-1 first:border-l-0 first:pl-0";
-  if (href) {
-    return (
-      <Link
-        href={href}
-        className={cn(
-          className,
-          "rounded-control no-underline transition-[color,background-color,border-color] duration-fast ease-out hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
-        )}
-      >
-        {body}
-      </Link>
-    );
-  }
-  return <div className={className}>{body}</div>;
-}
-
 /** 작은 라벨/값 셀(요약 그리드·다이얼로그 요약 공용). KPI 숫자는 size="lg"로 크게(규칙 8). */
 export function Metric({
   label,
@@ -164,37 +108,9 @@ export function Metric({
   );
 }
 
-/** key→count 목록(상태 집계 공용). labeler로 한국어 라벨 변환. */
-export function CountList({
-  counts,
-  empty,
-  labeler,
-}: {
-  counts: Record<string, number>;
-  empty: string;
-  labeler?: (key: string) => string;
-}) {
-  const entries = Object.entries(counts);
-  if (entries.length === 0) {
-    return <EmptyState>{empty}</EmptyState>;
-  }
-  return (
-    <div className="flex flex-col divide-y divide-border border-y border-border text-sm">
-      {entries.map(([key, value]) => (
-        <div key={key} className="flex items-center justify-between gap-3 py-2">
-          <span className="text-text-secondary">{labeler ? labeler(key) : key}</span>
-          <span className="font-medium tabular-nums">{value.toLocaleString()}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
+const EmptyMessage = createEmptyMessage("border-y border-border py-3 text-sm text-text-secondary", cn);
 
 /** 비어 있음/로딩 안내 문단(공용). */
-export function EmptyState({ children }: { children: ReactNode }) {
-  return (
-    <p className="border-y border-border py-3 text-sm text-text-secondary">
-      {children}
-    </p>
-  );
+export function EmptyState(props: ComponentProps<typeof EmptyMessage>) {
+  return <EmptyMessage {...props} />;
 }

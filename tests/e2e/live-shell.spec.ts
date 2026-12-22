@@ -131,9 +131,9 @@ test.describe('n150 live UI 셸 검증', () => {
     await page.waitForURL('**/settings');
     await expect(page.getByRole('heading', { name: '시스템 - 설정', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'AI 엔진', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'API 키', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '제공기관 API 키', exact: true })).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: '외부 공개 API 키', exact: true }),
+      page.getByRole('heading', { name: '공개 API 키', exact: true }),
     ).toBeVisible();
     await expect(page.locator('#ai-engine-select')).toBeVisible();
 
@@ -148,7 +148,7 @@ test.describe('n150 live UI 셸 검증', () => {
     // 외부 공급 API 테스트 페이지: 엔드포인트 선택 → 실행 → 응답 상태 표시.
     await page.getByRole('link', { name: /^API/ }).first().click();
     await page.waitForURL('**/api-test');
-    await expect(page.getByRole('heading', { name: '시스템 - API 테스트', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '시스템 - API 점검', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '요청', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '실행', exact: true }).click();
     await expect(page.getByText(/^HTTP 200$/)).toBeVisible();

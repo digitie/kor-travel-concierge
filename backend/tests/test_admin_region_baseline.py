@@ -8,6 +8,7 @@ import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from ktc.etl import admin_region_refresh as refresh
 from ktc.models import SystemSetting
@@ -220,3 +221,55 @@ def test_changed_release_resets_baseline_and_keeps_legacy_progress():
         None,
         False,
     )
+
+
+@pytest.mark.parametrize("saved", [None, "", TOKEN + "\n", 123])
+def test_invalid_progress_is_not_a_release_change(saved):
+    raw = json.dumps({"token": saved, "after": 7, "ceiling": 12})
+    with pytest.raises(ValueError, match="진행 위치 형식 오류"):
+        refresh.read_progress(raw, OTHER)
+
+
+def test_progress_keeps_the_sweep_bounds_only_for_the_same_release():
+    raw = json.dumps({"token": TOKEN, "after": 7, "ceiling": 12})
+    assert refresh.read_progress(raw, TOKEN) == (7, 12, False)
+    assert refresh.read_progress(raw, OTHER) == (0, None, False)
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        (
+            {
+                "status": "NOT_FOUND",
+                "available": True,
+                "current": {"data_token": TOKEN},
+            },
+            "error",
+        ),
+        ({"status": "OK", "available": False}, "data_token_unavailable"),
+        ({"status": "OK", "available": True, "current": {}}, "data_token_unavailable"),
+        (
+            {"status": "OK", "available": True, "current": {"data_token": TOKEN}},
+            "baseline",
+        ),
+    ],
+)
+async def test_first_tick_version_contract(settings_db, body, expected):
+    engine, factory = settings_db
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    ) as client:
+        stats = refresh.RefreshStats()
+        args = (factory, SimpleNamespace(), client, "http://geo.test", "fixture", stats)
+        if expected == "error":
+            with pytest.raises(refresh.RefreshError, match="geo 버전 조회 실패"):
+                await refresh._refresh(*args)
+        else:
+            assert (await refresh._refresh(*args)).state == expected
+    assert stats.scanned == 0
+    if expected == "baseline":
+        assert stored(engine)[refresh.CURSOR_KEY] == TOKEN
+        assert json.loads(stored(engine)[refresh.PROGRESS_KEY]) == MARKER
+    else:
+        assert stored(engine) == {}

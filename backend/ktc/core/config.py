@@ -1,7 +1,7 @@
 """애플리케이션 설정 로더.
 
 `.env.example`에 정의된 모든 환경 변수를 단일 `Settings` 객체로 모아서
-백엔드 API, ETL, MCP, scheduler가 동일한 이름으로 참조하도록 한다.
+백엔드 API, ETL, MCP, Dagster code location이 동일한 이름으로 참조하도록 한다.
 (`docs/tasks.md` T-003: `.env.example`과 실제 실행 코드의 환경 변수 이름 동기화)
 
 API 키 등 민감 값은 절대 로그에 평문으로 남기지 않는다. `masked()` 헬퍼로
@@ -13,7 +13,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 GEMINI_ENGINE_VERSION_DEFAULT = "gemini-2.5-flash"
@@ -138,6 +138,10 @@ class Settings(BaseSettings):
 
     # 공용 운영 콘솔(common ops console, T-221) 관측 기록: 요청 ID·요청 로그(`ops_request_log`)·system 로그
     # (`ops_log`, 이 수준 이상)·아웃바운드 호출 로그(`ops_call_log`)를 `ops_console` 스키마에 손실 허용으로 쓴다.
+    # BFF가 확인한 사용자명별 서버 권한. 관리자 로그인만으로는 운영 콘솔에 접근할 수 없다.
+    KTC_OPS_USER_ROLES: dict[str, list[Literal[
+        "viewer", "log_reader", "metrics_reader", "failure_operator", "destructive_admin",
+    ]]] = Field(default_factory=dict)
     KTC_OPS_TELEMETRY_ENABLED: bool = True
     KTC_OPS_LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "WARNING"
     # 요청 로그 표본: 오류·느린 요청(1초 이상)·쓰기는 전부, 나머지 GET은 이 비율(common 설계 Q8).
@@ -149,10 +153,11 @@ class Settings(BaseSettings):
     KT_OPS_LIVE_ALLOWED_ORIGINS: str = ""
     # 실시간 채널 1회용 ticket 서명 비밀 — Next BFF(발급)와 API(검증)가 함께 갖는다(32바이트 이상, 관리자 proxy 비밀과
     # 따로). 쉼표로 여럿을 주면 첫째로 서명하고 모두로 검증한다(교체). 비거나 짧으면 실시간 채널을 열지 않는다.
-    # 플랫폼 정본 이름은 `KT_OPS_LIVE_TICKET_SECRET`(Manager가 다섯 앱 공통으로 주입)이다. 옛 이름은 전환 동안 대체 값으로만
-    # 읽는다 — 정본이 비어 있을 때만 쓴다(`ops_live_ticket_secret`).
     KT_OPS_LIVE_TICKET_SECRET: str = ""
-    KTC_OPS_LIVE_TICKET_SECRET: str = ""
+    KT_OPS_APP: str = "concierge"
+    KT_OPS_PROMETHEUS_URL: str = ""
+    KT_OPS_TELEGRAM_BOT_TOKEN: SecretStr = SecretStr("")
+    KT_OPS_TELEGRAM_CHAT_ID: SecretStr = SecretStr("")
     # Dagster 브리지(공용 webserver에서 concierge code location의 run·step 변화를 원장으로). API 프로세스가 leader다.
     KTC_OPS_DAGSTER_BRIDGE_ENABLED: bool = True
 
@@ -182,6 +187,14 @@ class Settings(BaseSettings):
     # --- LLM: DeepSeek V4 (OpenAI 호환) ---
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
+    # 장소 심층 조사 전용. DB·일반 설정 API로 읽거나 수정하지 않는다.
+    KTC_OPENAI_API_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
+    KTC_ANTHROPIC_API_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
+    # 관리 화면에서 쓴 provider 키(`system_settings`)의 저장 시 암호화 key(`kortravelcommon.secrets`).
+    # 이름은 `credential_key_env_name("KTC_")`다. 쉼표로 구분한 Fernet key 목록이며 첫 key로 암호화하고
+    # 모든 key로 복호화한다(교체는 AC-16 네 단계). 없으면 provider 키 쓰기만 503 `SECRET_KEY_MISSING`이고,
+    # 이미 암호화된 값은 읽지 못한다(env 키로 대체하지 않는다). API·Dagster code server·migration이 같은 값을 쓴다.
+    KTC_CREDENTIAL_ENCRYPTION_KEY: SecretStr = Field(default=SecretStr(""), exclude=True, repr=False)
 
     # --- AI 사전 프롬프트(모든 프롬프트 앞에 prepend). 비우면 AI_PREPROMPT_DEFAULT 사용 ---
     AI_PREPROMPT: str = ""
@@ -196,7 +209,7 @@ class Settings(BaseSettings):
     LLM_TRANSCRIPT_CORRECTION_TIMEOUT_SECONDS: int = 240
 
     # --- Gemini API 키 전역 rate limit (gemini-2.5-flash 기준 가정값). DeepSeek는 별도 쿼터라
-    # 이 한도에 잡히지 않는다. 키 전역(API+scheduler) 공유를 위해 DB 카운터로 강제한다(순차). ---
+    # 이 한도에 잡히지 않는다. 키 전역(API+Dagster 실행자) 공유를 위해 DB 카운터로 강제한다(순차). ---
     GEMINI_RATE_RPM: int = 10  # 분당 요청 수
     GEMINI_RATE_RPD: int = 1500  # 일일 요청 수(PT 자정 리셋)
     GEMINI_RATE_TPM: int = 250_000  # 분당 토큰 수(입력+출력 추정)
@@ -313,15 +326,14 @@ class Settings(BaseSettings):
     MCP_WRITE_ENABLED: bool = False
     MCP_TRANSPORT: str = "stdio"
     MCP_HOST: str = "127.0.0.1"
-    MCP_PORT: int = 12402
+    MCP_PORT: int = 12602
     MCP_STREAMABLE_HTTP_PATH: str = "/mcp"
 
-    # --- 4. 스케줄러 및 동시성 ---
+    # --- 4. 스케줄러(Dagster 실행자) 및 동시성 ---
+    # false면 Dagster sensor(발화·유지보수)가 run을 띄우지 않는다(kill switch).
     SCHEDULER_ENABLED: bool = True
-    # 컨테이너 2GiB 한도 이전에 신규 claim을 보류하고 진행 중 작업을 정리한다.
+    # 컨테이너 2GiB 한도 이전에 신규 claim을 보류한다(Dagster run은 Failure로 끝나고 발화 예산을 쓴다).
     SCHEDULER_MEMORY_HIGH_WATER_MB: int = Field(default=1536, ge=128)
-    # Docker stop 180초 안에 진행 중 LLM HTTP(기본 최대 120초) 정리 시간을 확보한다.
-    SCHEDULER_SHUTDOWN_GRACE_SECONDS: int = Field(default=20, ge=0, le=60)
     # 모델 전사는 별도 프로세스에서 메모리·실행 시간을 제한한다.
     WHISPER_MAX_MEMORY_MB: int = Field(default=1024, ge=128)
     WHISPER_TIMEOUT_SECONDS: int = Field(default=1800, ge=1)
@@ -329,13 +341,9 @@ class Settings(BaseSettings):
     # 자막 캡션 병렬 fetch(T-172) semaphore 크기. yt-dlp 동시 다연발로 인한 YouTube IP
     # 스로틀/봇 탐지 위험을 낮추기 위해 3으로 둔다(whisper는 별도 동시성 1 고정).
     CRAWL_MAX_CONCURRENT_VIDEOS: int = 3
-    SCHEDULER_POLL_INTERVAL_SECONDS: int = 5
     SCHEDULER_HEARTBEAT_INTERVAL_SECONDS: int = 30
     SCHEDULER_STALE_THRESHOLD_SECONDS: int = 300
     SCHEDULER_MAX_RETRIES: int = 3
-    SCHEDULER_JOBSTORE_ENABLED: bool = True
-    SCHEDULER_JOBSTORE_URL: str = ""
-    SCHEDULER_JOBSTORE_TABLE: str = "apscheduler_jobs"
     SOURCE_SCAN_ENABLED: bool = True
     SOURCE_SCAN_INTERVAL_SECONDS: int = 300
     SOURCE_SCAN_BATCH_SIZE: int = 20
@@ -408,11 +416,6 @@ class Settings(BaseSettings):
     def kor_travel_geo_v2_api_key(self) -> str:
         """kor-travel-geo v2 키는 미설정 시 VWorld 서버 키로 폴백한다."""
         return self.KOR_TRAVEL_GEO_V2_API_KEY or self.VWORLD_SERVICE_KEY
-
-    @property
-    def ops_live_ticket_secret(self) -> str:
-        """실시간 채널 ticket 비밀 — 정본 `KT_OPS_LIVE_TICKET_SECRET`, 비었으면 옛 `KTC_OPS_LIVE_TICKET_SECRET`."""
-        return self.KT_OPS_LIVE_TICKET_SECRET.strip() or self.KTC_OPS_LIVE_TICKET_SECRET.strip()
 
     @property
     def is_local_env(self) -> bool:

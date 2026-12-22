@@ -1,7 +1,42 @@
-## 2026-12-12 — n150 live UI 러너 node_modules 재사용(설치 키)·nice/ionice 설치
+## 2026-12-13 — Common 실패 집계 순서와 관리 메뉴 접근성 (T-221)
 
-- 매 live e2e 실행의 fresh `npm ci`가 n150 SATA SSD의 PSI io를 끌어올려 IO 게이트(20%)와 prod 적재에 부딪혔다(PinVi 실측: fresh `npm ci` 실행 PSI full 평균 69%·avg10 정점 86%). `scripts/n150-live-ui-e2e.sh`가 설치 키(tests lockfile·package.json·.npmrc·Node/npm·이미지·arch의 sha256)를 호스트에서 만들어 넘기고, 컨테이너는 volume stamp가 같고 `tests/scripts/verify-node-modules-lock.mjs`가 트리 = lockfile을 확인하면 `npm ci`를 건너뛴다. 설치가 필요하면 `nice -n 19 ionice -c 3`·`--prefer-offline`, 끝나면 같은 검사 뒤 stamp. exact Node+npm은 cache volume에 한 번만 푼다(매 실행 tar 해제·npm 전역 설치 제거). `KTC_LIVE_E2E_FORCE_NPM_CI=1`로 강제 재설치. 시작은 기존대로 gate-slot → io-guard.
-- 시험: 러너 계약 시험(설치 키 전달·안정성·이미지 변경 시 키 변경·FORCE 값 검사·stamp 순서)과 트리 검사 시험(`verify-node-modules-lock.test.mjs`) — CI `frontend.yml`에 추가.
+- [Common #144](https://github.com/digitie/kor-travel-common/pull/144)에서 같은 실패의 발생과 전송 결과가 겹칠 때 이벤트의 집계 순서가 뒤집히는 현상을 수정했다. 두 커밋 순서와 재시도·만료 경합을 PostgreSQL 18에서 검증했다. [Common #140](https://github.com/digitie/kor-travel-common/pull/140)의 페이지 상한 검사도 포함된다. Concierge 브리지의 기본 이벤트 조회는 500건, 종료 상세는 100건이다.
+- Python 0.1.0.dev12와 UI 0.2.14·tokens 0.1.15를 적용했다. 0037을 유지했다. UI 산출물의 SHA-256과 SRI를 대조하고 타입 검사와 438건의 시험을 통과했다. 모바일 메뉴 종료 직후 데스크톱 화면으로 전환할 때 본문을 사용할 수 있는지 확인하는 공개 HTTPS 시험을 추가했다.
+- n150에서 #315 병합본 `023c8e5`을 배포했다. 전송 직후 I/O 부하로 사전 점검이 실패해 전환을 보류했다. 부하가 낮아진 뒤 사전 점검과 io-guard를 통과하고 센서 3개를 복구했다. 로그인 POST·세션 쿠키·관리자 해시와 공개 HTTPS 시험 5건을 확인했다. 브리지와 경보 처리 오류 및 미처리 이벤트는 관측 시점에 0건이었다.
+
+## 2026-12-13 — n150 실패 알림 배포 (T-221, #313)
+
+- Manager `04f7741`을 n150과 odroid에 설치했다. n150은 실행 핀 일치, odroid는 대상 작업과 핀 레지스트리가 없음을 확인했다. 두 호스트에서 대상 설정 검사와 상태 조회를 통과했다.
+- 사전 점검과 I/O 확인 뒤 n150에서 관측 권한을 적용했다. 로컬 WSL ext4에서 빌드한 `56da010` 이미지 세 개의 전송 전후 ID를 대조했다. 대기·진행 중인 작업이 없는 상태에서 소유자로 0037을 적용하고 runtime 권한을 검증했다. 정비 작업과 타이머, 센서 3개를 확인했다.
+- 로그인 POST 200·세션 쿠키와 해시 설정을 확인했다. 첫 Playwright 사전 로그아웃에서 503이 발생했다. I/O 부하가 내려간 뒤 사전 점검부터 다시 실행해 재연결, 원장 복구, 폴링, 실패 알림 목록·취소 필터 4건이 통과했다. 확인 시점에 미처리 이벤트와 브리지·경보 오류는 없었다.
+- Telegram 봇·그룹·가입 상태 조회가 모두 성공했다. 격리한 PostgreSQL에서 같은 원인의 실패 두 건을 기록해 모의 경보 한 건을 확인했다. 일괄 롤백 뒤 재시도해도 경보가 중복되지 않았다. 관측 기간에 실제 전송할 실패가 없었으며 운영 그룹에 시험 메시지를 보내지 않았다.
+
+## 2026-12-13 — 실패 원인 묶음과 Telegram 전달 (T-221)
+
+- 공용 실패 목록과 상세를 관리자 REST에 연결하고 실시간 이벤트 수신 시 다시 조회한다. Telegram 전송은 실행 종료 트랜잭션이 커밋된 뒤 진행한다.
+- 로컬 PostgreSQL에서 runtime·정비 로그인을 분리하고 0036 → 0037 → 0036 → 0037을 검증했다. 프런트엔드 타입 검사와 테스트 438건을 통과했다.
+
+## 2026-12-13 — n150 공용 운영 콘솔 배포 (T-221)
+
+- Common Python 0.1.0.dev10·UI 0.2.12·tokens 0.1.13을 적용한 Concierge `d07da83`을 n150에 배포했다. 0035 import 누락(#309)과 Uvicorn WebSocket 의존성 누락(#311)을 수정했다.
+- Manager #694·#700·#703·#704를 포함한 리비전으로 정비 역할을 만들었다. 0036으로 업무·운영 콘솔 권한을 부여하고 API·MCP·Dagster를 runtime DB 역할로 바꿨다. 별도 정비 계정의 보존 작업과 systemd 타이머를 확인했다.
+- 옛 티켓 환경 변수 값을 제거했다. 공개 로그인 POST 200·세션 쿠키, 로그인 해시, 운영 콘솔 로그·호출·로컬 타임라인·Dagster 조회를 확인했다.
+- n150 공개 HTTPS Playwright 3건을 통과했다. 재연결·커서 재개, 원장 reset 복구, polling 전환, 외부 Origin 403과 티켓 재사용 4401을 확인했다. 재연결 시험은 실제 서버와 프레임을 교환한 뒤 서버 종료 코드를 브라우저에 전달한다.
+- Common 실패 서명·발생·전달·실행 요약 DDL이 나오면 실패 원인 묶음과 Telegram 경보를 붙인다. Geo 연합 조회·기존 Dagster 경로 퇴역과 자원 화면은 후속이다.
+
+## 2026-12-13 — 공용 운영 콘솔 조회 화면 연결 (T-221)
+
+- Common dev10·UI 0.2.12·tokens 0.1.13으로 올리고 0035에서 기존 운영 저장소에 Common 보강 SQL을 적용한다. 관리자 BFF 전용 로그·호출·로컬 요청 타임라인, Concierge 코드 위치에 한정한 Dagster 조회와 공용 화면을 연결했다.
+- WSL2 ext4에서 운영 콘솔·Dagster 백엔드 67건, 프런트엔드 437건과 프로덕션 빌드, Alembic 0032↔0035 왕복을 확인했다. n150 공용 Dagster에서 조회 operation 네 개만 읽기 전용으로 확인했다.
+
+## 2026-12-12 — Common 운영 콘솔 통합 릴리스 재고정 (T-221)
+
+- backend와 Dagster의 Common Python을 0.1.0.dev9로, 프런트엔드를 UI 0.2.11과 tokens 0.1.12로 올렸다. Python 릴리스와 main CI 패키지가 `16f3c42`에서 생성됐음을 확인하고 체크섬과 SRI를 검증했다. Python 정책과 프런트엔드 guard는 카탈로그 커밋 `8f613fc`에 고정했다.
+- WSL2 ext4에서 PostGIS 기반 운영 콘솔·설치 계약·Dagster heartbeat 테스트 65건과 Vitest 437건, 프런트엔드 의존성 검사·린트·타입 검사·프로덕션 빌드가 통과했다. 운영 콘솔 REST·공용 화면 연동과 n150 배포는 후속이다.
+
+## 2026-12-12 — 운영 콘솔 라이브 검증 추가 (T-221)
+
+- n150 라이브 러너에 WebSocket 연결·커서 재개·원장 변경 복구, 다른 Origin 및 ticket 재사용 거부, WebSocket 장애 시 운영 이벤트 조회 전환을 확인하는 Playwright 3건을 추가했다. 운영 실행은 Manager #694와 Concierge를 배포한 뒤 진행한다.
 
 ## 2026-12-12 — 공용 운영 콘솔 Codex 인계 가이드 (T-221)
 

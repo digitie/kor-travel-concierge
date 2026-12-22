@@ -40,8 +40,8 @@ source 정규화 테이블이 T-062까지 반영되었다.
   `kor_travel_concierge`를 둔다.
 - 백엔드와 ETL은 전면 `asyncio` 기반으로 작성한다.
 - 블로킹 라이브러리(`yt-dlp`, `faster-whisper`, FFmpeg)는 executor로 격리한다.
-- 실행자는 ADR-48로 공용 Dagster code location에 이관한다. 초기(legacy) APScheduler의 interval job 정의는
-  PostgreSQL `apscheduler_jobs` 테이블에 유지한다. 실제 작업 내구성과 실행 상태는
+- 실행자는 ADR-48로 공용 Dagster code location(`ktc.dagster.definitions`)에 이관했다. 옛 APScheduler 실행자는
+  2026-12-17에 코드에서도 지웠다(ADR-13 실행자 부분 대체). 실제 작업 내구성과 실행 상태는
   계속 `crawl_runs`가 책임진다. Celery, Redis, RabbitMQ, PostgreSQL Advisory Lock은 초기 범위에서 제외한다.
 - 사람용 Web REST UX와 AI 에이전트용 MCP UX는 분리하되 같은 작업 테이블과 같은 파이프라인을 공유한다.
 - 다운로드한 원본 동영상, 자막 파일, 전사 결과, 대표 프레임은 별도 로컬 Docker 서비스로 구동하는 RustFS에 저장한다.
@@ -84,7 +84,7 @@ source 정규화 테이블이 T-062까지 반영되었다.
                             ▼                   │
                   ┌────────────────────────────────────────┐
                   │        Scheduler / Worker              │
-                  │  - APScheduler                         │
+                  │  - 공용 Dagster (ktc.dagster, ktc.jobs) │
                   │  - pending 작업 단일 claim              │
                   │  - async ETL 파이프라인 실행             │
                   └──────┬─────────────┬─────────────┬─────┘
@@ -577,20 +577,20 @@ RustFS에 저장한 동영상, 자막, 전사 결과, 대표 프레임의 메타
 
 ADR-48의 Dagster는 lane별 job과 dispatch/recovery/maintenance sensor를 사용한다.
 owner·attempt·retry·control generation을 domain에 저장하며 상세 계약은 [적용 가이드](dagster-adoption.md)를 따른다.
-아래 APScheduler 구조는 앱 코드에 남은 legacy 실행자의 계약이다. 운영 Manager의 그 실행 서비스(`legacy-scheduler`
-profile)는 2026-11-02에 제거돼 rollback 경로가 아니다(rollback은 [적용 가이드](dagster-adoption.md#장애와-rollback)).
+claim은 `runtime.claim`이 `scheduler_control` admission 아래 lane·retry·attempt CAS로 하고
+`orchestrator_run_id`에 native run id를 남긴다. claim된 행의 실행은 Dagster 비의존 모듈이 맡는다.
 
-APScheduler는 레인별 interval job 2개(`crawl-run-worker-interactive`,
-`crawl-run-worker-batch`, 각 `max_instances=1`)로 각 lane의 pending `crawl_runs`를
-claim한다(T-163, `claim_next_pending(lane=…)` = `WHERE lane=… … FOR UPDATE SKIP
-LOCKED`). 대화형 작업이 배치 백로그에 굶지 않도록 레인을 분리하되, 레인당 1
-인스턴스는 운영 단순성·N150 사유로 유지한다. 구 단일 `crawl-run-worker` job id는
-기동 시(start 이후) 제거해 persistent store 잔존 행이 lane 미지정 claim을 돌리지
-못하게 한다. stale 재투입·heartbeat는 lane 무관 공통이며 재투입 시 원 lane을 보존한다.
-`source-scan-enqueue` interval job은 active source target scan 작업을 중복 없이
-enqueue한다. APScheduler의 persistent job store는 job 정의와 next run time을
-`apscheduler_jobs`에 저장하지만, 작업 payload, heartbeat, 재시도, 완료/실패 이력은
-항상 `crawl_runs`에 남긴다.
+- `ktc.jobs.handlers`: job_type별 handler(`harvest`·`transcript`·`poi_batch`·`deep_research`·`source_scan`·
+  `video_analysis`·`visual_extraction`)와 `DEFAULT_HANDLERS`.
+- `ktc.jobs.execution.execute_run`: 삭제와 공유하는 session advisory lock(`crawl_run_execution_lock`),
+  heartbeat·`cancel_requested` 폴링(협조적 취소는 `cancelled`), DB 일시 오류 재투입(`ktc.core.db_retry`, 최대
+  `SCHEDULER_MAX_RETRIES`). 모든 상태 쓰기는 `orchestrator_run_id`·`retry_count`가 그대로일 때만 하고,
+  소유자 없는 행은 거부한다. run worker 종료·시간 상한으로 취소되면 행을 그대로 두고 `runtime.finish_interrupt`가
+  인계한다. stale 회수는 `runtime.reconcile_one`이다.
+
+대화형 작업이 배치 백로그에 굶지 않도록 lane별 job(`concierge_interactive`·`concierge_batch`)을 둔다.
+옛 APScheduler 실행자(interval job, `apscheduler_jobs` job store, `claim_next_pending`/`requeue_stale`)는
+2026-12-17에 지웠다. 운영 DB에 남은 `apscheduler_jobs` 테이블의 정리는 T-341이다.
 
 ### 6.9 `system_settings`
 

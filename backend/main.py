@@ -5,24 +5,46 @@
 """
 
 import logging
-import time
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from kortravelcommon.health import (
+    ProbeSuccess,
+    bounded_probe,
+    liveness,
+    readiness_status_code,
+)
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import RequestLogMiddleware
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from sqlalchemy.ext.asyncio import AsyncSession
+from kortravelcommon.prometheus_http import HttpObservation, instrument_http
+from kortravelcommon.secrets import (
+    SECRET_DECRYPT_FAILED,
+    SECRET_KEY_MISSING,
+    SECRET_KEY_MISSING_STATUS,
+    SecretDecryptError,
+    SecretKeyMissing,
+)
+from kortravelcommon.validation import safe_validation_errors
+from kortravelcommon.web.metrics_response import metrics_response
+from sqlalchemy import text
 
 from ktc import telemetry
 from ktc.api import ops as ops_api
 from ktc.api import router
-from ktc.core import ops_console
+from ktc.api.routes import SELECTED_HIT_ERRORS
+from ktc.core import database, ops_console
 from ktc.core.config import get_settings
-from ktc.core.database import get_session, init_db
-from ktc.core.security import require_prometheus_access
+from ktc.core.database import init_db
+from ktc.core.security import (
+    ADMIN_ACTOR_HEADER_NAME,
+    ADMIN_PROXY_SECRET_HEADER_NAME,
+    require_prometheus_access,
+)
+from ktc.services import settings_service
 
 
 def _warn_on_risky_auth_config() -> None:
@@ -40,6 +62,13 @@ def _warn_on_risky_auth_config() -> None:
             "auth_required 환경이지만 KTC_ADMIN_PROXY_SECRET이 비어 있어 관리자 API가 "
             "모두 403으로 차단된다(fail-closed). 관리자 기능을 쓰려면 비밀을 설정하라."
         )
+    # 형식이 틀린 key는 여기서 SecretKeyInvalid로 기동을 멈춘다(조용히 "key 없음"으로 넘기지 않는다).
+    if settings_service.credential_cipher(settings) is None:
+        logger.warning(
+            "%s가 없어 설정 화면의 provider 키 쓰기가 503(SECRET_KEY_MISSING)이고, "
+            "이미 암호화해 저장한 키는 읽지 못한다.",
+            settings_service.CREDENTIAL_KEY_ENV,
+        )
 
 
 @asynccontextmanager
@@ -47,7 +76,11 @@ async def lifespan(app: FastAPI):
     """애플리케이션 lifespan: 인증 구성 경고 후 DB를 준비하고 운영 콘솔 관측 기록을 연다."""
     _warn_on_risky_auth_config()
     await init_db()
-    async with ops_console.api_lifespan(), ops_api.ops_lifespan(app.state.ops_runtime):
+    async with (
+        ops_console.api_lifespan(),
+        ops_api.ops_lifespan(app.state.ops_runtime),
+        telemetry.run_metrics_lifespan(enabled=get_settings().PROMETHEUS_METRICS_ENABLED),
+    ):
         yield
 
 
@@ -73,25 +106,20 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def collect_http_metrics(request: Request, call_next):
-        started = time.perf_counter()
-        status_code = 500
-        try:
-            response = await call_next(request)
-            status_code = response.status_code
-            return response
-        finally:
-            if settings.PROMETHEUS_METRICS_ENABLED:
-                try:
-                    telemetry.record_http_request(
-                        method=request.method,
-                        path=telemetry.request_path(request),
-                        status_code=status_code,
-                        duration_seconds=time.perf_counter() - started,
-                    )
-                except Exception:  # pragma: no cover - prometheus client 장애 격리
-                    logging.getLogger("ktc.telemetry").exception(
-                        "Prometheus HTTP 지표 기록에 실패했다"
-                    )
+        if not settings.PROMETHEUS_METRICS_ENABLED or request.scope["path"] in {
+            "/health", "/readyz", "/metrics",
+        }:
+            return await call_next(request)
+
+        def observe(sample: HttpObservation, response: Response | None) -> None:
+            telemetry.record_http_request(
+                method=sample.method,
+                path=telemetry.request_path(request),
+                status_code=sample.status_code,
+                duration_seconds=sample.duration_seconds,
+            )
+
+        return await instrument_http(request.method, lambda: call_next(request), observe)
 
     # 운영 콘솔(T-221): 요청 로그는 요청 ID 안쪽(같은 ID를 기록), 요청 ID가 가장 바깥이다(나중에 더한 것이 바깥).
     # 수신 `X-Request-ID`는 관리자 proxy 비밀을 가진 BFF 요청에서만 믿는다(common 설계 §9.1).
@@ -104,6 +132,30 @@ def create_app() -> FastAPI:
         )
     app.add_middleware(RequestIdMiddleware, trust_incoming=ops_console.trust_request_id)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        detail = safe_validation_errors(
+            exc.errors(), request=request, public_value_errors=SELECTED_HIT_ERRORS
+        )
+        return JSONResponse(status_code=422, content={"detail": detail})
+
+    # provider 키 저장·복호화 실패(AC-16). 메시지에는 변수 이름만 있고 값·암호문은 없다.
+    @app.exception_handler(SecretKeyMissing)
+    async def secret_key_missing(request: Request, exc: SecretKeyMissing) -> JSONResponse:
+        return JSONResponse(
+            status_code=SECRET_KEY_MISSING_STATUS,
+            content={"detail": str(exc), "code": SECRET_KEY_MISSING},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(SecretDecryptError)
+    async def secret_decrypt_failed(request: Request, exc: SecretDecryptError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "code": SECRET_DECRYPT_FAILED},
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.get("/")
     def read_root() -> dict[str, str]:
         return {
@@ -113,31 +165,68 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return liveness()
+
+    async def _database_ping() -> None:
+        async with database.engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+
+    @app.get("/readyz")
+    async def readyz() -> JSONResponse:
+        """DB에 2초 안에 닿을 때만 준비 완료다. 실패 원문은 응답에 싣지 않는다."""
+        probe = await bounded_probe(_database_ping, timeout_seconds=2.0)
+        ready = isinstance(probe, ProbeSuccess)
+        database_check: dict[str, object] = {
+            "status": "ok" if ready else "error",
+            "latency_ms": probe.latency_ms,
+        }
+        if not ready:
+            database_check["error_type"] = probe.error_type
+        return JSONResponse(
+            status_code=readiness_status_code(ready),
+            content={
+                "status": "ok" if ready else "unavailable",
+                "checks": {"database": database_check},
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get(
         "/metrics",
         include_in_schema=False,
         dependencies=[Depends(require_prometheus_access)],
     )
-    async def prometheus_metrics(
-        session: AsyncSession = Depends(get_session),
-    ) -> Response:
-        try:
-            await telemetry.refresh_run_metrics(session)
-        except Exception:
-            # 지표 endpoint 자체는 DB 집계가 잠시 실패해도 process/HTTP 지표를 제공한다.
-            telemetry.mark_run_metrics_refresh_failed()
-            logging.getLogger("ktc.telemetry").exception(
-                "Prometheus 작업 지표 갱신에 실패했다"
-            )
-        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    async def prometheus_metrics() -> Response:
+        return metrics_response()
 
     app.include_router(router)
     # 운영 콘솔 `{ops}`(T-221): 실시간 채널·브리지·capabilities. 수명은 lifespan이 쥔다.
     app.state.ops_runtime = ops_api.OpsRuntime(settings)
     app.include_router(ops_api.build_router(app.state.ops_runtime))
+    _describe_ops_proxy(app)
     return app
+
+
+def _describe_ops_proxy(app: FastAPI) -> None:
+    """실제 검증은 require_admin_proxy에서 수행한다. 두 헤더는 OR가 아닌 AND다."""
+    generate = app.openapi
+
+    def openapi():
+        schema = generate()
+        schemes = schema["components"].setdefault("securitySchemes", {})
+        for name, header, description in (
+            ("AdminProxy", ADMIN_PROXY_SECRET_HEADER_NAME, "신뢰된 관리자 프록시에서만 전달하는 내부 인증값"),
+            ("AdminActor", ADMIN_ACTOR_HEADER_NAME, "프록시가 세션에서 확인한 운영 사용자. 작업별 권한 필요"),
+        ):
+            schemes[name] = {"type": "apiKey", "in": "header", "name": header, "description": description}
+        for path, operations in schema["paths"].items():
+            if path.startswith(ops_api.OPS_PREFIX + "/"):
+                for method, operation in operations.items():
+                    if method in {"get", "put", "post", "delete", "patch", "head", "options", "trace"}:
+                        operation["security"] = [{"AdminProxy": [], "AdminActor": []}]
+        return schema
+
+    app.openapi = openapi
 
 
 app = create_app()

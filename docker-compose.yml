@@ -1,6 +1,6 @@
 # Kor Travel Concierge 단일 호스트 Docker Compose 구성
-# 서비스: api(FastAPI) / mcp / scheduler / frontend(Next.js)
-# api·mcp·scheduler는 같은 외부 PostgreSQL/PostGIS DB를 사용한다(ADR-25).
+# 서비스: api(FastAPI) / mcp / dagster-code-server / frontend(Next.js)
+# api·mcp·dagster-code-server는 같은 외부 PostgreSQL/PostGIS DB를 사용한다(ADR-25).
 # RustFS는 고정 host port 12101/12105의 별도 Docker 서비스를 사용한다(ADR-15).
 
 # env_file 경로는 APP_ENV_FILE로 덮어쓸 수 있다(기본 .env). prod에서 .env를 복사하지 않고
@@ -106,35 +106,13 @@ services:
     command: python -m ktc.cli mcp
     env_file: *app-env-file
     ports:
-      - "${MCP_HOST_PORT:-12602}:12402"
+      - "${MCP_HOST_PORT:-12602}:12602"
     environment:
       <<: *python-env
       MCP_TRANSPORT: streamable-http
       MCP_HOST: 0.0.0.0
-      MCP_PORT: "12402"
+      MCP_PORT: "12602"
       MCP_STREAMABLE_HTTP_PATH: /mcp
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      api:
-        condition: service_healthy
-
-  scheduler:
-    profiles: ["legacy-scheduler"]
-    init: true
-    restart: unless-stopped
-    stop_grace_period: 180s
-    # Whisper 자식 한도(기본 1GiB)와 API/DB 처리용 여유를 함께 확보한다.
-    mem_limit: 2g
-    mem_reservation: 512m
-    cpus: 2
-    build:
-      context: .
-      dockerfile: Dockerfile.python
-    command: python -m ktc.cli scheduler
-    env_file: *app-env-file
-    environment:
-      <<: *python-env
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

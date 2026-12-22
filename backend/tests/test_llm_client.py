@@ -6,10 +6,10 @@ provider 디스패치 + 사전 프롬프트 + quota reservation + per-call 옵�
 
 from __future__ import annotations
 
-import json
 import logging
 
 import pytest
+import requests
 
 from ktc.etl import deepseek_client, gemini_client, gemini_rate_limiter, llm_client
 
@@ -307,7 +307,7 @@ async def test_quota_busy_propagates_and_skips_http_call(monkeypatch, caplog):
     assert any("outcome=quota_busy" in r.message for r in caplog.records)
 
 
-# --- rate limiter max_wait 동작 (DB 없이 — fake state/session으로 admission 로직 검증) ---
+# --- rate limiter (Common `PgRateLimiter` 위임 — 시험 DB의 `llm_rate_state` 행으로) ---
 
 
 class _RateSettings:
@@ -319,82 +319,38 @@ class _RateSettings:
         self.GEMINI_RATE_TPM = tpm
 
 
-class _NullAsyncCM:
-    async def __aenter__(self):
-        return None
-
-    async def __aexit__(self, *exc):
-        return False
-
-
-class _FakeRateSession:
-    """acquire가 쓰는 최소 세션 표면(begin/execute→scalar_one)만 흉내낸다."""
-
-    def __init__(self, state) -> None:
-        self._state = state
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def begin(self):
-        return _NullAsyncCM()
-
-    async def execute(self, stmt):
-        state = self._state
-
-        class _Result:
-            @staticmethod
-            def scalar_one():
-                return state
-
-        return _Result()
-
-
-def _patch_rate_limiter_state(monkeypatch, *, rpm: int, rpd: int, tpm: int):
-    """DB 대신 in-memory 상태 행으로 리미터를 구동한다(공유 test DB 경합 회피)."""
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-
-    state = SimpleNamespace(
-        minute_window_start=datetime.now(timezone.utc),
-        minute_count=0,
-        minute_tokens=0,
-        day_date="",
-        day_count=0,
-    )
-
-    async def noop_ensure_row():
-        return None
-
-    monkeypatch.setattr(gemini_rate_limiter, "_ensure_row", noop_ensure_row)
+def _patch_rate_limiter(monkeypatch, session_factory, *, rpm: int, rpd: int, tpm: int):
+    monkeypatch.setattr(gemini_rate_limiter, "async_session_factory", session_factory)
     monkeypatch.setattr(
-        gemini_rate_limiter, "async_session_factory", lambda: _FakeRateSession(state)
+        gemini_rate_limiter, "get_settings", lambda: _RateSettings(rpm=rpm, rpd=rpd, tpm=tpm)
     )
-    monkeypatch.setattr(
-        gemini_rate_limiter,
-        "get_settings",
-        lambda: _RateSettings(rpm=rpm, rpd=rpd, tpm=tpm),
-    )
-    return state
 
 
-async def test_acquire_busy_immediately_when_window_full(monkeypatch):
-    state = _patch_rate_limiter_state(monkeypatch, rpm=1, rpd=100, tpm=10_000)
+async def _rate_row(session_factory, key: str = "gemini"):
+    from ktc.models import LlmRateState
+
+    async with session_factory() as session:
+        return await session.get(LlmRateState, key)
+
+
+async def test_acquire_busy_immediately_when_window_full(monkeypatch, session_factory):
+    _patch_rate_limiter(monkeypatch, session_factory, rpm=1, rpd=100, tpm=10_000)
     # RPM=1: 첫 예약은 성공(카운터 증가), 같은 분 윈도우의 두 번째 예약은
     # max_wait_seconds=0이면 대기(sleep) 없이 즉시 GeminiQuotaBusy.
     await gemini_rate_limiter.acquire(estimated_tokens=10, max_wait_seconds=0)
-    assert state.minute_count == 1 and state.day_count == 1
+    row = await _rate_row(session_factory)
+    assert (row.minute_count, row.day_count) == (1, 1)
     with pytest.raises(gemini_rate_limiter.GeminiQuotaBusy):
         await gemini_rate_limiter.acquire(estimated_tokens=10, max_wait_seconds=0)
     # busy 거부는 카운터를 소비하지 않는다.
-    assert state.minute_count == 1 and state.day_count == 1
+    row = await _rate_row(session_factory)
+    assert (row.minute_count, row.day_count) == (1, 1)
 
 
-async def test_acquire_default_none_still_waits_for_window(monkeypatch):
-    state = _patch_rate_limiter_state(monkeypatch, rpm=1, rpd=100, tpm=10_000)
+async def test_acquire_default_none_still_waits_for_window(monkeypatch, session_factory):
+    from sqlalchemy import text as sql_text
+
+    _patch_rate_limiter(monkeypatch, session_factory, rpm=1, rpd=100, tpm=10_000)
     await gemini_rate_limiter.acquire(estimated_tokens=10)
 
     slept: list[float] = []
@@ -402,21 +358,48 @@ async def test_acquire_default_none_still_waits_for_window(monkeypatch):
     async def fake_sleep(seconds: float) -> None:
         slept.append(seconds)
         # 대기 1회 후 윈도우가 풀린 것으로 만들어 두 번째 loop에서 성공시킨다.
-        state.minute_count = 0
-        state.minute_tokens = 0
+        async with session_factory() as session, session.begin():
+            await session.execute(
+                sql_text("UPDATE llm_rate_state SET minute_count = 0, minute_tokens = 0")
+            )
 
     monkeypatch.setattr(gemini_rate_limiter.asyncio, "sleep", fake_sleep)
-    # max_wait_seconds=None(기본)은 현행대로 윈도우가 풀릴 때까지 대기한다.
+    # max_wait_seconds=None(기본)은 윈도우가 풀릴 때까지 대기한다.
     await gemini_rate_limiter.acquire(estimated_tokens=10)
     assert len(slept) == 1 and slept[0] >= 1.0
+    assert (await _rate_row(session_factory)).day_count == 2
 
 
-async def test_acquire_rejects_estimate_over_tpm_with_hint(monkeypatch):
-    _patch_rate_limiter_state(monkeypatch, rpm=10, rpd=100, tpm=1_000)
+async def test_acquire_daily_limit_raises_exceeded(monkeypatch, session_factory):
+    _patch_rate_limiter(monkeypatch, session_factory, rpm=10, rpd=1, tpm=10_000)
+    await gemini_rate_limiter.acquire(estimated_tokens=10)
+    with pytest.raises(gemini_rate_limiter.GeminiQuotaExceeded):
+        await gemini_rate_limiter.acquire(estimated_tokens=10)
+    # 공급자별 행: 다른 키는 Gemini 일일 카운터를 차감하지 않는다.
+    await gemini_rate_limiter.acquire(estimated_tokens=10, key="openai")
+    assert (await _rate_row(session_factory, "openai")).day_count == 1
+
+
+async def test_acquire_rejects_estimate_over_tpm_with_hint(monkeypatch, session_factory):
+    _patch_rate_limiter(monkeypatch, session_factory, rpm=10, rpd=100, tpm=1_000)
     with pytest.raises(gemini_rate_limiter.GeminiQuotaExceeded) as exc:
         await gemini_rate_limiter.acquire(estimated_tokens=5_000)
     # 설정 TPM이 요청 추정보다 작다는 힌트를 포함한다(.env 조정 안내).
     assert "GEMINI_RATE_TPM" in str(exc.value)
+
+
+def test_llm_rate_state_model_matches_common_ddl():
+    """create_all(ORM)과 migration(Common DDL)이 같은 열을 만든다."""
+    import re
+
+    from kortravelcommon.outbound_rate import rate_state_ddl
+
+    from ktc.models import LlmRateState
+
+    ddl = rate_state_ddl(gemini_rate_limiter.RATE_STATE_TABLE)
+    ddl_columns = re.findall(r"^\s+([a-z_]+) ", ddl, re.MULTILINE)
+    assert LlmRateState.__tablename__ == gemini_rate_limiter.RATE_STATE_TABLE
+    assert [c.name for c in LlmRateState.__table__.columns] == ddl_columns
 
 
 # --- 멀티모달 (parts/file_data pass-through) ---
@@ -537,19 +520,28 @@ async def test_generate_requires_exactly_one_input():
 # --- provider client 재시도/본문 (기존 계약 유지) ---
 
 
-def test_human_like_retry_delay_is_slow_and_bounded():
-    # rng=0.5 -> jitter 항 0 -> 정확히 지수 백오프(상한 적용)
-    base, mx, jit = 15.0, 90.0, 0.3
-    half = lambda: 0.5  # noqa: E731
-    assert gemini_client.human_like_retry_delay(0, base_delay_seconds=base, max_delay_seconds=mx, jitter=jit, rng=half) == 15.0
-    assert gemini_client.human_like_retry_delay(2, base_delay_seconds=base, max_delay_seconds=mx, jitter=jit, rng=half) == 60.0
-    # 5회차는 15*32=480이지만 상한 90으로 cap
-    assert gemini_client.human_like_retry_delay(5, base_delay_seconds=base, max_delay_seconds=mx, jitter=jit, rng=half) == 90.0
-    # jitter 경계: rng=0 -> -30%, rng=1 -> +30%
-    assert gemini_client.human_like_retry_delay(0, base_delay_seconds=base, max_delay_seconds=mx, jitter=jit, rng=lambda: 0.0) == pytest.approx(15.0 * 0.7)
-    assert gemini_client.human_like_retry_delay(0, base_delay_seconds=base, max_delay_seconds=mx, jitter=jit, rng=lambda: 1.0) == pytest.approx(15.0 * 1.3)
-    # 첫 재시도도 충분히 늦다(2·4·8초가 아님)
-    assert gemini_client.human_like_retry_delay(0, base_delay_seconds=base, max_delay_seconds=mx, jitter=jit, rng=half) >= 10.0
+def test_llm_retry_waits_are_slow_and_bounded(monkeypatch):
+    """Common `call_with_retries` 간격: 지수(15·30·60…) 상한 90, 아래쪽 jitter 30% — 2·4·8초가 아니다."""
+
+    class Busy:
+        status_code = 503
+        headers: dict = {}
+
+        @staticmethod
+        def json():
+            return {}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Busy())
+    slept: list[float] = []
+    with pytest.raises(gemini_client.GeminiRequestError):
+        gemini_client.post_generate_content(
+            api_key="k", model="m", body={}, max_attempts=5, base_delay_seconds=15.0,
+            max_delay_seconds=90.0, jitter=0.3, sleep=slept.append,
+        )
+    assert len(slept) == 4
+    for wait, interval in zip(slept, (15.0, 30.0, 60.0, 90.0), strict=True):
+        assert interval * 0.7 <= wait <= interval
+    assert slept[0] >= 10.0
 
 
 def test_deepseek_client_builds_openai_body(monkeypatch):
@@ -568,7 +560,7 @@ def test_deepseek_client_builds_openai_body(monkeypatch):
         captured["json"] = json
         return FakeResp()
 
-    monkeypatch.setattr(deepseek_client.requests, "post", fake_post)
+    monkeypatch.setattr(requests, "post", fake_post)
     out = deepseek_client.post_chat_completion(
         api_key="k", model="deepseek-v4-pro", prompt="hi json", json_mode=True
     )
@@ -589,7 +581,7 @@ def test_deepseek_payload_variant_returns_usage(monkeypatch):
             return _DEEPSEEK_OK
 
     monkeypatch.setattr(
-        deepseek_client.requests, "post", lambda *a, **k: FakeResp()
+        requests, "post", lambda *a, **k: FakeResp()
     )
     payload = deepseek_client.post_chat_completion_payload(
         api_key="k", model="deepseek-v4-pro", prompt="hi json"

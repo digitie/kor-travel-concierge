@@ -25,12 +25,13 @@ from placesapi import (
 )
 from sqlalchemy.orm.exc import ObjectDeletedError
 from vworld import VworldClient
+from kortravelcommon import region_gate
 
 from ktc import telemetry
 
 from ktc.core.config import get_settings
 from ktc.core.spatial import sync_place_geometry
-from ktc.etl import category_catalog, region_gate
+from ktc.etl import category_catalog
 from ktc.etl.geocoding import (
     GeocodeCandidate,
     GeocodeDecision,

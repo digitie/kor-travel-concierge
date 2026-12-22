@@ -1,0 +1,6 @@
+version = 1
+alert_prefix = "KorTravelConcierge"
+jobs = ["kor-travel-concierge-api"]
+tests = "deploy/prometheus/tests/alerts_test.yml"
+traffic_counters = ["ktc_http_requests_total"]
+by_labels = ["code"]

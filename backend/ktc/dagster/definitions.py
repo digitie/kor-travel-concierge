@@ -5,10 +5,9 @@ import json
 import signal
 import time
 
-from kortravelcommon.dagster import has_active_run, reconciliation_sensor
+from kortravelcommon.dagster import reconciliation_sensor
+from kortravelcommon.dagster_diagnostics import RecoveryObservation
 from kortravelcommon.dagster_retry import retry_in_op
-from kortravelcommon.dagster_runtime import executor_for
-from kortravelcommon.deadline import call_with_deadline
 
 from dagster import (
     Config,
@@ -20,13 +19,15 @@ from dagster import (
     RunRequest,
     SensorResult,
     SkipReason,
-    job,
     op,
     sensor,
 )
 from ktc.core import ops_console
 from ktc.core.config import get_settings
 from ktc.dagster import runtime as rt
+from ktc.dagster.runtime import active
+from ktc.dagster.terminal_monitor import observe_terminal_runs
+from ktc.services import settings_service
 from ktc.services.scheduler_control import admitted
 
 
@@ -114,12 +115,12 @@ def batch_run(context, config: CrawlConfig):
 # 예전 `multiprocess_executor(max_concurrent=1)`은 run worker가 location을 import한 뒤 step마다 자식
 # 프로세스를 하나 더 띄워 같은 import를 반복했다(T-214). 유지보수 op의 재시도 대기는 op 안에서
 # 하므로(`retry_in_op`) 종료 요청을 막지 않는다.
-@job(executor_def=executor_for(interactive_run), tags=rt.job_tags("concierge_interactive"))
+@rt.jobs.job()
 def concierge_interactive():
     interactive_run()
 
 
-@job(executor_def=executor_for(batch_run), tags=rt.job_tags("concierge_batch"))
+@rt.jobs.job()
 def concierge_batch():
     batch_run()
 
@@ -207,15 +208,12 @@ def feature_exports(context, config: MaintenanceConfig):
     return cooperative(observed(context, maintenance(config, "export")))
 
 
-@job(executor_def=executor_for(source_scan), tags=rt.job_tags("concierge_source_scan"))
+@rt.jobs.job()
 def concierge_source_scan():
     source_scan()
 
 
-@job(
-    executor_def=executor_for(feature_exports),
-    tags=rt.job_tags("concierge_feature_exports"),
-)
+@rt.jobs.job()
 def concierge_feature_exports():
     feature_exports()
 
@@ -254,10 +252,7 @@ def admin_region_refresh(context, config: MaintenanceConfig):
     return result
 
 
-@job(
-    executor_def=executor_for(admin_region_refresh),
-    tags=rt.job_tags("concierge_admin_region_refresh"),
-)
+@rt.jobs.job()
 def concierge_admin_region_refresh():
     admin_region_refresh()
 
@@ -269,25 +264,6 @@ JOBS = [
     concierge_feature_exports,
     concierge_admin_region_refresh,
 ]
-
-
-def active(context, name):
-    try:
-        return call_with_deadline(
-            lambda: has_active_run(
-                context.instance,
-                job_name=name,
-                project=rt.PROJECT,
-                location_name=rt.location(),
-            ),
-            timeout_seconds=5,
-        )
-    except Exception as exc:  # noqa: BLE001 - UNKNOWN은 해당 job 발화만 보류한다
-        context.log.warning(
-            "활성 metadata UNKNOWN(job=%s, %s)", name, type(exc).__name__
-        )
-        # 조회 실패를 빈 큐로 오인하지 않으며 다른 job의 확인·cursor 저장은 계속한다.
-        return True
 
 
 async def pending_page(lane, after):
@@ -469,9 +445,19 @@ def reconcile(context):
             )
             continue
         recovered += int(rt.sensor_run(reclaim(row, native)))
-    if processed == len(rows) and len(rows) < rt.PAGE_SIZE:
+    if processed < len(rows):
+        # owned_page 조회는 끝났다. 남은 페이지 행 수는 전체 잔여 실행 수가 아니다.
+        scan = RecoveryObservation(scan_started=True, scan_complete=False, recovered_count=recovered)
+        context.log.info(
+            "소유 실행 회수 예산 소진 checked=%d pending=%d recovered=%d",
+            processed, len(rows) - processed, recovered,
+            extra={"recovery_scan": scan.scan_state},
+        )
+    elif len(rows) < rt.PAGE_SIZE:
         after = 0
     context.update_cursor(str(after))
+    if deadline - time.monotonic() >= 5:  # 조회 2초씩과 공용 루프 취소 유예 1초
+        observe_terminal_runs(context)
     return recovered
 
 
@@ -550,6 +536,10 @@ def concierge_maintenance(context):
         run_requests=requests, cursor=json.dumps(previous), skip_reason=reason
     )
 
+
+# provider 키 암호화 key 형식을 code server 기동(정의 적재) 때 검사한다 — API(main.py)와 같이, 틀린 key는 run마다
+# 늦게 실패하지 않고 여기서 `SecretKeyInvalid`로 바로 드러난다. key가 없는 것은 허용한다(저장 키를 읽는 run만 실패).
+settings_service.credential_cipher()
 
 defs = Definitions(
     jobs=JOBS, sensors=[concierge_dispatch, concierge_recovery, concierge_maintenance]

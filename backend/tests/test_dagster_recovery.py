@@ -13,7 +13,7 @@ from ktc.services import crawl_run_service as service
 from ktc.services.scheduler_control import switch_backend
 
 from dagster import DagsterInstance, DagsterRunStatus, Failure, build_sensor_context
-from scheduler import worker
+from ktc.jobs import execution
 
 
 async def activate(session):
@@ -73,7 +73,6 @@ async def test_claim_race_and_mode_generation(session, session_factory):
     assert sum(value is not None for value in results) == 1
     await session.refresh(row)
     assert row.orchestrator_run_id in ("one", "two") and row.state == RunState.RUNNING
-    assert await service.claim_next_pending(session) is None
     with pytest.raises(ValueError, match="drain"):
         await switch_backend(session, "legacy", 1)
     await session.rollback()
@@ -85,16 +84,16 @@ async def test_previous_native_owner_cannot_complete_same_retry(
     row = await owned(session)
     row.orchestrator_run_id = "native-new"
     await session.commit()
-    token = worker._execution_owner.set("native-old")
+    token = execution._execution_owner.set("native-old")
     try:
         assert (
-            await worker._lock_owned_crawl_run_attempt(
+            await execution._lock_owned_crawl_run_attempt(
                 session, run_id=row.id, retry_count=0
             )
             is None
         )
     finally:
-        worker._execution_owner.reset(token)
+        execution._execution_owner.reset(token)
 
 
 @pytest.mark.parametrize(
@@ -126,7 +125,7 @@ async def test_recovery_native_states(session, session_factory, status, expected
 
 async def test_live_execution_advisory_blocks_recovery(session, session_factory):
     row = await owned(session)
-    async with worker._hold_crawl_run_execution_lock(session_factory, row.id):
+    async with execution._hold_crawl_run_execution_lock(session_factory, row.id):
         assert not await rt.reconcile_one(
             session_factory,
             rt.lease(row),
@@ -136,14 +135,13 @@ async def test_live_execution_advisory_blocks_recovery(session, session_factory)
     assert row.state == RunState.RUNNING
 
 
-async def test_metadata_missing_grace_retry_budget_and_legacy_exclusion(
+async def test_metadata_missing_grace_and_retry_budget(
     session, session_factory
 ):
     await activate(session)
     row = await owned(session)
     row.retry_count = 3
     await session.commit()
-    assert await service.requeue_stale(session, threshold_seconds=1) == 0
     row.started_at = row.heartbeat_at = utcnow()
     await session.commit()
     assert not await rt.reconcile_one(session_factory, rt.lease(row), None)
@@ -208,7 +206,7 @@ async def test_provider_failure_is_native_failure_without_retry(
 ):
     await activate(session)
     row = await pending(session)
-    monkeypatch.setattr(worker, "_worker_memory_mb", lambda: 0)
+    monkeypatch.setattr(execution, "worker_memory_mb", lambda: 0)
 
     async def fail(_s, _r):
         raise ValueError("provider unavailable")
@@ -238,7 +236,9 @@ async def test_control_rollback_and_stale_request_fence(session, session_factory
     assert (
         await rt.claim(session_factory, row.id, "batch", 0, 0, 1, "late-native") is None
     )
-    assert (await service.claim_next_pending(session)).id == row.id
+    # legacy로 되돌리면 claim할 실행자가 없다(사실상 일시정지). 행은 소유자 없이 pending으로 남는다.
+    await session.refresh(row)
+    assert row.state == RunState.PENDING and row.orchestrator_run_id is None
 
 
 async def test_not_started_same_key_and_preclaim_budget(
@@ -383,17 +383,19 @@ async def test_native_timeout_preserves_owned_lease_and_spends_recovery_budget(
     )
 
 
-def test_native_timeout_uses_actual_start_and_native_cap():
+def test_native_timeout_uses_actual_start_and_native_cap(monkeypatch):
+    now = utcnow()
+    monkeypatch.setattr(rt, "utcnow", lambda: now)
     run = native("native-old", DagsterRunStatus.CANCELING)
     run.tags["dagster/max_runtime"] = "60"
     instance = SimpleNamespace(
         get_run_record_by_id=lambda owner: SimpleNamespace(
-            start_time=utcnow().timestamp() - 61
+            start_time=now.timestamp() - 60
         )
     )
     assert rt.native_runtime_expired(instance, run)
     instance.get_run_record_by_id = lambda owner: SimpleNamespace(
-        start_time=utcnow().timestamp() - 10
+        start_time=now.timestamp() - 59.99
     )
     assert not rt.native_runtime_expired(instance, run)
     instance.get_run_record_by_id = lambda owner: None

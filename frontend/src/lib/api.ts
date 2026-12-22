@@ -1,3 +1,11 @@
+import { readAdminIdentityResponse } from "@kor-travel/ui/admin-identity";
+import type { SecretStatus } from "@kor-travel/ui/settings";
+import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
+import {
+  parseAiSearchSettings,
+  type AiSearchSettingsResponse,
+} from "@kor-travel/ui/ai-search-settings";
+
 // 브라우저는 항상 same-origin Next BFF(`/api/v1/*` Route Handler)로 요청한다.
 // Route Handler가 서버 사이드에서 백엔드로 프록시하며 인증 코드(`X-API-Key`)를
 // 주입하므로 브라우저 번들에는 API 키를 노출하지 않는다(ADR-24).
@@ -340,7 +348,11 @@ export type RuntimeSettings = {
   // DeepSeek 키는 평문으로 내려주지 않고 설정 여부만 노출한다.
   deepseek_api_key_set: boolean;
   // 각 API 키의 설정 여부(값은 내려주지 않는다). DB→.env 순으로 판정.
-  api_keys?: Record<string, { set: boolean }>;
+  // configured·hint·error는 공용 SecretStatus 형식이다(hint는 끝 4자, 짧은 값이면 null).
+  // error는 저장한 값을 읽지 못할 때(암호화 key 없음·복호화 실패)만 온다 — 그 키는 읽기 전용이다.
+  api_keys?: Record<string, { set: boolean } & Partial<SecretStatus>>;
+  // provider 키 저장 가능 여부. 암호화 key(KTC_CREDENTIAL_ENCRYPTION_KEY)가 없으면 쓰기가 503이다.
+  secret_storage?: { writable: boolean; error: string | null; key_env: string };
 };
 
 // UI에서 관리하는 API 키 이름(라벨은 컴포넌트에서 매핑).
@@ -556,10 +568,12 @@ export function formatApiErrorDetail(body: unknown, rawBody: string): string {
   return rawBody.trim();
 }
 
-async function requestJson<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await requestOk(path, init);
+  return (await response.json()) as T;
+}
+
+async function requestOk(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: buildHeaders(init.headers),
@@ -590,7 +604,7 @@ async function requestJson<T>(
         : `API 요청 실패(${response.status})`,
     );
   }
-  return (await response.json()) as T;
+  return response;
 }
 
 // 외부 공급 API 테스트용 raw 프로브. requestJson과 달리 실패해도 throw/redirect 하지
@@ -1192,6 +1206,27 @@ export async function getRustfsStatus(): Promise<RustfsStatus> {
   return requestJson<RustfsStatus>("/api/v1/storage/rustfs");
 }
 
+async function requestAiSearchSettings(
+  init?: RequestInit,
+): Promise<AiSearchSettingsResponse> {
+  const data = parseAiSearchSettings(
+    await requestJson<unknown>("/api/v1/settings/ai-search", init),
+  );
+  if (!data) throw new MalformedResponseError("심층 조사 설정");
+  return data;
+}
+
+export function getAiSearchSettings() {
+  return requestAiSearchSettings();
+}
+
+export function updateAiSearchSettings({ model }: AiSearchConfig) {
+  return requestAiSearchSettings({
+    method: "PUT",
+    body: JSON.stringify({ model }),
+  });
+}
+
 export async function getRuntimeSettings(): Promise<RuntimeSettings> {
   return requestJson<RuntimeSettings>("/api/v1/settings");
 }
@@ -1227,6 +1262,17 @@ export async function revokePublicApiKey(id: number): Promise<PublicApiKeySummar
 
 export async function listLoginEvents(): Promise<LoginEventSummary[]> {
   return requestJson<LoginEventSummary[]>("/api/v1/admin/login-events?limit=20");
+}
+
+/**
+ * 현재 actor와 실효 기준 역할(낮은 순, `{actor, roles}`). 본문은 해석하지 않고 그대로 돌려준다 — 역할은 Common
+ * `useAdminRoles`/`hasAdminRole`로만 읽는다(AC-17, `@/lib/admin-identity`).
+ */
+export async function getAdminIdentity(): Promise<unknown> {
+  // HTTP 오류는 기존 처리를 유지하고, 2xx 형식 오류는 이전 권한을 대체한다.
+  const result = await readAdminIdentityResponse(await requestOk("/api/v1/admin/me"));
+  if (result.kind !== "identity") throw new Error("관리자 응답을 읽지 못했습니다.");
+  return result.body;
 }
 
 export async function resolveCandidate(
@@ -1275,16 +1321,19 @@ export async function matchCategory(
   return data.match;
 }
 
-export async function triggerDeepResearch(
-  placeId: number,
-): Promise<{ job_id: string; state: string; place_id: number }> {
-  return requestJson<{ job_id: string; state: string; place_id: number }>(
+export async function triggerDeepResearch(placeId: number, requestId: string) {
+  const job = await requestJson<{ job_id: string; state: string; place_id: number }>(
     `/api/v1/destinations/${placeId}/deep-research`,
     {
       method: "POST",
+      headers: { "Idempotency-Key": requestId },
       body: JSON.stringify({ max_sources: 8 }),
     },
   );
+  if (job?.place_id !== placeId || typeof job.job_id !== "string" || !/^[1-9]\d*$/.test(job.job_id)) {
+    throw new MalformedResponseError("심층 조사 작업");
+  }
+  return job;
 }
 
 // 반복 수집(source_target) 목록/삭제 + 작업 중지/재시작.

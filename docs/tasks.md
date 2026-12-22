@@ -1,3 +1,31 @@
+## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일(T-343)
+
+- [ ] **T-343 [향후] 베이스 이미지 통일·최적화** — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
+  (Common `T-510`, 권장안·강제 아님)의 베이스로 통일하고, 발견 사항 최적화도 함께 진행한다. common §9 도입 순서 8번, 크기 S.
+  이 항목은 기록만이며 Dockerfile은 아직 바꾸지 않았다.
+  - python(`Dockerfile.python`, api·mcp·dagster target): `python:3.12-slim` tag만 → `python:3.12-slim-trixie@sha256:<multi-arch index digest>`
+    (CI-35 tag+digest 병기, §3·§4). `ffmpeg`(대표 프레임)는 런타임에 필요하므로 유지한다(§6.3).
+  - api target은 root로 돈다(dagster target은 `concierge` uid 10001) → api의 non-root 전환을 검토한다(§6.2).
+  - frontend(`frontend/Dockerfile`): `node:26.13.1-bookworm-slim@sha256:5df79989…` → `node:26.13.1-trixie-slim`. `next build`를
+    `$BUILDPLATFORM`에서 하는 구조도 검토한다(§7.1).
+  - n150 전용 amd64라 QEMU 이득은 작다. 대신 Debian 릴리스·CVE 추적 통일, tag만 핀 정리, non-root 이득이 있다(§11).
+  - QEMU 팁(§7, 나중에 arm64가 필요해질 때): JS는 `$BUILDPLATFORM`, Python 의존은 wheel, cache mount id에 `${TARGETARCH}`, buildx builder 하나 공유.
+  - 증거(§9 측정 항목): 빌드 성공, 전후 이미지 크기, cold·warm 빌드 시간. 고른 digest는 Common `T-510` §최근 채택 digest 표의 값을
+    우선 쓰고 없으면 남긴다. 권장과 다르게 남기는 것은 이유 한 줄(§10).
+
+## 2026-12-17 — legacy APScheduler 실행자 코드 퇴역(T-340)
+
+- [x] handler·실행 코어를 `ktc.jobs.handlers`/`ktc.jobs.execution`, DB 재시도를 `ktc.core.db_retry`(Common `pg_verdict`)로 옮기고 `scheduler/`·`ktc.cli scheduler`·compose `scheduler`·APScheduler·psycopg 3 선언을 지웠다. 시험은 `tests/crawl_harness.py`로 바꿨다.
+- [ ] **T-340 배포 전후 관측(n150, 읽기 전용)**: 배포 전에 owner 없는 running 행이 0건인지 확인한다. Dagster 회수는 `orchestrator_run_id IS NOT NULL`만 다루므로 남은 행은 영원히 회수되지 않는다.
+  `SELECT count(*) FROM crawl_runs WHERE state='running' AND orchestrator_run_id IS NULL;` — 0이 아니면 행마다
+  `UPDATE crawl_runs SET state='pending', started_at=NULL, heartbeat_at=NULL, orchestrator_attempt=orchestrator_attempt+1 WHERE id=:id AND state='running' AND orchestrator_run_id IS NULL;`
+  (실행 중 프로세스가 없음을 확인한 뒤. `cancel_requested`인 행은 재투입하지 말고 작업 화면 중지로 `cancelled` 처리). 함께 `SELECT backend, generation FROM scheduler_control`(=`dagster`/1),
+  `SELECT state, lane, count(*), min(created_at) FROM crawl_runs WHERE state IN ('pending','running') GROUP BY 1,2`,
+  `SELECT to_regclass('apscheduler_jobs')`와 행 수를 기록한다. 배포 뒤 code server 로그에 `ModuleNotFoundError: scheduler`가 없는지,
+  sensor 3개 tick과 interactive/batch 1건씩의 native SUCCESS·domain `done` 일치를 확인한다.
+- [ ] **T-341 `apscheduler_jobs` 잔재 정리**: 관측 기간 뒤 별도 migration이나 수동 정리로 drop한다. rollback 이미지 호환 때문에 퇴역 PR에는 넣지 않았다.
+- [ ] **T-342(선택) `scheduler_control`의 `legacy` 의미**: 지금은 "claim할 실행자 없음(일시정지)"이다. CLI 이름(`--activate legacy` → `pause`)이나 CHECK 제약 변경 여부를 정한다. 메모리 high-water 실패가 Dagster 발화 예산 6회를 쓰는 동작(legacy는 무기한 보류)을 유지할지도 함께 정한다.
+
 ## 2026-11-20 — 관리자 셸 레이아웃 hoist
 
 - [x] `(admin)` route group 레이아웃 셸, 경로 기반 제목/viewport 고정, 페이지 `AdminPageTitle`, drawer 이동 뒤 본문 포커스·셸 유지 단위/e2e. 운영 반영은 다음 UI 이미지 회전.
@@ -14,8 +42,8 @@
 - [x] 기존 `psycopg[binary]` 선언만3.3.9 고정; standalone scheduler 미사용/현재 Dagster 관리 경계 확인.
 - [x] 기존 job-store URL 시험2건 통과.
 - [x] Common73 immutable head e289 고정 전용 필수 policy job. 형제 checkout·consumer root discovery에서 정확 pin exit0, 이전 floating negative exit1.
-- [ ] 정확 PR CI와 Common73 실제 merge/e289 main 조상 관계 확인 후 부모가 소비자를 merge한다.
-- [ ] merge 뒤 설치본 정렬은 정상 cached API/MCP·CS 이미지와 공식4역할 SDK 적용으로 별도 수용한다. 현재 운영 변경은 없고, 미사용 scheduler 기동이나 API/ETL 드라이버 교체는 하지 않는다.
+- [x] ~~정확 PR CI와 Common73 실제 merge/e289 main 조상 관계 확인 후 부모가 소비자를 merge한다.~~ 2026-12-17 legacy 실행자 퇴역으로 대상(psycopg 3 선언)이 없어졌다(T-340).
+- [x] ~~merge 뒤 설치본 정렬은 정상 cached API/MCP·CS 이미지와 공식4역할 SDK 적용으로 별도 수용한다.~~ 같은 사유로 종료.
 
 ## 2026-11-19 — 공통 셸 잔여(버튼 테두리·한 줄 제목·e2e)
 
@@ -67,8 +95,11 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 - [ ] **T-222 n150 live UI 러너 의존성 재사용**: 설치 키 + 트리 검사로 `npm ci`를 lockfile이 바뀐 실행에만, 설치는 nice/ionice·--prefer-offline. 남은 일: 리뷰·merge → n150 첫 실행이 stamp를 쓰고 다음 실행부터 `live_e2e_npm=reuse` 확인.
 - [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common` 핀은 main의 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)를 쓰고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
 
-- [ ] **T-221 공용 운영 콘솔(common ops console) P1 채택 — Codex 진행**: 2026-12-12 소유자 결정으로 남은 일은 Codex가 맡는다. 인계 가이드 [`ops-console-adoption-guide.md`](ops-console-adoption-guide.md)(병합 #298~#303·common #121·Manager #693, env 이름, n150 배포 순서, 남은 일, 반복 리뷰 지적), 포인터 [`ops-console-adoption.md`](ops-console-adoption.md). 남은 일: common dev9·ui ~0.2.11 재핀 뒤 logs·calls·timeline·dagster REST와 공용 화면, 실패 서명(common DDL), Telegram 경보(`KT_OPS_TELEGRAM_*`), 자원 화면(P3), 라이브 e2e, #694 배포 뒤 옛 `KTC_OPS_LIVE_TICKET_SECRET` 제거, DB 역할 분리(Manager). 배포 전(n150).
+- [ ] **T-221 공용 운영 콘솔 P1 채택** — n150에 Common Python 0.1.0.dev12·UI 0.2.14·tokens 0.1.15를 배포하고 0037을 유지했다. 로그·호출·로컬 타임라인·Dagster REST, 실패 서명·Telegram 경보, 옛 티켓 키 제거, runtime·정비 권한 분리, 모바일 메뉴 전환을 포함한 공개 HTTPS 시험 5건을 확인했다. 실제 첫 경보 수신은 미확인이다. 타임라인은 자체 기록으로 한정한다. dev16·UI 0.2.25·tokens 0.1.26·toast 0.1.25로 갱신한 공용 로그·요청 타임라인과 API 호출 화면, 메뉴, 운영 개요와 자원 조회의 배포 검증은 [운영 콘솔 채택 가이드](ops-console-adoption-guide.md)를 따른다. Common #173의 개별 호출 오류 처리와 #175까지의 제작본 검증은 [배포 전 검증 기록](journal.d/codex-common-ops-25.md)을 참고한다.
+  - n150 러너에 운영 WebSocket 연결·커서 재개·원장 변경 복구, 다른 Origin과 ticket 재사용 거부, 이벤트 조회 대체를 검사하는 Playwright 3건을 추가했다.
+  - Common dev10·UI 0.2.12 재고정, 저장소 0035, 로그·호출·로컬 타임라인·Dagster 조회 화면을 추가했다. 앱 간 타임라인, 실패·경보, 기존 화면 퇴역과 운영 전환은 후속이다.
 - [ ] **T-218 HTTP healthcheck curl exec 전환(H1 A)**: compose `api` healthcheck을 Python urllib 대신 셸 없는 curl exec(2xx만·redirect 실패·1 MiB·2초)로 바꾸고 interval을 30초(+`start_interval` 5초)로 늘렸다. runtime 이미지에 curl 추가, `api`·`frontend`에 `init: true`. 계약·동작 시험 `test_healthcheck_contract.py`. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
+
 - [ ] **T-220 sensor 연결 재사용·유휴 run storage 조회 제거·feature export 전량 sync 경량화**: sensor DB 조회를 공용 sensor loop의 pool로(`rt.sensor_run`), dispatch는 빈 lane에서 `has_active_run`을 묻지 않고 유지보수는 주기가 된 job만 묻는다, 전량 sync는 기존 `payload_json`을 읽지 않는다(`defer`), 쓰이지 않는 `ix_feature_exports_payload_json_gin` 제거·`ix_crawl_runs_job_type_id` 추가·중복 `ix_crawl_runs_state` 제거(migration 0032). 남은 일: PR 리뷰·병합 → code server 이미지 배포·migration → migration은 concierge drain 상태로(`lock_timeout` 5초) → `pg_stat_statements` 시간 창 delta로 `select pg_catalog.version()` 호출 수 확인: concierge DB(시간당 약 470 → 한 자릿수)와 dagster_shared의 concierge code server 역할분(유휴 시 시간당 약 420 감소 — 공유 DB라 역할·DB 별로 나눠 본다). Common 후속: `reconciliation_sensor`가 tick마다 `context.log.info`로 compute log stream을 연다(grpc 프로세스 busy의 14%).
 - [ ] **T-214 Dagster run 비용 절감**: Common py dev5 채택(핀 `8216eeb4`), 모든 job in-process(`executor_for`)·유지보수 재시도 `retry_in_op`, 할 일 없는 source scan은 run 미발화(`has_scan_work`), dispatch 15→30초·유지보수 30→60초, code server 이미지 앱 소스 bytecode(ADR-54). 남은 일: PR 리뷰·병합 → code server 이미지 재빌드·배포 → 24시간 뒤 `job_ticks`·`runs`로 tick/run 감소 확인. 회수 sensor 간격(60초 고정)은 Common 인자 추가가 선행.
 - [ ] **T-213 장소 검색·지오코딩 HTTP를 `python-places-api`로 이관**: `etl/place_search.py`(Google·Kakao·Naver 지역 검색)와 `etl/geocoding.py`(Kakao 주소·키워드, NCP Geocoding)의 직접 httpx 호출·파싱을 `placesapi` 클라이언트로 옮겼다. 순위·병합·중복 제거·점수·캐시 정책은 그대로 concierge에 있다. 라이브러리(digitie/python-places-api#1)는 머지됐고 그 main 커밋 `2863c2b`에 고정했다. 값 의미 변화: 네이버 이름·주소·분류의 HTML 엔터티 해제, 한도 오류는 429+Retry-After만 재시도, 빈 문자열 → None, NCP 200 본문 오류는 빈 결과가 아니라 오류, 원천 형식 변경은 오류(`PlacesApiSchemaDriftError`). 보조 지오코딩 실패는 ERROR/WARNING 로그 + `ktc_geocode_provider_errors` 지표로 드러난다. **소유자 조치: 운영 NCP 키(`NAVER_CLIENT_ID`/`SECRET`)가 Maps Geocoding 401 — Maps 이용 신청된 키로 교체 필요.**

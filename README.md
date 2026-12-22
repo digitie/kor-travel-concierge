@@ -90,12 +90,8 @@ API_KEYS=                  # 외부 노출 배포의 BFF/operator용 static admi
 # Compose 컨테이너는 host.docker.internal:5432, 컨테이너 밖 로컬 venv는 localhost:5432 사용
 DATABASE_URL=postgresql+asyncpg://addr:addr@host.docker.internal:5432/kor_travel_concierge
 
-# 스케줄러 / 주기 source scan
+# 작업 실행자(Dagster sensor kill switch) / 주기 source scan
 SCHEDULER_ENABLED=true
-SCHEDULER_JOBSTORE_ENABLED=true
-# 비우면 DATABASE_URL과 같은 DB를 sync psycopg URL로 사용
-SCHEDULER_JOBSTORE_URL=
-SCHEDULER_JOBSTORE_TABLE=apscheduler_jobs
 SOURCE_SCAN_ENABLED=true
 SOURCE_SCAN_INTERVAL_SECONDS=300
 ADMIN_REGION_REFRESH_ENABLED=true
@@ -137,7 +133,7 @@ VWORLD_SERVICE_KEY=your_vworld_server_key_here
 MCP_WRITE_ENABLED=false
 MCP_TRANSPORT=stdio
 MCP_HOST=127.0.0.1
-MCP_PORT=12402
+MCP_PORT=12602
 MCP_STREAMABLE_HTTP_PATH=/mcp
 ```
 
@@ -149,7 +145,7 @@ MCP_STREAMABLE_HTTP_PATH=/mcp
 docker compose up -d --build    # host API 12601 / MCP 12602 / Web 12605, 외부 RustFS 12101·12105 사용
 # 또는 thin 런처 (고정 포트 회수 후 기동)
 bash scripts/start-live.sh
-# smoke 검증 (api/mcp/scheduler/frontend 기동 → health 확인 → 외부 RustFS 검증 → 정리)
+# smoke 검증 (api/mcp/frontend 기동 → health 확인 → 외부 RustFS 검증 → 정리)
 bash scripts/verify-docker-compose.sh
 ```
 
@@ -206,7 +202,9 @@ Windows fallback이 필요한 경우에는 Windows 호스트의 `tests` 디렉�
 
 ## 라이선스
 
-MIT License. 자세한 내용은 [`LICENSE`](./LICENSE)를 참고합니다.
+이 프로젝트의 자체 작성 코드는 [GNU GPL 버전 3](./LICENSE) 또는 수령자가 선택한 이후 버전(`GPL-3.0-or-later`)으로 제공합니다. GPLv3 제7조에 따른 추가 허가는 없습니다.
+
+전환 전에 부여한 MIT 허가는 유지됩니다. [기존 허가와 외부 구성 요소 고지](./THIRD_PARTY_NOTICES.md)와 [프런트엔드 배포 고지](./frontend/public/NOTICE)를 참고하세요.
 
 공용 Dagster 이관 설계와 drain/복구/rollback 절차: [적용 가이드](docs/dagster-adoption.md).
 

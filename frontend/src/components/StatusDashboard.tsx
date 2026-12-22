@@ -9,21 +9,14 @@ import type {
 } from "@/lib/api";
 import type { UseQueryResult } from "@tanstack/react-query";
 
+import { OpsFacts, OpsToneBadge } from "@kor-travel/ui/ops";
+import { RefreshButton } from "@kor-travel/ui/refresh-button";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { DataLoadError } from "@/components/JobDetailView";
-import {
-  CountList,
-  EmptyState,
-  Metric,
-  Panel,
-  Section,
-} from "@/components/panels";
+import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   getMetrics,
   getRustfsStatus,
@@ -33,18 +26,13 @@ import {
   RUN_QUEUE_OBSERVER_OPTIONS,
   RUN_QUEUE_QUERY_KEY,
 } from "@/lib/api";
+import { loginOutcomeStatus, storageHealthStatus } from "@/lib/crawl-run-status";
 import {
   assetTypeLabel,
   candidateStatusLabel,
   loginEventLabel,
-  loginOutcomeLabel,
 } from "@/lib/display-labels";
-import {
-  asNum,
-  asRecord,
-  formatBytes,
-  formatDateTimeShort,
-} from "@/lib/format";
+import { asNum, asRecord, formatBytes, formatKstTime } from "@/lib/format";
 
 function auditActionLabel(value: string): string {
   if (value.includes("settings")) return "설정";
@@ -58,6 +46,19 @@ function auditTargetLabel(value: string): string {
   if (value === "api_key") return "API 키";
   if (value === "setting") return "설정";
   return value.replaceAll("_", " ");
+}
+
+// OpsFacts는 라벨을 key로 쓴다. 여러 상태가 같은 라벨(예: needs_review·pending → 검수 대기)이면 합친다.
+function countsByLabel(
+  counts: Record<string, unknown>,
+  labeler: (key: string) => string,
+): [string, string][] {
+  const merged = new Map<string, number>();
+  for (const [key, value] of Object.entries(counts)) {
+    const label = labeler(key);
+    merged.set(label, (merged.get(label) ?? 0) + asNum(value));
+  }
+  return [...merged].map(([label, count]) => [label, count.toLocaleString()]);
 }
 
 function subscribeClientState() {
@@ -93,11 +94,7 @@ export function StatusDashboard() {
     queryFn: getRustfsStatus,
     refetchInterval: 15_000,
   });
-  const auditQuery = useQuery({
-    queryKey: ["audit-logs"],
-    queryFn: listAuditLogs,
-    refetchInterval: 15_000,
-  });
+  const auditQuery = useAuditLogs();
   const loginEventsQuery = useQuery({
     queryKey: ["login-events", "status"],
     queryFn: listLoginEvents,
@@ -143,10 +140,7 @@ export function StatusDashboard() {
             수집 큐, 저장소, 검수 병목을 한눈에 확인합니다.
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={refresh}>
-          <RefreshCwIcon data-icon="inline-start" />
-          새로고침
-        </Button>
+        <RefreshButton onClick={refresh} />
       </div>
 
       {queueQuery.error || metricsQuery.error || rustfsQuery.error ? (
@@ -184,11 +178,11 @@ export function StatusDashboard() {
               <p className="text-sm text-text-secondary">
                 위 운영 지표 오류를 해결한 뒤 검수 후보를 다시 확인하세요.
               </p>
+            ) : Object.keys(candidatesByStatus).length === 0 ? (
+              <EmptyState>검수 후보가 없습니다.</EmptyState>
             ) : (
-              <CountList
-                counts={candidatesByStatus}
-                empty="검수 후보가 없습니다."
-                labeler={candidateStatusLabel}
+              <OpsFacts
+                items={countsByLabel(candidatesByStatus, candidateStatusLabel)}
               />
             )}
           </Panel>
@@ -242,21 +236,21 @@ function StorageStatus({
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <Metric
-              label="상태"
-              value={rustfs?.health?.ok ? "정상" : "확인 필요"}
-            />
-            <Metric
-              label="객체 수"
-              value={asNum(storage?.total_objects).toLocaleString()}
-            />
-            <Metric
-              label="총 용량"
-              value={formatBytes(storage?.total_size_bytes)}
-            />
-            <Metric label="보존 정책" value={rustfs?.retention_policy ?? "-"} />
-          </div>
+          <OpsFacts
+            items={[
+              [
+                "상태",
+                <OpsToneBadge
+                  key="health"
+                  entry={storageHealth(rustfs, storage)}
+                />,
+              ],
+              ["객체 수", asNum(storage?.total_objects).toLocaleString()],
+              ["총 용량", formatBytes(storage?.total_size_bytes)],
+              ["보존 정책", rustfs?.retention_policy ?? "-"],
+            ]}
+          />
+          {/* 자산 유형은 라벨이 겹칠 수 있어(subtitle·subtitles → 자막) 원문 유형으로 key를 둔다. */}
           {(storage?.assets ?? rustfs?.assets ?? []).length > 0 ? (
             <div className="mt-3 flex flex-col divide-y divide-border rounded-control border border-border text-sm">
               {(storage?.assets ?? rustfs?.assets ?? []).map((asset) => (
@@ -307,16 +301,10 @@ function LoginEventHistory({
                 <span className="font-medium">
                   {loginEventLabel(event.event_type)}
                 </span>
-                <Badge
-                  variant={
-                    event.outcome === "succeeded" ? "secondary" : "outline"
-                  }
-                >
-                  {loginOutcomeLabel(event.outcome)}
-                </Badge>
+                <OpsToneBadge entry={loginOutcomeStatus(event.outcome)} />
               </div>
               <p className="mt-1 text-[12px] text-text-secondary">
-                {formatDateTimeShort(event.created_at)} ·{" "}
+                {formatKstTime(event.created_at)} ·{" "}
                 {event.attempted_username || "-"} · {event.reason || "-"}
               </p>
               <p className="truncate text-[12px] text-text-secondary">
@@ -330,6 +318,19 @@ function LoginEventHistory({
       )}
     </Panel>
   );
+}
+
+function useAuditLogs() {
+  return useQuery({
+    queryKey: ["audit-logs"],
+    queryFn: listAuditLogs,
+    refetchInterval: 15_000,
+  });
+}
+
+export function AdminAuditHistory() {
+  const auditQuery = useAuditLogs();
+  return <AuditEventHistory auditQuery={auditQuery} />;
 }
 
 function AuditEventHistory({
@@ -356,7 +357,7 @@ function AuditEventHistory({
                   {auditActionLabel(log.action)}
                 </span>
                 <span className="text-[12px] text-text-secondary">
-                  {formatDateTimeShort(log.created_at)}
+                  {formatKstTime(log.created_at)}
                 </span>
               </div>
               <p className="truncate text-text-secondary">
@@ -432,8 +433,7 @@ function OperationalMetrics({
         {
           label: "RustFS",
           value: storageSummary,
-          tone:
-            storage?.health?.ok || rustfs?.health?.ok ? "success" : "warning",
+          tone: storageStripTone(storageHealth(rustfs, storage)),
         },
         {
           label: "검수 후보",
@@ -487,6 +487,31 @@ function StatusLoadErrors({
   );
 }
 
+type StorageHealthSource = Parameters<typeof storageHealthStatus>[0];
+
+/**
+ * RustFS 상태 응답을 우선하고, 없는 필드는 운영 지표의 `storage`로 채운다(꺼짐·정상·오류·확인 불가). 필드 단위로
+ * 고른다 — RustFS 응답에 `health`가 없어도 지표의 정상 `storage.health`를 "확인 불가"로 덮지 않는다.
+ */
+function storageHealth(
+  rustfs: StorageHealthSource,
+  storage: StorageHealthSource,
+) {
+  if (!rustfs || !storage) return storageHealthStatus(rustfs ?? storage);
+  return storageHealthStatus({
+    ...rustfs,
+    enabled: rustfs.enabled ?? storage.enabled,
+    health: rustfs.health ?? storage.health,
+  });
+}
+
+/** 요약 줄 tone. 꺼진 저장소는 경고가 아니라 중립이다. */
+function storageStripTone(entry: { tone: string }): "success" | "neutral" | "warning" {
+  if (entry.tone === "success") return "success";
+  if (entry.tone === "neutral") return "neutral";
+  return "warning";
+}
+
 function buildOperationalSummary(
   queueQuery: Pick<
     UseQueryResult<RunQueueSnapshot>,
@@ -526,7 +551,7 @@ function buildOperationalSummary(
       ? "불러오는 중"
       : metricsQuery.isError || rustfsQuery.isError
         ? "확인 필요"
-        : `${storage?.health?.ok || rustfs?.health?.ok ? "정상" : "확인 필요"} · ${formatBytes(
+        : `${storageHealth(rustfs, storage).label} · ${formatBytes(
             storage?.total_size_bytes,
           )}`;
 

@@ -1,7 +1,7 @@
-"""장소 단위 Gemini Deep Research 실행 서비스.
+"""장소 단위 Deep Research 실행 서비스.
 
 `trigger_deep_research`가 만든 `deep_research` 작업을 scheduler가 실제로 처리할 수
-있도록, 장소 상세 조사 프롬프트 구성, Gemini 호출, 결과 파싱, DB 반영을 한 곳에
+있도록, 장소 상세 조사 프롬프트 구성, 게이트웨이 호출, 결과 파싱, DB 반영을 한 곳에
 모은다. 테스트에서는 `llm`을 주입해 외부 API 없이 검증한다.
 """
 
@@ -12,13 +12,14 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from kortravelcommon.opening_hours import OpeningHours
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc.etl import llm_client
 from ktc.models import TravelPlace
-from ktc.services import feature_export_service, settings_service
+from ktc.services import ai_search_service, feature_export_service, settings_service
 
 # llm 시그니처: (prompt) -> JSON 문자열 (동기 또는 awaitable — production은
 # 게이트웨이 경유 async, 테스트 fake는 동기 지원).
@@ -32,17 +33,72 @@ class DeepResearchError(RuntimeError):
 
 
 class DeepResearchResult(BaseModel):
-    """Gemini Deep Research 구조화 결과."""
+    """장소 심층 조사 결과. 영업시간은 조사 작업의 결과에만 담는다."""
 
     detailed_research_content: str = ""
     gemini_enriched_description: str | None = None
     source_notes: list[str] = Field(default_factory=list)
+    opening_hours: dict[str, Any] | None = None
+
+    @field_validator("opening_hours", mode="before")
+    @classmethod
+    def _optional_hours(cls, value: object) -> dict[str, Any] | None:
+        # 선택 필드의 형식 오류로 조사 본문을 잃거나 재호출하지 않는다.
+        if not isinstance(value, dict) or not value.get("timezone"):
+            return None
+        if not (value.get("periods") or value.get("special_days")):
+            return None
+        if value.keys() - _OPENING_HOURS_SCHEMA["properties"].keys():
+            return None
+        try:
+            hours = OpeningHours.model_validate(value)
+            return hours.model_dump(mode="json", exclude_unset=True)
+        except (ValueError, OverflowError):
+            return None
+
+
+# Gemini responseSchema는 참조를 풀어 전달한다. 실제 형식 검사는 공통 모듈이 맡는다.
+_TIME_SCHEMA = {
+    "type": "object",
+    "properties": {"day": {"type": "integer"}, "time": {"type": "string"}},
+    "required": ["day", "time"],
+}
+_PERIODS_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {"open": _TIME_SCHEMA, "close": _TIME_SCHEMA},
+        "required": ["open"],
+    },
+}
+_OPENING_HOURS_SCHEMA = {
+    "type": "object",
+    "required": ["timezone"],
+    "properties": {
+        "timezone": {"type": "string"},
+        "periods": _PERIODS_SCHEMA,
+        "partial": {"type": "boolean"},
+        "special_days": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string"},
+                    "is_closed": {"type": "boolean"},
+                    "periods": _PERIODS_SCHEMA,
+                },
+                "required": ["date"],
+            },
+        },
+    },
+}
 
 
 RESPONSE_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "detailed_research_content": {"type": "string"},
+        "opening_hours": _OPENING_HOURS_SCHEMA,
         "gemini_enriched_description": {"type": "string"},
         "source_notes": {
             "type": "array",
@@ -71,8 +127,9 @@ def build_prompt(
     *,
     prompt: str | None,
     max_sources: int,
+    web_search: bool = False,
 ) -> str:
-    """장소 상세 조사를 위한 Gemini 프롬프트를 구성한다."""
+    """장소 상세 조사를 위한 프롬프트를 구성한다."""
     context = {
         "name": place.name,
         "category": place.category,
@@ -83,10 +140,23 @@ def build_prompt(
         "description": place.description,
         "gemini_enriched_description": place.gemini_enriched_description,
     }
+    instructions = (
+        "웹 검색으로 확인한 내용만 쓰고 불확실한 내용은 본문에 명시하라. "
+        if web_search else "근거가 불확실한 내용은 source_notes에 주의점으로 남겨라. "
+    )
     return (
         "다음 여행지 정보를 바탕으로 사용자가 여행 계획에 바로 활용할 수 있는 "
-        "심층 소개를 한국어로 작성하라. 과장된 단정은 피하고, 근거가 불확실한 "
-        "내용은 source_notes에 주의점으로 남겨라. "
+        f"심층 소개를 한국어로 작성하라. 과장된 단정은 피하고, {instructions}"
+        "조사 본문은 detailed_research_content에 작성하고 영업시간을 알 수 있으면 "
+        "별도 opening_hours 객체에 장소의 IANA 시간대 timezone과 periods 배열을 담아라. "
+        "각 구간의 open과 close에는 현지 요일 day(일요일 0~토요일 6)와 네 자리 시각 문자열 time(HHMM)을 쓴다. "
+        "자정을 넘겨도 구간을 나누지 말고 실제 종료 요일을 적어라. "
+        '예를 들어 금요일 20시부터 토요일 02시까지는 {"open":{"day":5,"time":"2000"},'
+        '"close":{"day":6,"time":"0200"}} 한 구간이다. '
+        "24시간 연중무휴만 일요일 0000 개점에 close를 생략한다. "
+        "일부만 알면 partial을 true로 두고, 날짜별 예외는 special_days 배열에 "
+        "date(YYYY-MM-DD)와 is_closed 또는 대체 periods를 담아라. "
+        "예시를 장소 정보로 사용하지 마라. 영업시간을 모르면 opening_hours를 생략하고 본문은 작성하라. "
         "반드시 주어진 JSON Schema에 맞는 JSON만 출력하라.\n\n"
         f"[장소 정보]\n{json.dumps(context, ensure_ascii=False)}\n\n"
         f"[사용자 추가 지시]\n{_compact(prompt) or '추가 지시 없음'}\n\n"
@@ -146,6 +216,7 @@ async def research_place(
     *,
     prompt: str | None = None,
     max_sources: int = 8,
+    search_model: str = "default",
     llm: LlmCallable | None = None,
     status_reporter: StatusReporter | None = None,
 ) -> dict[str, Any]:
@@ -166,8 +237,13 @@ async def research_place(
         f"{place.name} Deep Research 프롬프트를 구성했습니다.",
         0.25,
     )
-    runtime = await settings_service.get_llm_runtime(session)
-    resolved_llm = llm or make_llm(runtime)
+    web_search = search_model != ai_search_service.DEFAULT
+    if web_search:
+        if search_model != await ai_search_service.selected(session):
+            raise DeepResearchError("심층 조사 모델 설정이 변경되었습니다.")
+    else:
+        runtime = await settings_service.get_llm_runtime(session)
+        resolved_llm = llm or make_llm(runtime)
     # 호출자가 넘긴 ORM instance가 같은 session identity map에서 오래됐을 수 있으므로,
     # prompt/revision snapshot은 DB 최신 행을 populate_existing으로 다시 읽어 만든다.
     snapshot_place = (
@@ -186,6 +262,7 @@ async def research_place(
         snapshot_place,
         prompt=prompt,
         max_sources=max_sources,
+        web_search=web_search,
     )
 
     # snapshot SELECT가 연 transaction/connection을 외부 LLM 대기 전에 반환한다.
@@ -193,12 +270,25 @@ async def research_place(
 
     await _report(
         status_reporter,
-        f"Gemini에서 {snapshot_name} 상세 조사를 실행 중입니다.",
+        f"{snapshot_name} 상세 조사를 실행 중입니다.",
         0.45,
     )
     # thread 격리·rate limiter 예약은 게이트웨이(`llm_client`)가 처리한다(T-161).
-    raw_result = await llm_client.maybe_await(resolved_llm(request_prompt))
-    result = parse_deep_research(raw_result)
+    if web_search:
+        try:
+            found = await llm_client.search_place(
+                model=search_model, prompt=request_prompt, max_sources=max_sources
+            )
+        except llm_client.LlmRequestError as exc:
+            raise DeepResearchError(str(exc)) from None
+        result = DeepResearchResult(
+            detailed_research_content=found.detailed_research_content,
+            gemini_enriched_description=found.gemini_enriched_description,
+            opening_hours=found.opening_hours,
+        )
+    else:
+        raw_result = await llm_client.maybe_await(resolved_llm(request_prompt))
+        result = parse_deep_research(raw_result)
 
     # dirty sync와 같은 export -> place 잠금 순서를 사용한다. 최신 revision이나 prompt
     # 입력이 하나라도 달라졌으면, 사람/다른 worker의 결과를 stale AI가 덮지 않는다.
@@ -217,10 +307,12 @@ async def research_place(
     stale_input = (
         current_place is None
         or current_revision != snapshot_revision
+        or (web_search and search_model != await ai_search_service.selected(session))
         or build_prompt(
             current_place,
             prompt=prompt,
             max_sources=max_sources,
+            web_search=web_search,
         )
         != request_prompt
     )
@@ -281,4 +373,7 @@ async def research_place(
         "detailed_research_content": result.detailed_research_content,
         "gemini_enriched_description": result.gemini_enriched_description,
         "source_notes": result.source_notes,
+        **({"opening_hours": result.opening_hours} if result.opening_hours else {}),
+        # 기존 엔진의 자유 텍스트는 인용 링크로 취급하지 않는다.
+        "citation_urls": list(found.source_notes) if web_search else [],
     }

@@ -1,0 +1,69 @@
+name: Common adoption
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: common-adoption-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: consumer
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: digitie/kor-travel-common
+          ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
+          path: common
+          persist-credentials: false
+      - name: Check Common adoption
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          cd consumer && python3 -IB ../common/tools/consumer_adoption.py --base "$BASE" \
+          --tools-only tests --repo kor-travel-concierge --app frontend \
+          --lock npm frontend/package-lock.json root \
+          --lock npm tests/package-lock.json root \
+          --lock requirements backend/requirements.txt backend \
+          --lock requirements dagster/requirements.txt dagster \
+          --lock requirements etl/requirements.txt etl \
+          --lock requirements mcp/requirements.txt mcp \
+          --lock requirements backend/application-constraints.txt backend \
+          --palette frontend/tokens.css both ktc-text-primary ktc-text-secondary ktc-surface-page \
+          --ux frontend
+
+  migrations:
+    uses: digitie/kor-travel-common/.github/workflows/alembic-check.yml@b9239dac55388d343a9cc60bafeac1540fd4e40b
+    with:
+      name: migration-contract
+      common-ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
+
+  ledger:
+    uses: digitie/kor-travel-common/.github/workflows/task-ledger-check.yml@b9239dac55388d343a9cc60bafeac1540fd4e40b
+    with:
+      name: task-history
+      common-ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
+      config: .github/task-ledger.toml
+
+  docs:
+    uses: digitie/kor-travel-common/.github/workflows/docs-check.yml@b9239dac55388d343a9cc60bafeac1540fd4e40b
+    with:
+      name: documentation-policy
+      common-ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
+      # The step above runs Common's link validator with the journal fold location.
+      link-check: false
+      redaction-scope: docs

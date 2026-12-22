@@ -1,11 +1,10 @@
-# backend·scheduler·Dagster code location 시험(T-214 리뷰 반영 — 그전에는 backend CI가 없어 로컬 실행만이 검증이었다).
+# backend·Dagster code location 시험(T-214 리뷰 반영 — 그전에는 backend CI가 없어 로컬 실행만이 검증이었다).
 # 이미지(Dockerfile.python)와 같은 requirements·constraints로 설치하고 실제 PostGIS에서 돈다.
 name: backend
 on:
   pull_request:
     paths:
       - "backend/**"
-      - "scheduler/**"
       - "etl/**"
       - "mcp/**"
       - "dagster/**"
@@ -17,7 +16,6 @@ on:
     branches: [main]
     paths:
       - "backend/**"
-      - "scheduler/**"
       - "etl/**"
       - "mcp/**"
       - "dagster/**"
@@ -25,6 +23,12 @@ on:
       - "Dockerfile.python"
       - "alembic.ini"
       - ".github/workflows/backend.yml"
+
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -41,8 +45,11 @@ jobs:
           POSTGRES_PASSWORD: ktc
           POSTGRES_DB: ktc_test
         ports: ["5432:5432"]
+        # CI 전용 일회용 DB: 데이터 디렉터리를 메모리(tmpfs)에 둔다. 아래 튜닝 단계에서 내구성 설정도 끈다.
         options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+          --tmpfs /var/lib/postgresql:rw,size=2g
+          --shm-size=256m
     env:
       KTC_TEST_PG_DSN: postgresql+asyncpg://postgres:ktc@127.0.0.1:5432/ktc_test
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
@@ -50,6 +57,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # 시험마다 schema를 drop/create하므로 DDL commit의 fsync가 고정 비용 대부분이다. 버리는 DB라 내구성을 끈다.
+      - name: CI 전용 PostgreSQL 튜닝(일회용 DB)
+        env:
+          PGPASSWORD: ktc
+        run: |
+          psql -h 127.0.0.1 -U postgres -d ktc_test -v ON_ERROR_STOP=1 -q             -c "ALTER SYSTEM SET fsync = off"             -c "ALTER SYSTEM SET synchronous_commit = off"             -c "ALTER SYSTEM SET full_page_writes = off"             -c "SELECT pg_reload_conf()"
+          psql -h 127.0.0.1 -U postgres -d ktc_test -Atc "SHOW fsync" | grep -qx off
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
@@ -57,7 +71,6 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             etl/requirements.txt
-            scheduler/requirements.txt
             mcp/requirements.txt
             dagster/requirements.txt
             backend/application-constraints.txt
@@ -67,9 +80,12 @@ jobs:
         run: |
           python -m pip install -c backend/application-constraints.txt pip
           pip install --build-constraint backend/application-constraints.txt -c backend/application-constraints.txt \
-            -r backend/requirements.txt -r etl/requirements.txt -r scheduler/requirements.txt \
+            -r backend/requirements.txt -r etl/requirements.txt \
             -r mcp/requirements.txt -r dagster/requirements.txt
           python -m pip check
+      - name: Check OpenAPI snapshot
+        run: python backend/scripts/export_openapi.py --check
       - name: pytest
         working-directory: backend
-        run: python -m pytest -q
+        # 느린 시험 상위 목록을 남겨 다음 최적화(샤딩·고정 비용)의 근거로 쓴다.
+        run: python -m pytest -q --durations=40 --durations-min=0.5

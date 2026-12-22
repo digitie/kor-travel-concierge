@@ -27,7 +27,9 @@ metadata UNKNOWN에서는 owner를 보존하며 cursor는 다음 행으로 진�
    shared metadata schema는 Manager의 정식 storage migrate one-shot으로 준비한다.
 3. Manager의 `conc` 기본 target은 code server를 포함한다. code image와 공유 instance/workspace를 함께 반영한다.
    옛 APScheduler 실행 서비스(`kor-travel-concierge-scheduler`, `legacy-scheduler` profile)는 2026-11-02
-   Manager #578에서 compose·registry에서 지웠다 — 운영에는 Dagster 밖의 실행자가 없다.
+   Manager #578에서 compose·registry에서 지웠다 — 운영에는 Dagster 밖의 실행자가 없다. 앱 코드(`scheduler/`,
+   `ktc.cli scheduler`)도 2026-12-17에 지웠다. 그 뒤 이미지로 배포하기 전에는 owner 없는 running 행이 0건인지 확인한다
+   (`docs/tasks.md` T-340 — Dagster 회수는 `orchestrator_run_id IS NOT NULL` 행만 다룬다).
 4. Dagster code server의 shared instance 환경에서 CLI를 실행한다(API/MCP target에는 SDK가 없다).
    `python -m ktc.cli scheduler-backend`로 현재 backend/generation을 확인한다.
    같은 설정으로 `python -m ktc.cli scheduler-backend --activate dagster --expected-generation <현재 세대>`를 실행한다.
@@ -35,6 +37,28 @@ metadata UNKNOWN에서는 owner를 보존하며 cursor는 다음 행으로 진�
    metadata UNKNOWN 및 세대 불일치를 거부한다. drain 후 실패 원인을 해소하고 다시 실행한다.
 5. shared daemon의 세 sensor, gRPC child load health, native/domain 결과, 로그인→대시보드→로그아웃을 확인한다.
    API internal URL은 `11002`, browser public URL은 `11001` gateway를 사용한다.
+
+## 종료 작업과 활성 실행 대조
+
+`concierge_recovery`는 기존 회수를 마친 뒤 25초 예산이 5초 이상 남으면 한 번 대조한다.
+Dagster 조회와 업무 DB 조회의 대기 상한은 각각 2초다. 시간 초과 뒤에도 진행 중인 Dagster 조회는
+전용 슬롯 하나를 계속 점유하므로 조회가 밀려도 스레드가 늘지 않는다. 진단 스레드는 센서에서 받은
+인스턴스 참조로 별도 저장소 연결을 열고 조회를 마친 뒤 직접 닫는다. 센서 평가가 먼저 끝나도
+진단 연결은 유지된다. 참조가 없거나 조회에 실패하면 코드 서버의
+`ktc.dagster.terminal_monitor` 로그에 `UNKNOWN`을 정보 수준으로 남긴다.
+
+- 이 위치에서 Concierge가 발화한 활성 실행을 오래된 순으로 최대 10건 확인한다. 11번째가 있으면
+  `조회 상한 초과=True`를 남긴다. 앞선 실행이 계속 남아 있으면 뒤쪽은 확인하지 못할 수 있다.
+- 실행 ID로 업무 DB를 한 번 조회한다. 실패·취소 시각부터 `KTC_DAGSTER_MISSING_GRACE_SECONDS`(기본 600초)가
+  지났고 위치·저장소·레인별 작업·업무 ID·재시도 횟수·실행 회차가 모두 일치해야 한다.
+  출처나 연결 ID 또는 종료 시각이 없으면 판정을 보류한다. 취소 처리 중인 실행도 유예가 지나면 대조한다.
+- 센서 로그의 `종료 작업 활성 실행 불일치`는 해당 시점의 업무 행 번호를 뜻한다. 두 조회 사이에 상태가 바뀔 수 있으므로
+  작업 상세와 Dagster 실행 상태를 다시 확인한다.
+  진단은 물리 실행 잠금을 획득하지 않으며 업무 변경, 실행 취소·재시도, 별도 경보 발송을 하지 않는다.
+  기존 회수 건수와 커서도 그대로 유지한다.
+- DB 재시도로 `retry_count`를 올려 대기열에 복귀한 직후, 실행 ID를 지우기 전에 작업을 중지하면
+  이전 실행 ID와 `orchestrator_attempt`가 남을 수 있다. 이때 실행 태그의 재시도 횟수가 현재 행보다
+  하나 작다. 같은 회차의 소유권을 입증할 수 없어 유예가 지난 뒤에도 불일치로 확정하지 않는다.
 
 ## 장애와 rollback
 
@@ -90,7 +114,7 @@ pidfd Python wrapper가 없는 Linux 빌드에서는 libc wrapper를 사용하�
 
 ## 재현 검증
 
-개발 회귀 환경은 backend/etl/scheduler 및 `dagster/requirements.txt`를 함께 설치한다. API/MCP 배포 target에는 Dagster SDK를 설치하지 않는다.
+개발 회귀 환경은 backend/etl/mcp 및 `dagster/requirements.txt`를 함께 설치한다(옛 `scheduler/requirements.txt`는 2026-12-17 퇴역으로 없다). API/MCP 배포 target에는 Dagster SDK를 설치하지 않는다.
 
 - `PYTHONPATH=backend:. KTC_TEST_PG_DSN=<격리 PostGIS DSN> python -m pytest backend/tests`.
 - `frontend`에서 `npm ci`, `npm run type-check`, `npm run lint`, `npm test`, `npm run build`.

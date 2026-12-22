@@ -17,44 +17,101 @@
 | #302 | T-221 진행 갱신 |
 | #303 | ticket 비밀 정본 이름 `KT_OPS_LIVE_TICKET_SECRET` 우선, 옛 `KTC_OPS_LIVE_TICKET_SECRET`은 정본이 비었을 때만(거부 규칙은 정본에도 그대로, 거부되면 옛 이름으로 넘어가지 않음) |
 | Manager #693 | registry `conc` `ops_console` 블록(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app`), API compose env = 파생물 `KT_OPS_*` 다섯, UI도 ticket 발급 env 셋, `activate-concierge` canonical env 계약에 반영 |
+| #306, #307 | n150 라이브 Playwright 추가와 Common dev9·UI 0.2.11 통합 재고정 |
+| #308, #309 | Common dev10·UI 0.2.12·tokens 0.1.13, 0035, 로그·호출·로컬 타임라인·Dagster REST와 공용 화면 |
+| #310, #311 | 0036 runtime·정비 권한 분리, WebSocket 실행 의존성, 옛 티켓 키 퇴역 |
+| #313 | Common Python 0.1.0.dev11·UI 0.2.13·tokens 0.1.14, 0037, 실패 원인별 조회와 Telegram 경보 |
 
-**배포 상태**: 위 PR은 모두 병합됐지만 n150 배포 전이다(§4). 배포 전에는 아무것도 바뀌지 않는다.
+n150에서 Concierge `023c8e5`와 0037을 확인하고 로그인 POST와 공개 HTTPS Playwright 5건을 검증했다. 배포 시점에 Manager는 n150과 odroid 모두 `689c162`였다.
+API·MCP·Dagster의 DB 주체는 `kor_travel_concierge_runtime`이다. 옛 Manager root 티켓 키와 API·UI의 이행 별칭을 제거했다.
+
+채택 버전은 Common Python 0.1.0.dev16과 UI 0.2.25·tokens 0.1.26·toast 0.1.25이다. 0037을 유지하고 실패 서명 이벤트를 수신하면 REST로 목록과 상세를 다시 조회한다.
 
 ## 2. env 이름
 
 | env | 받는 곳 | 출처(운영) | 비면 |
 |---|---|---|---|
 | `KT_OPS_LIVE_TICKET_SECRET` | API·UI | Manager 주입(#694, root `.env`) — 32바이트 이상, `KTC_ADMIN_PROXY_SECRET`과 다른 값 | 실시간 채널 꺼짐 |
-| `KTC_OPS_LIVE_TICKET_SECRET` | API·UI | 옛 이름(#693 root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`) — #694 배포 뒤 제거 | 정본만 씀 |
 | `KT_OPS_LIVE_ALLOWED_ORIGINS` | API·UI | `${KTDM_PROD_URL_CONCIERGE}` (scheme://host[:port]만, 경로 금지) | 실시간 채널 꺼짐 |
 | `KTC_OPS_LIVE_URL` | UI | root `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL` = `wss://<concierge API 공개 host>/api/v1/admin/ops/live` | 화면이 live를 쓰지 않음 |
-| `KT_OPS_APP`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` | API | Manager 파생 | 아직 concierge가 읽지 않는다(경보·자원 화면 구현 때 읽는다) |
+| `KT_OPS_APP`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` | API | Manager 파생 | Telegram 두 값이 모두 있을 때 전송한다. 자원 화면은 Prometheus를 읽는다 |
 | `KTC_OPS_TELEMETRY_ENABLED`(true)·`KTC_OPS_LOG_LEVEL`(WARNING)·`KTC_OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·`KTC_OPS_PURGE_INTERVAL_SECONDS`(3600)·`KTC_OPS_DAGSTER_BRIDGE_ENABLED`(true) | API(+ run worker) | 기본값 그대로 | — |
 
-## 3. 남은 일(순서 권장)
+## 3. 실패 원인과 알림
 
-1. **common 재핀**: common py dev9 + ui ~0.2.11 합동 발행(응답 모델 T-324 #120 병합, 파이프라인 화면 T-323 #122)을 기다려 backend·dagster requirements 핀·Python 정책 ref·frontend tarball/catalog/guard ref를 함께 올린다(ui는 artifact digest·SHA256SUMS·SRI 확인, Toast는 쓰지 않으면 설치하지 않음).
-2. **REST + 공용 화면**: common 응답 모델대로 `{ops}`에 `logs`(`source=system|request|audit|run`)·`calls/outbound`·`calls/inbound`·`calls/{call_id}`·`timeline/{request_id}`(로컬 원천 + geo 등 kor-travel 앱 서버 간 조회, 깊이 1)·`dagster/catalog`·`dagster/runs`·`runs/{id}`·`runs/{id}/events`·`dagster/schedules`. cursor는 common `ops.cursor`(서명). capability 목록 갱신. 화면은 공용 부품을 소비만(편집 금지) — 기존 `/dagster`(`/admin/dagster/summary`)와 BFF Dagster 경로는 같은 사실 두 곳이 되지 않게 퇴역. `crawl_runs`(작업 큐)는 앱 확장 칸 `/ops/x/jobs`.
-3. **실패 서명·`failures`**: common DDL(`ops_failure_signature`·`ops_failure_occurrence`·`ops_alert_delivery`·`ops_run_summary`)이 나온 뒤 migration + 브리지 `on_run_finished` 콜백.
-4. **Telegram 경보**: `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`(다섯+concierge 공용 운영 bot·그룹), 메시지 첫 줄 `[concierge]`, 전달 기록 `ops_alert_delivery`(pending 선기록 → commit → 전송).
-5. **자원 화면(P3)**: `KT_OPS_PROMETHEUS_URL`(n150 `127.0.0.1:12107` 질의 gateway), DB 활동은 Manager가 만든 `ops_monitor` `SECURITY DEFINER` 함수만(앱은 존재만 확인).
-6. **라이브 e2e(§13.1 #15)**: 연결·재연결·since 재개·reset·polling 대체·같은 ticket 재사용 4401·다른 Origin 403. n150 live UI e2e 러너(`scripts/n150-live-ui-e2e.sh`)에 추가.
-7. **옛 비밀 이름 제거**: Manager #694 배포와 concierge 재배포 뒤 `KTC_OPS_LIVE_TICKET_SECRET` 대체 읽기(`Settings.ops_live_ticket_secret`, `ops-live.ts` `LEGACY_OPS_LIVE_TICKET_SECRET_ENV`)와 Manager의 옛 키를 지운다.
-8. **DB 역할 분리(Manager와 함께)**: concierge는 역할 하나(`kor_travel_concierge_app` = DB 소유자 = runtime)라 §5.7 "runtime은 `emit_event` EXECUTE만"이 DB 경계로 강제되지 않는다. 지금은 시험 `test_no_direct_ledger_writes_outside_generator`(INSERT/UPDATE/DELETE/TRUNCATE/COPY/`nextval`/`SET CONSTRAINTS ALL` grep)로만 막는다. 근본 해결은 Manager db-init에 migration(소유자) 역할과 runtime 역할을 나누고 0033을 `runtime_roles`로 다시 grant하는 별도 결정 — Manager와 함께 연다.
+Common Python 0.1.0.dev11의 저장소를 0037로 설치한다. Dagster 브리지는 새로 관측한 종료 이벤트를 실행별로 기록한다. 실패 원인을 서명별로 묶어 `/ops?view=failures`에서 조회한다. 취소는 기본 목록에서 숨긴다. 과거 실행을 일괄 발송하지 않는다.
+
+`KT_OPS_TELEGRAM_BOT_TOKEN`과 `KT_OPS_TELEGRAM_CHAT_ID`를 모두 설정하면 `ops_alert_delivery`에 대기 행을 먼저 커밋한다. 별도 작업이 예약한 뒤 `[concierge]`로 시작하는 경보를 보내고 결과를 기록한다. 전송 직후 결과 기록이 실패하면 예약 만료 후 중복 전송될 수 있다.
+
+### 타임라인과 Dagster
+
+- 요청 타임라인은 Concierge 자체 기록만 읽는다. Geo 호출이 있으면 상대 기록을 포함하지 않았다고 표시한다. `local_only=true`에서는 출처도 Concierge만 표시한다. Geo 서비스 자격은 설정하지 않는다.
+- [#319](https://github.com/digitie/kor-travel-concierge/pull/319)에서 검색·주기 갱신·공개 로그 연결을 `/ops?view=dagster`로 합쳤다. 기존 `/dagster` 즐겨찾기는 새 화면으로 이동한다. 기존 요약 API는 제거했다.
+
+### 운영 개요와 메뉴
+
+[Common #158](https://github.com/digitie/kor-travel-common/pull/158)의 공용 메뉴를 레일과 모바일 서랍에서 함께 사용한다.
+`/ops/overview`는 관리자가 조회한 Concierge의 실행·대기 목록과 최근 실패 알림만 표시한다.
+다음 페이지가 있으면 전체 실행 수를 추정하지 않는다. 인스턴스 전체 대기열은 자원 화면에서만 제공한다.
+`/ops` 로그와 기존 상세 주소를 유지하며 스케줄과 센서는 `/ops?view=schedules`로 분리했다.
+공용 `OpsLogConsole`은 전체·시스템·실행·감사·요청을 최근 15분·1시간·24시간 단위로 검색한다. 가린 뒤 검색하고 후보 1만 건 안에 페이지를 확정하지 못하면 범위를 좁히도록 안내한다. 검색어가 없을 때만 원천별 건수를 집계한다. 요청 상세는 `local_only=true`로 최초 200건까지 표시한다.
+공용 조회 엔진은 첫 행을 고정하지만 DB 전체 스냅샷을 보장하지 않는다. 기간을 생략하거나 다른 분 단위를 쓰는 기존 REST 요청은 이전 방식을 유지한다. 로그와 호출 화면은 탭 복귀 시 관리자 세션을 다시 확인하며 권한 거부 시 기존 기록을 지운다.
+데이터셋 신선도는 조회 API가 없어 메뉴에서 제외한다.
+
+### 자원 조회
+
+Common Python 0.1.0.dev16과 UI 0.2.25, tokens 0.1.26, toast 0.1.25를 사용한다.
+
+관리자 화면 `/ops/resources`에서 `GET /api/v1/admin/ops/resources`를 30초마다 읽는다.
+Prometheus는 Manager가 주입한 `KT_OPS_PROMETHEUS_URL`로만 조회한다.
+호스트별 I/O 압력과 루트 디스크를 확인하고, 앱별 컨테이너 이름이 수집되지 않으면 표본 누락으로 표시한다.
+Odroid는 커널이 PSI를 제공하지 않아 대기율만 확인 불가로 표시한다. 다른 지표의 누락은 계속 감지한다.
+호스트 네트워크의 송수신량을 컨테이너별 트래픽으로 더하지 않는다.
+Dagster 대기열과 한도는 공유 인스턴스 범위다.
+
+PostgreSQL은 현재 DB의 `ops_monitor.db_activity()`와 통계 뷰를 읽는다.
+SQL 원문은 반환하지 않는다. n150에서 비가용인 `pg_stat_statements`는 필요하지 않다.
+원천별 장애 시 다른 원천의 정상값과 실제 0은 보존한다.
 
 ## 4. n150 배포 순서
 
 배포 절차·rollback의 정본은 [`dagster-adoption.md`](dagster-adoption.md) "전환 절차"·"장애와 rollback"과 로컬 전용 `docs/deploy-runbook.local.md`.
 
-1. **비밀**: n150 root `.env`(`/opt/kor-travel-docker-manager/.env`)에 ticket 비밀(정본 키는 #694 기준, 옛 키 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`도 같은 값; `openssl rand -base64 48`, 값 비출력, admin proxy 비밀과 다른 값)과 `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`. 비워 두면 live만 꺼진다.
-2. **Manager 설치**(#693·#694 포함) → `ktdctl targets validate` → `sudo ktdctl ops-monitor provision --dry-run` → `provision` → `verify`. runtime 역할 `kor_travel_concierge_app`은 운영 API DSN 사용자로 확인됐다.
+1. **비밀**: n150 root `.env`(`/opt/kor-travel-docker-manager/.env`)에 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`(`openssl rand -base64 48`, 값 비출력, admin proxy 비밀과 다른 값)과 `KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`. 비워 두면 live만 꺼진다. provider 키 저장 암호화 key `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`(Fernet, 값 비출력 생성)도 이 root `.env`가 정본이다 — Manager compose의 필수 값(`${…:?}`)이라 없으면 compose 해석이 멈춘다.
+2. **Manager 설치**: n150과 odroid에 같은 병합 리비전을 설치하고 확인한다. n150에서 실행 → `ktdctl targets validate` → `sudo ktdctl ops-monitor provision --dry-run` → `provision` → `verify`. 0036 이후 API는 `kor_travel_concierge_runtime`으로 접속하고 소유자 `kor_travel_concierge_app`은 마이그레이션에 사용한다.
 3. **이미지**: 병합 commit `git archive`로 API(`--target api`)·code server(`--target dagster`)·UI 빌드. code server 사용자로 `import ktc.dagster.definitions, kortravelcommon.ops.events` 확인.
-4. **drain**: concierge API·MCP·code server의 진행 중 작업이 없게 한다.
-5. **migration**: one-shot, 작업 디렉터리 `/app`, `python -m alembic -c /app/alembic.ini upgrade head`(0032 → 0033 → 0034, 각각 `lock_timeout` 5초 — 실패하면 drain 확인 후 재실행).
+4. **drain·중지**: concierge API·MCP·code server의 진행 중 작업이 없게 한 뒤, **0040을 포함하는 배포는 옛 API·MCP·code server를 멈춘다**(migration부터 새 이미지 활성화까지 옛 이미지가 돌지 않게). 옛 앱은 provider 키를 평문으로 읽고 써서, 0040 뒤에는 암호문을 provider 키로 보내거나(호출 실패) 평문 쓰기가 CHECK에 걸려 공용 PostgreSQL 오류 로그(`Failing row contains …`)에 평문이 남는다. 같은 구간에 옛 앱은 `gemini_rate_state`, 새 앱은 `llm_rate_state`로 Gemini 입장을 따로 센다(겹치면 잠깐 한도가 두 배).
+5. **migration**: one-shot, 작업 디렉터리 `/app`, `python -m alembic -c /app/alembic.ini upgrade head`(0032 → 0033 → 0034 → 0035, 0036 이후(0036~0040)는 아래 두 역할 인수를 모두 지정한다. 각각 `lock_timeout` 5초 — 실패하면 drain 확인 후 재실행). 0040은 평문 provider 키 행이 있으면 `KTC_CREDENTIAL_ENCRYPTION_KEY`가 있어야 한다. 운영 정본은 Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나이고, Manager compose가 API·MCP·code server의 `KTC_CREDENTIAL_ENCRYPTION_KEY`로 넘긴다(concierge `.env`의 같은 이름을 덮는다 — concierge `.env`에는 두지 않는다). one-shot은 `docker compose run … kor-travel-concierge-api`로 돌려 같은 값을 받는다. 없으면 아무것도 바꾸지 않고 실패한다.
 6. **재생성**: Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_{API,MCP,DAGSTER,UI}_IMAGE` 갱신 → `sudo ktdctl compose-boundary activate-concierge --confirm`.
 7. **확인**: 로그인 POST 200 + `Set-Cookie`(AGENTS DO NOT 10), API `/health` 응답 헤더 `X-Request-ID`, `ops_console.ops_request_log`·`ops_call_log`에 행(유지보수 run 뒤 `run_id` 채움), `ops_event`에 `dagster.run`·`x.concierge.crawl_run`, `ops_event_pending` 0, `pg_stat_activity`에 `dagster-run:%`(run 중), API 로그에 `Dagster 조회 실패` 반복 없음, 관리자 화면 배지 `live`, 작업 시작 시 목록 즉시 갱신, 다른 Origin으로 ticket route 403, 같은 ticket 재사용 4401, `ktc_ops_telemetry_records_total{outcome="dropped"}` 증가 없음.
+   code server location이 적재되지 않으면(Dagster UI에 location 오류) `KTC_CREDENTIAL_ENCRYPTION_KEY` 형식(쉼표로 구분한 Fernet 44자 key)을 먼저 확인한다 — API처럼 정의 적재 때 key 형식을 검사한다.
+   Playwright의 `E2E_BASE_URL`은 실시간 티켓 허용 목록과 같은 공개 HTTPS UI origin을 사용한다.
 8. 소유자: OPNsense HAProxy concierge API backend의 WS upgrade 허용·`timeout tunnel` ≥ 60초.
-9. **되돌리기**: 이전 이미지 태그 → `activate-concierge`. 필요하면 `alembic downgrade 20261212_0032`(trigger·`ops_console` 스키마 제거 — 관측 데이터만). env만 비우면 live만 꺼진다.
+9. **되돌리기**: 0040 이후로 되돌릴 때는 **먼저** 새 앱을 멈추고 같은 key로 `alembic downgrade 20261218_0039`(암호문 → 평문, CHECK·hint 제거)를 돌린 뒤 이전 이미지 태그 → `activate-concierge`(옛 이미지는 평문을 읽는다). 더 내려야 하면 `alembic downgrade 20261212_0032`(trigger·`ops_console` 스키마 제거 — 관측 데이터만; 0038 downgrade는 운영자 확정 행이 있으면 55000으로 거절한다). env만 비우면 live만 꺼진다.
+10. **key 분실 복구**: 저장한 provider 키를 지금 key 목록으로 풀 수 없으면 설정 화면은 "읽을 수 없음"으로 잠그고 `ktcctl rotate-provider-keys`도 아무것도 바꾸지 않고 실패한다. `ktcctl clear-provider-key <이름>`(key 불필요)으로 그 키를 지우고 화면에서 다시 저장한다.
+
+## DB 역할 전환
+
+Manager #700의 one-shot으로 `kor_travel_concierge_runtime`을 준비한다. 운영 관측 보존 작업에는 같은 DB에 별도 로그인
+`kor_travel_concierge_ops_maintenance`를 준비한다. 두 역할에 필요한 접속 권한을 주고, 객체 소유와 역할 구성원 자격을 두지 않는다.
+
+1. 기존 소유자 접속으로 0036을 적용한다. 두 역할 설정을 함께 넘긴다.
+
+   ```bash
+   python -m alembic -c /app/alembic.ini \
+     -x runtime_role=kor_travel_concierge_runtime \
+     -x maintenance_role=kor_travel_concierge_ops_maintenance upgrade head
+   ```
+
+2. runtime 접속으로 업무 읽기·쓰기, 운영 콘솔 조회, `emit_event` 실행, 원장 직접 쓰기 거부를 확인한다. 새 runtime 역할의
+   `ops_monitor.contract_version()`도 확인한다.
+3. 격리된 one-shot에서 정비 전용 DB 접속을 `DATABASE_URL`로 받아 `python -m ktc.cli ops-purge`를 실행한다. 현행 1시간
+   주기로 실행할 수 있고 모든 보존 대상이 성공하는지 확인한다. 정비·소유 접속 값은 API·MCP·Dagster에 넘기지 않는다.
+4. `KTC_OPS_PURGE_INTERVAL_SECONDS=0`으로 API 자체 삭제를 끈다. Manager root `.env`의
+   `KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL`을 runtime 접속으로 바꾸고 `activate-concierge` 후 운영 검증을 반복한다.
+
+되돌릴 때 앱 접속과 API 보존 주기를 먼저 원복한다. 권한까지 회수할 때는 0036 적용 때와 같은 `-x` 설정으로
+`downgrade 20261213_0035`를 실행한다. 별도 역할을 쓰지 않는 배포는 `-x`를 생략해 기존 동작을 유지한다.
 
 ## 5. 리뷰에서 반복된 지적(다른 앱 채택 때도 나온 것)
 
@@ -63,7 +120,7 @@
 - **종료 상한**: `QueueCallSink.stop`의 마지막 flush에는 상한이 없다 → 여러 sink를 `gather`로 함께 `wait_for`(하나씩 timeout을 걸면 첫 sink만 취소된다).
 - **업무 pool 분리**: 관측 기록·보존 삭제·브리지는 업무 engine을 쓰지 않는다(작은 전용 engine, 문장·잠금 timeout).
 - **`emit_event` 인자 순서**: `(topic, key, kind, data, dedupe_key, data_ref)` — 5번째는 dedupe다. 실행별 키를 dedupe에 넣으면 첫 이벤트 뒤가 모두 버려진다.
-- **ticket 비밀 분리**: ticket은 브라우저에 보인다 → 관리자 쓰기 경계 비밀에서 파생하지 않는다. 길이·자리표시자·같은 값 거부. 정본 값이 거부되면 옛 이름으로 넘어가지 않는다(fail closed).
+- **ticket 비밀 분리**: ticket은 브라우저에 보인다 → 관리자 쓰기 경계 비밀에서 파생하지 않는다. 길이·자리표시자·같은 값 거부. 정본 값이 유효하지 않으면 실시간 채널을 끈다.
 - **Origin 정규화 일치**: BFF(JS `URL`)와 API(Python `urlsplit`)가 같은 결과를 내야 한다 — 비 ASCII·`//` 없는 형식·역슬래시·경로·`null`·wildcard는 거부.
 - **원장 reset 처리**: reset 뒤 subs를 갈아끼우면 hook이 같은 키로 보고 무시한다 → 클라이언트 `resume(since, ledgerId)`. capabilities `ledger_id`와 hello `ledger_id`가 같아야 한다(시험 있음).
 - **React Doctor `no-fetch-in-effect`**: 시작점 조회는 effect가 아니라 `useQuery`(`retryDelay`).

@@ -1,113 +1,66 @@
 // REST API BFF 프록시 (ADR-24).
 //
-// 브라우저는 same-origin `/api/v1/*`로 요청하고, 이 Route Handler가 서버 사이드에서
-// 백엔드로 프록시하며 인증 코드(`X-API-Key`)를 주입한다. 인증 키는 서버 전용 환경
-// 변수(`BACKEND_API_KEY`, `NEXT_PUBLIC_` 아님)로만 보관해 브라우저 번들·네트워크에
-// 노출되지 않는다. export(top-level navigation) 다운로드도 이 프록시를 거치므로
-// 인증 환경에서 정상 동작한다.
+// 브라우저는 same-origin `/api/v1/*`로 요청하고, 이 Route Handler가 서버에서 백엔드로 프록시한다.
+// 대상 검증·헤더 허용 목록·취소(499)·시간 초과·304·Location 처리는 `@kor-travel/ui/admin-bff`가 맡는다.
+// Concierge가 정하는 것은 아래뿐이다.
+// - 내부 경로 접두 `/api/v1/`(segment 앞에 `api`·`v1`을 붙인다). 브라우저도 같은 경로를 쓰므로 `publicPathPrefix: ""`.
+// - 인증 코드(`X-API-Key`)는 서버 전용 env(`BACKEND_API_KEY`)에서만 붙인다. 브라우저 번들·네트워크에 노출되지 않는다.
+// - 행위자·프록시 비밀(`X-KTC-Actor`·`X-KTC-Admin-Proxy-Secret`)은 백엔드 `resolve_admin_proxy_actor`가 확인한다.
+//   브라우저가 보낸 같은 이름의 헤더는 허용 목록 밖이라 전달되지 않는다.
+// - 브라우저 `X-Request-ID`는 버리고 여기서 새로 발급한다(운영 콘솔 요청 타임라인, T-221).
+import {
+  DEFAULT_BFF_REQUEST_HEADERS,
+  DEFAULT_BFF_RESPONSE_HEADERS,
+  createBffHandler,
+} from "@kor-travel/ui/admin-bff";
 import { type NextRequest } from "next/server";
 
+import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
 import { adminUsernameFromEnv, requestSessionStatus } from "@/lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// 백엔드 origin(서버 사이드 전용). Compose에서는 컨테이너 간 `http://api:8000`.
-const BACKEND_ORIGIN = (process.env.BACKEND_ORIGIN ?? "http://localhost:12601").replace(
-  /\/$/,
-  "",
-);
-// 서버 사이드 전용 인증 코드. 비어 있으면(로컬/E2E 무인증) 헤더를 붙이지 않는다.
-const BACKEND_API_KEY = process.env.BACKEND_API_KEY ?? "";
-const ADMIN_PROXY_SECRET = process.env.KTC_ADMIN_PROXY_SECRET?.trim() ?? "";
+const NO_STORE = { "Cache-Control": "no-store" };
 
-// 프록시가 그대로 전달하면 안 되는 hop-by-hop / 자동 설정 헤더.
-const SKIP_HEADERS = new Set([
-  "host",
-  "connection",
-  "content-length",
-  "transfer-encoding",
-  "keep-alive",
-  "upgrade",
-  "accept-encoding",
-  "x-api-key",
-  "x-ktc-actor",
-  "x-ktc-admin-proxy-secret",
-  // 백엔드는 이 BFF가 보낸 요청 ID를 믿는다(운영 콘솔 요청 타임라인, T-221) — 브라우저 값은 버리고 여기서 발급한다.
-  "x-request-id",
-]);
-
-async function proxy(request: NextRequest, path: string[]): Promise<Response> {
-  const session = await requestSessionStatus(request);
-  if (session === "unavailable") {
-    return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { "Retry-After": "1" } });
-  }
-  if (session !== "valid") {
-    return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
-  }
-  const suffix = path.map(encodeURIComponent).join("/");
-  const target = `${BACKEND_ORIGIN}/api/v1/${suffix}${request.nextUrl.search}`;
-
-  const headers = new Headers();
-  request.headers.forEach((value, key) => {
-    if (!SKIP_HEADERS.has(key.toLowerCase())) {
-      headers.set(key, value);
+const proxy = createBffHandler({
+  // Compose에서는 컨테이너 간 `http://api:8000`.
+  internalBase: () => process.env.BACKEND_ORIGIN ?? "http://localhost:12601",
+  allowPrefixes: ["/api/v1/"],
+  publicPathPrefix: "",
+  // 허용 목록 밖의 브라우저 헤더(`x-api-key`·`x-ktc-actor`·`x-ktc-admin-proxy-secret`·`x-ktc-roles`·`x-request-id`)는 버린다.
+  requestHeaders: DEFAULT_BFF_REQUEST_HEADERS,
+  // 운영 콘솔 Dagster 화면이 원본 UI 링크(`Link: <…>; rel="alternate"`)를 읽는다.
+  responseHeaders: [...DEFAULT_BFF_RESPONSE_HEADERS, "link"],
+  authorize: async (request) => {
+    const status = await requestSessionStatus(request as NextRequest);
+    if (status === "invalid") return Response.json({ error: "AUTH_REQUIRED" }, { status: 401, headers: NO_STORE });
+    if (status !== "valid") {
+      return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "1" } });
     }
-  });
-  if (BACKEND_API_KEY) {
-    headers.set("X-API-Key", BACKEND_API_KEY);
-  }
-  headers.set("X-Request-ID", crypto.randomUUID());
-  if (ADMIN_PROXY_SECRET) {
-    headers.set("X-KTC-Actor", adminUsernameFromEnv());
-    headers.set("X-KTC-Admin-Proxy-Secret", ADMIN_PROXY_SECRET);
-  }
-
-  const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  try {
-    const body = hasBody ? await request.arrayBuffer() : undefined;
-    // 브라우저가 요청을 끊으면(검색 중지·후보 전환 시 react-query abort, 또는 탭 이동)
-    // request.signal이 abort된다. 이를 upstream fetch에 전달해야 백엔드가 불필요한
-    // 작업을 계속하거나 undici 커넥션이 누수되지 않는다. 누락 시 끊긴 요청이 쌓여
-    // 커넥션 풀이 포화되고 이후 검색이 느려지거나 무응답이 된다.
-    const upstream = await fetch(target, {
-      method: request.method,
-      headers,
-      body,
-      redirect: "manual",
-      signal: request.signal,
-      cache: "no-store",
-    });
-
-    const responseHeaders = new Headers();
-    upstream.headers.forEach((value, key) => {
-      if (!SKIP_HEADERS.has(key.toLowerCase())) {
-        responseHeaders.set(key, value);
-      }
-    });
-
-    return new Response(upstream.body, {
-      status: upstream.status,
-      statusText: upstream.statusText,
-      headers: responseHeaders,
-    });
-  } catch (error) {
-    // 클라이언트가 끊은 요청은 정상 취소(499)로 흡수한다 — 응답 대상이 이미 사라졌다.
-    if (
-      request.signal.aborted ||
-      (error as { name?: string } | null)?.name === "AbortError"
-    ) {
-      return new Response(null, { status: 499 });
-    }
-    throw error;
-  }
-}
+    const proxySecret = process.env.KTC_ADMIN_PROXY_SECRET?.trim();
+    return {
+      headers: {
+        // 비어 있으면(로컬/E2E 무인증) 붙이지 않는다.
+        "X-API-Key": process.env.BACKEND_API_KEY || null,
+        "X-KTC-Actor": proxySecret ? adminUsernameFromEnv() : null,
+        "X-KTC-Admin-Proxy-Secret": proxySecret || null,
+        // 세션 역할. 백엔드가 조회 viewer·운영 operator·설정과 삭제 admin으로 가른다(ADR-024).
+        [ADMIN_ROLES_HEADER]: proxySecret ? sessionRolesHeader() : null,
+      },
+    };
+  },
+});
 
 type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function handle(request: NextRequest, context: RouteContext): Promise<Response> {
   const { path } = await context.params;
-  return proxy(request, path ?? []);
+  // 로그인 기록은 로그인·로그아웃 route가 서버에서만 남긴다. 브라우저는 읽기만 한다.
+  if ((path ?? []).join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
+    return Response.json({ error: "FORBIDDEN" }, { status: 403, headers: NO_STORE });
+  }
+  return proxy(request, ["api", "v1", ...(path ?? [])]);
 }
 
 export {

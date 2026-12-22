@@ -25,8 +25,26 @@ from ktc.models import (
     YoutubeVideo,
     utcnow,
 )
-from ktc.services import crawl_run_service
+from ktc.services import crawl_run_service, list_pagination
 from main import app
+
+
+def _cursor_body(cursor: str) -> dict:
+    """서명된 cursor의 payload(`kind`·`fp`·`key`)를 읽는다(검증 없이)."""
+    payload_b64 = cursor.split(".", 1)[0]
+    return json.loads(
+        base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4))
+    )
+
+
+def _resign(cursor: str, mutate) -> str:
+    """서명이 유효한 채로 key만 바꾼 cursor. 서명 뒤의 의미 검증을 시험한다."""
+    body = _cursor_body(cursor)
+    key = body["key"]
+    mutate(key)
+    return list_pagination._codec().encode(
+        kind=body["kind"], fingerprint=body["fp"], key=key
+    )
 
 
 @pytest_asyncio.fixture
@@ -140,13 +158,23 @@ async def test_runs_501_keyset_snapshot_new_count_and_filter_guard(
         await client.get("/api/v1/runs", params={"cursor": non_ascii_cursor})
     ).status_code == 400
     raw_cursor = first_body["next_cursor"]
-    cursor_payload = json.loads(
-        base64.urlsafe_b64decode(raw_cursor + "=" * (-len(raw_cursor) % 4))
+    oversized_watermark = _resign(
+        raw_cursor, lambda key: key.__setitem__("w", 2_147_483_648)
     )
-    cursor_payload["w"] = 2_147_483_648
-    oversized_watermark = base64.urlsafe_b64encode(
-        json.dumps(cursor_payload).encode("utf-8")
-    ).decode("ascii")
+    unsigned = _cursor_body(raw_cursor)
+    unsigned["key"]["k"] = [1]
+    tampered = (
+        base64.urlsafe_b64encode(json.dumps(unsigned).encode("utf-8"))
+        .decode("ascii")
+        .rstrip("=")
+        + "."
+        + raw_cursor.split(".", 1)[1]
+    )
+    assert (
+        await client.get(
+            "/api/v1/runs", params={"job_types": "harvest", "cursor": tampered}
+        )
+    ).status_code == 400
     assert (
         await client.get(
             "/api/v1/runs",
@@ -157,7 +185,7 @@ async def test_runs_501_keyset_snapshot_new_count_and_filter_guard(
         await client.get("/api/v1/runs?newer_than_id=2147483648")
     ).status_code == 422
     assert (
-        await client.get("/api/v1/runs", params={"cursor": "a" * 4097})
+        await client.get("/api/v1/runs", params={"cursor": "a" * 2049})
     ).status_code == 422
     assert (
         await client.get("/api/v1/runs", params={"state": "x" * 33})
@@ -1281,15 +1309,9 @@ async def test_destinations_501_stable_tie_break_and_page_outside_detail(
         "/api/v1/destinations?sort=mention_count&limit=500"
     )
     mention_cursor = mention_page.json()["next_cursor"]
-    mention_payload = json.loads(
-        base64.urlsafe_b64decode(
-            mention_cursor + "=" * (-len(mention_cursor) % 4)
-        )
+    forged_count_cursor = _resign(
+        mention_cursor, lambda key: key["k"].__setitem__(0, 1)
     )
-    mention_payload["k"][0] = 1
-    forged_count_cursor = base64.urlsafe_b64encode(
-        json.dumps(mention_payload, ensure_ascii=False).encode("utf-8")
-    ).decode("ascii")
     assert (
         await client.get(
             "/api/v1/destinations",
@@ -1351,23 +1373,18 @@ async def test_themes_301_flat_envelope_and_mapping_watermark(client, session):
     assert second_body["has_more"] is False
     assert second_body["next_cursor"] is None
 
-    cursor_payload = json.loads(
-        base64.urlsafe_b64decode(
-            body["next_cursor"] + "=" * (-len(body["next_cursor"]) % 4)
-        )
+    zero_count_cursor = _resign(
+        body["next_cursor"], lambda key: key["k"].__setitem__(1, 0)
     )
-    cursor_payload["k"][1] = 0
-    zero_count_cursor = base64.urlsafe_b64encode(
-        json.dumps(cursor_payload, ensure_ascii=False).encode("utf-8")
-    ).decode("ascii")
     assert (
         await client.get("/api/v1/themes", params={"cursor": zero_count_cursor})
     ).status_code == 400
-    cursor_payload["k"][1] = -1
-    cursor_payload["w"] = 0
-    zero_watermark_cursor = base64.urlsafe_b64encode(
-        json.dumps(cursor_payload, ensure_ascii=False).encode("utf-8")
-    ).decode("ascii")
+
+    def zero_watermark(key):
+        key["k"][1] = -1
+        key["w"] = 0
+
+    zero_watermark_cursor = _resign(body["next_cursor"], zero_watermark)
     assert (
         await client.get("/api/v1/themes", params={"cursor": zero_watermark_cursor})
     ).status_code == 400

@@ -32,15 +32,19 @@ test('반복·콘텐츠·강제 다운로드 폼을 변경하고 실제 등록 �
   await expect(page.locator('#harvest-content-filter')).toContainText('숏츠만');
   await page.getByRole('checkbox', { name: '반복 검색 도움말', exact: true }).uncheck(); await expect(page.locator('#harvest-repeat-count')).toHaveCount(0);
 });
+// 공용 SettingsSection의 저장 막대. AI 엔진 구역의 저장 버튼이다.
+const aiSave = (page: Page) => page.locator('[data-slot="settings-section"]', { has: page.getByRole('heading', { name: 'AI 엔진', exact: true }) })
+  .locator('[data-slot="settings-save-bar"]').getByRole('button', { name: '저장' });
 test('설정 키는 빈 password 입력이고 프롬프트 4000자 경계를 표시한다', async ({ page }) => {
   const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/settings' && r.request().method() === 'GET');
   await login(page, '/settings'); expect((await response).status()).toBe(200);
-  const inputs = page.locator('input[id^="settings-"]');
+  // 공용 SecretSettingsForm(write-only password, 저장된 값은 렌더하지 않음).
+  const inputs = page.locator('[data-slot="secret-field"] input');
   await expect(inputs).toHaveCount(9);
   for (const input of await inputs.all()) { await expect(input).toHaveValue(''); await expect(input).toHaveAttribute('type', 'password'); }
   const prompt = page.getByLabel('AI 사전 프롬프트', { exact: true }); await prompt.fill('가'.repeat(4001));
-  await expect(prompt).toHaveAttribute('aria-invalid', 'true'); await expect(page.locator('#settings-save-button')).toBeDisabled();
-  await prompt.fill('가'.repeat(4000)); await expect(prompt).toHaveAttribute('aria-invalid', 'false'); await expect(page.locator('#settings-save-button')).toBeEnabled();
+  await expect(prompt).toHaveAttribute('aria-invalid', 'true'); await expect(aiSave(page)).toBeDisabled();
+  await prompt.fill('가'.repeat(4000)); await expect(prompt).toHaveAttribute('aria-invalid', 'false'); await expect(aiSave(page)).toBeEnabled();
 });
 test('설정 저장 오류는 입력을 보존하고 성공 표시를 만들지 않는다', async ({ page, observations }, info) => {
   fault(info); allowed(observations, '/api/v1/settings', 503); let submitted: Record<string, unknown> | undefined;
@@ -49,13 +53,13 @@ test('설정 저장 오류는 입력을 보존하고 성공 표시를 만들지 
     submitted = r.request().postDataJSON(); await r.fulfill({ status: 503, json: { detail: 'E2E 설정 저장 오류' } });
   });
   await login(page, '/settings'); await page.getByLabel('AI 사전 프롬프트', { exact: true }).fill('E2E 브라우저 한정 프롬프트');
-  await page.locator('#settings-save-button').click(); await expect(page.locator('#main-content').getByText('API 요청 실패(503): E2E 설정 저장 오류', { exact: true })).toBeVisible();
+  await aiSave(page).click(); await expect(page.locator('#main-content').getByText('API 요청 실패(503): E2E 설정 저장 오류', { exact: true })).toBeVisible();
   expect(Object.keys(submitted!).sort()).toEqual(['ai_preprompt', 'gemini_engine_version']);
   await expect(page.getByLabel('AI 사전 프롬프트', { exact: true })).toHaveValue('E2E 브라우저 한정 프롬프트');
   await expect(page.getByText('저장했습니다.', { exact: true })).toHaveCount(0);
 });
 test('설정 키 폐기 확인창을 취소하고 focus를 돌려준다', async ({ page }) => {
-  await login(page, '/settings'); const trigger = page.getByRole('button', { name: '폐기', exact: true }).first();
+  await login(page, '/settings'); const trigger = page.locator('[data-slot="public-api-key-revoke"]').first();
   await expect(trigger).toBeVisible(); await trigger.click(); await expect(page.getByRole('alertdialog')).toBeVisible();
   await page.keyboard.press('Escape'); await expect(page.getByRole('alertdialog')).toHaveCount(0); await expect(trigger).toBeFocused();
 });

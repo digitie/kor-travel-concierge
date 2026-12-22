@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
 
 import pytest
 import pytest_asyncio
@@ -72,6 +74,16 @@ async def local_client(session_factory):
     async with _make_client(session_factory, settings) as ac:
         yield ac
     app.dependency_overrides.clear()
+
+
+def test_public_key_format_and_existing_scope_fingerprints():
+    issued = public_api_key_service.generate_public_api_key()
+    assert re.fullmatch(r"[a-zA-Z0-9]{32}", issued)
+    digest = hashlib.sha256(issued.encode("utf-8")).hexdigest()
+    assert public_api_key_service.hash_public_api_key(f" {issued}\n") == digest
+    for scope in ("read", "admin"):
+        assert public_api_key_service.public_api_key_scope(issued, {digest: scope}) == scope
+    assert public_api_key_service.public_api_key_scope(issued, {}) is None
 
 
 async def test_local_env_bypasses_auth(local_client):
@@ -159,6 +171,7 @@ async def test_admin_proxy_bypasses_public_api_key(session_factory):
             headers={
                 "X-KTC-Actor": "admin",
                 "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
+                "X-KTC-Roles": "admin",
             },
         )
         assert resp.status_code == 200
@@ -189,6 +202,7 @@ async def test_admin_proxy_rejects_missing_or_wrong_secret(session_factory):
             headers={
                 "X-KTC-Actor": "admin",
                 "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
+                "X-KTC-Roles": "admin",
             },
         )
 
@@ -279,6 +293,7 @@ async def test_admin_proxy_rejected_outside_trusted_cidr(session_factory):
             headers={
                 "X-KTC-Actor": "admin",
                 "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
+                "X-KTC-Roles": "admin",
             },
         )
         assert resp.status_code == 403
@@ -562,6 +577,7 @@ async def test_admin_proxy_issues_requested_scope_and_defaults_to_read(session_f
     headers = {
         "X-KTC-Actor": "admin",
         "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
+        "X-KTC-Roles": "admin",
     }
     async with _make_client(session_factory, settings) as ac:
         admin_key = await ac.post(
@@ -606,6 +622,7 @@ async def test_admin_key_create_rolls_back_when_audit_write_fails(
     headers = {
         "X-KTC-Actor": "admin",
         "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
+        "X-KTC-Roles": "admin",
     }
     async with _make_client(session_factory, settings) as ac:
         with pytest.raises(RuntimeError, match="audit unavailable"):

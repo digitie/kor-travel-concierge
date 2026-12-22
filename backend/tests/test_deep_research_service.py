@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 
+import pytest
+from kortravelcommon.opening_hours import decode_hours, today_summary
 from sqlalchemy import select
 
 from ktc.etl import deep_research_service
@@ -20,6 +23,90 @@ from ktc.models import (
     YoutubeVideo,
 )
 from ktc.services import feature_export_service, place_service
+
+
+@pytest.mark.parametrize(
+    ("close", "carry"), [("0200", "02:00"), ("0559", "05:59"), ("0600", None)]
+)
+def test_research_keeps_overnight_period_for_common_business_day(close, carry):
+    hours = {
+        "timezone": "Asia/Seoul",
+        "periods": [
+            {"open": {"day": 5, "time": "2000"}, "close": {"day": 6, "time": close}}
+        ],
+        "special_days": [{"date": "2026-12-25", "is_closed": True}],
+    }
+    result = deep_research_service.parse_deep_research(
+        json.dumps(
+            {"detailed_research_content": "금요일 저녁 산책", "opening_hours": hours}
+        )
+    )
+    assert result.opening_hours == hours
+    schedule = decode_hours(result.opening_hours)
+    saturday = today_summary(
+        schedule, datetime.fromisoformat("2026-12-19T01:00:00+09:00")
+    )
+    assert saturday["status"] == "open"
+    assert saturday["carry_until"] == carry
+    assert (saturday["text"] == "휴무") is (carry is not None)
+    end = datetime.fromisoformat(f"2026-12-19T{close[:2]}:{close[2:]}:00+09:00")
+    assert today_summary(schedule, end)["status"] == "closed"
+
+
+@pytest.mark.parametrize(
+    "hours",
+    [
+        None,
+        "시간 미상",
+        {"periods": [{"open": {"day": 0, "time": "0000"}}]},
+        {"timezone": "Asia/Seoul", "periods": [{"open": {"day": 0}}]},
+        {
+            "timezone": "Asia/Seoul",
+            "periods": [{"open": {"day": 0, "time": "0000"}}],
+            "open_now": True,
+        },
+    ],
+)
+def test_optional_hours_never_replace_research_text(hours):
+    content = "  기존 한국어 조사 본문\n둘째 줄"
+    result = deep_research_service.parse_deep_research(
+        json.dumps({"detailed_research_content": content, "opening_hours": hours})
+    )
+    assert result.detailed_research_content == content
+    assert result.opening_hours is None
+
+
+async def test_default_engine_requests_optional_hours_without_extra_call(monkeypatch):
+    schema = deep_research_service.RESPONSE_JSON_SCHEMA
+    assert schema["required"] == ["detailed_research_content"]
+    props = schema["properties"]["opening_hours"]["properties"]
+    assert {"periods", "special_days", "timezone", "partial"} == props.keys()
+    assert props["periods"]["items"]["required"] == ["open"]
+    assert "close" in props["periods"]["items"]["properties"]
+    assert "periods" in props["special_days"]["items"]["properties"]
+    calls = []
+
+    async def complete(runtime, prompt, *, response_schema):
+        calls.append(runtime.model)
+        assert "opening_hours" in prompt and "special_days" in prompt
+        assert "방문 동선" in prompt and "detailed_research_content" in prompt
+        assert response_schema == schema
+        return '{"detailed_research_content":"조사 본문"}'
+
+    gateway = deep_research_service.llm_client
+    monkeypatch.setattr(gateway, "complete_json", complete)
+    place = TravelPlace(name="골목", latitude=35.18, longitude=129.08)
+    prompt = deep_research_service.build_prompt(
+        place, prompt="방문 동선", max_sources=1
+    )
+    for model in ("gemini-2.0-flash", "deepseek-flash"):
+        raw = await deep_research_service.make_llm(gateway.LlmRuntime(model=model))(
+            prompt
+        )
+        result = deep_research_service.parse_deep_research(raw)
+        assert result.detailed_research_content == "조사 본문"
+        assert result.opening_hours is None
+    assert calls == ["gemini-2.0-flash", "deepseek-flash"]
 
 
 async def _seed_co_matched_ready_candidates(session):
@@ -87,6 +174,10 @@ async def test_deep_research_marks_all_co_matched_candidates_dirty(session):
                 "detailed_research_content": "최신 동선과 방문 팁을 담은 상세 조사",
                 "gemini_enriched_description": "최신 심층 조사 설명",
                 "source_notes": ["테스트 근거"],
+                "opening_hours": {
+                    "timezone": "Asia/Seoul",
+                    "periods": [{"open": {"day": 0, "time": "0000"}}],
+                },
             },
             ensure_ascii=False,
         )
@@ -102,6 +193,11 @@ async def test_deep_research_marks_all_co_matched_candidates_dirty(session):
     assert result["stale_input"] is False
     assert result["applied"] is True
     assert result["changed"] is True
+    assert result["opening_hours"] == {
+        "timezone": "Asia/Seoul",
+        "periods": [{"open": {"day": 0, "time": "0000"}}],
+    }
+    assert place.detailed_research_content == "최신 동선과 방문 팁을 담은 상세 조사"
     dirty_ids = set(
         (
             await session.execute(
@@ -124,6 +220,7 @@ async def test_deep_research_marks_all_co_matched_candidates_dirty(session):
         ).scalars()
     )
     assert len(exports) == 2
+    assert all("opening_hours" not in row.payload_json["place"] for row in exports)
     assert {
         row.payload_json["place"]["gemini_enriched_description"]
         for row in exports
@@ -160,6 +257,10 @@ async def test_deep_research_discards_stale_result_after_human_correction(
                 "detailed_research_content": "사람 보정 전에 생성한 stale 상세 조사",
                 "gemini_enriched_description": "사람 보정을 덮으면 안 되는 AI 설명",
                 "source_notes": [],
+                "opening_hours": {
+                    "timezone": "Asia/Seoul",
+                    "periods": [{"open": {"day": 0, "time": "0000"}}],
+                },
             },
             ensure_ascii=False,
         )
@@ -197,6 +298,7 @@ async def test_deep_research_discards_stale_result_after_human_correction(
         await asyncio.gather(research_task, return_exceptions=True)
 
     assert result["status"] == "stale_input"
+    assert "opening_hours" not in result
     assert result["stale_input"] is True
     assert result["applied"] is False
     assert result["current_state_revision"] == human_revision

@@ -1,5 +1,39 @@
 # 변경 기록
 
+## Unreleased
+
+- Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다. `ktcctl rotate-provider-keys`로 key를 교체한다. 읽을 수 없게 된 키는 `ktcctl clear-provider-key <이름>`으로 지운다.
+- Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.
+- Removed: 옛 APScheduler 실행기(`ktcctl scheduler`, compose `scheduler` 서비스, `scheduler/`)를 지웠다. 작업 실행은 Dagster 하나다.
+- Changed: 호출 로그·재시도·provider 실패 판정·LLM 입장 제한·프로세스 슬롯·감시자·지역 판정·문서 조각 검사를 Common 구현으로 바꿨다. LLM 입장 카운터 표가 `llm_rate_state`로 바뀐다(migration 0039).
+- Changed: 관리 UI 세션·BFF·감사 기록과 VWorld 지도 초기화를 Common `@kor-travel/ui`로 바꿨다. RustFS를 끄면 상태 화면에 "꺼짐"으로 표시한다. 수집 화면의 작업 상태 이름을 작업 화면과 맞췄다.
+
+## 2026-12-14
+
+- Fixed: 개별 아웃바운드 호출의 첫 조회가 실패하면 오류만 표시한다. 재시도가 성공하고 호출이 없을 때 빈 결과를 표시한다.
+- Changed: 로그 원천별 건수와 요청 응답 정보를 표시한다. 첫 페이지로 돌아갈 때 늦게 저장된 기록이 맨 앞에 끼어들지 않으며 좁은 화면의 API 호출 표는 열 이름과 값을 세로로 보여 준다.
+- Fixed: 로그 원천 버튼과 검색창의 클릭 영역을 넓히고, 검색 결과가 줄어도 입력 위치를 유지한다.
+- Changed: 운영 콘솔에서 기간과 수준별로 로그를 검색하고 선택한 요청의 시간순 기록과 상세를 함께 볼 수 있다.
+
+## 2026-12-13
+
+- Fixed: 모바일 Dagster 카탈로그에서 긴 코드 위치 이름이 카드 안에서 줄바꿈된다.
+
+- Added: 운영 개요에서 Concierge의 실행·대기 상태와 최근 실패 알림을 확인할 수 있다. 운영 메뉴를 데스크톱과 모바일에서 같은 순서로 표시한다.
+
+- Fixed: 현재 메뉴에 마우스를 올려도 글자가 보이도록 수정했다. 수집 대상 이름은 한 줄로 표시하고 설정 글자 수와 지도 마커의 대비를 개선했다. Odroid의 미지원 PSI는 수집 누락에서 제외한다.
+
+- Added: 운영 콘솔 자원 화면에서 호스트·컨테이너·Dagster 대기열·DB 상태와 지표 수집 누락을 구분해 볼 수 있다.
+- Changed: 기존 /dagster 즐겨찾기는 운영 콘솔의 Dagster 화면으로 이동한다.
+
+- Fixed: 실패 집계와 전송 결과가 동시에 갱신될 때 이벤트의 상태가 과거 값으로 돌아가는 문제와 모바일 메뉴를 닫자마자 화면을 넓히면 본문을 사용할 수 없던 문제를 수정했다.
+
+- Added: 운영 콘솔에서 Dagster 실패를 원인별로 조회하고 설정된 Telegram 그룹으로 경보를 보낸다.
+
+- Added: 관리자 운영 콘솔에 로그·호출·요청 타임라인과 Concierge Dagster 조회를 추가했다. `/ops/x/jobs`에서 작업 큐를 확인할 수 있다.
+- Fixed: 운영 WebSocket 연결과 마지막 커서부터 재연결을 지원한다. WebSocket 연결이 불가능하면 운영 이벤트 조회로 전환한다.
+- Security: 운영 API·MCP·Dagster를 제한된 DB 역할로 실행한다. 운영 콘솔 보존 삭제에는 별도 정비 역할을 쓴다.
+
 ## 2026-12-12
 
 - Changed: Dagster code server 이미지가 `kortravelcommon.heartbeat` 래퍼 안에서 돌고, Docker HEALTHCHECK은 heartbeat 파일 신선도만 본다(점검마다 Python+grpc를 띄우지 않음). `kor-travel-common` 핀은 main이 이미 올린 py-v0.1.0.dev8 `060ee84`(dev7의 앞 컨테이너 실행·앞 부팅 파일로 escalation하지 않는 heartbeat 수정 포함)를 그대로 쓴다.

@@ -1,6 +1,6 @@
 """Gemini로 8자리 category 코드를 고르는 선택기 (T-070).
 
-복사한 `python-krtour-map` 카테고리 카탈로그(`category_catalog`)를 Gemini에 보여주고,
+Common 장소 분류(`category_catalog`)를 Gemini에 보여주고,
 장소명·카테고리 label·설명·주소를 근거로 가장 적절한 8자리 코드 하나를 고르게 한다.
 선택 결과는 카탈로그에 존재하는 코드로 검증하며, 분류 미지정(`00000000`)이나 알 수
 없는 코드는 "제안 없음"(None)으로 취급한다.

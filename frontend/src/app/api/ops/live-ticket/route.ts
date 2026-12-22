@@ -6,9 +6,11 @@
 import { issueOpsTicket } from "@kor-travel/ui/ops-ticket";
 import { type NextRequest } from "next/server";
 
+import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
 import { adminUsernameFromEnv, requestHasSameOrigin, requestSessionStatus } from "@/lib/auth";
 import {
   OPS_LIVE_AUDIENCE,
+  OPS_LIVE_PATH,
   OPS_LIVE_SCOPES,
   TicketRateLimiter,
   normalizeOrigin,
@@ -30,8 +32,8 @@ function problem(status: number, code: string) {
 
 export async function POST(request: NextRequest): Promise<Response> {
   const session = await requestSessionStatus(request);
-  if (session === "unavailable") return problem(503, "AUTH_UNAVAILABLE");
-  if (session !== "valid") return problem(401, "AUTH_REQUIRED");
+  if (session === "invalid") return problem(401, "AUTH_REQUIRED");
+  if (session !== "valid") return problem(503, "AUTH_UNAVAILABLE");
   if (!requestHasSameOrigin(request)) return problem(403, "INVALID_ORIGIN");
 
   const secret = readTicketSecret();
@@ -43,14 +45,37 @@ export async function POST(request: NextRequest): Promise<Response> {
   // 관리자 화면의 fetch는 늘 보낸다(설계 §5.2-1). 없으면(비 브라우저) 거절한다.
   if (request.headers.get("sec-fetch-site") !== "same-origin") return problem(403, "ORIGIN_DENIED");
 
-  const subject = await opaqueSubject(adminUsernameFromEnv());
+  const actor = adminUsernameFromEnv();
+  const subject = await opaqueSubject(actor);
   if (!limiter.allow(subject)) return problem(429, "RATE_LIMITED");
+
+  // 세션에서 확인한 주체로 API에 조회한다. 클라이언트가 지정한 역할은 전달하지 않는다.
+  const proxySecret = process.env.KTC_ADMIN_PROXY_SECRET?.trim();
+  if (!proxySecret) return problem(503, "LIVE_UNAVAILABLE");
+  const headers = new Headers({
+    "X-KTC-Actor": actor, "X-KTC-Admin-Proxy-Secret": proxySecret, [ADMIN_ROLES_HEADER]: sessionRolesHeader(),
+  });
+  if (process.env.BACKEND_API_KEY) headers.set("X-API-Key", process.env.BACKEND_API_KEY);
+  let scopes: string[];
+  try {
+    const backend = (process.env.BACKEND_ORIGIN ?? "http://localhost:12601").replace(/\/$/, "");
+    const response = await fetch(backend + OPS_LIVE_PATH + "/session", {
+      headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+    });
+    if (response.status === 403) return problem(403, "SCOPE_DENIED");
+    if (!response.ok) return problem(503, "LIVE_UNAVAILABLE");
+    const granted: unknown = (await response.json()).scopes;
+    if (!Array.isArray(granted) || !granted.includes("ops:read")) return problem(403, "SCOPE_DENIED");
+    scopes = OPS_LIVE_SCOPES.filter(scope => granted.includes(scope));
+  } catch {
+    return problem(503, "LIVE_UNAVAILABLE");
+  }
 
   const ticket = await issueOpsTicket({
     key: secret,
     aud: OPS_LIVE_AUDIENCE,
     sub: subject,
-    scopes: OPS_LIVE_SCOPES,
+    scopes,
     origin,
   });
   return Response.json({ data: { ticket } }, { headers: NO_STORE });

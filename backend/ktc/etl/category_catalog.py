@@ -1,22 +1,11 @@
-"""`python-krtour-map` 8자리 category 코드표 사본 로더 (T-070).
-
-`python-krtour-map`의 `krtour.map.category`(8자리 `AABBCCDD` 코드)를 복사한
-`app/data/place_category_codes.json`을 읽어, feature export의
-`category_code_suggestion` 선택에 쓰는 조회/프롬프트 helper를 제공한다.
-
-런타임에 `python-krtour-map`을 참조하면 provider↔consumer 순환참조가 되므로
-코드표를 복사해 끊는다(2026-06-11 결정). 카테고리는 거의 바뀌지 않아 복사본 drift는
-수용 가능하다고 판단한다. `python-krtour-map` 카테고리가 바뀌면 JSON을 재동기화한다.
-`feature_id` 생성은 여전히 `python-krtour-map` 책임이다.
-"""
+"""Common 장소 분류를 Concierge 검수·추천·내보내기 계약으로 변환한다."""
 
 from __future__ import annotations
 
-import functools
-import json
 import re
-from pathlib import Path
 from typing import Any
+
+from kortravelcommon.feature import category
 
 # 분류 미지정 루트 코드. 선택 결과가 이 코드면 "제안 없음"(None)으로 취급한다.
 UNCLASSIFIED_CODE = "00000000"
@@ -24,33 +13,35 @@ UNCLASSIFIED_CODE = "00000000"
 UNKNOWN_CATEGORY_CODE = "0"
 UNKNOWN_CATEGORY_LABEL = "unknown"
 
-_DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "place_category_codes.json"
 
-
-@functools.lru_cache(maxsize=1)
-def _document() -> dict[str, Any]:
-    with _DATA_PATH.open(encoding="utf-8") as f:
-        return json.load(f)
-
-
-@functools.lru_cache(maxsize=1)
-def _by_code() -> dict[str, dict[str, Any]]:
-    return {row["code"]: row for row in _document()["categories"]}
+def _row(item: category.PlaceCategory) -> dict[str, Any]:
+    """기존 문자열 경로와 필드만 공개한다. 수정 가능한 결과를 호출 사이에 공유하지 않는다."""
+    return {
+        "code": item.code,
+        "label": item.label,
+        "path": " > ".join(item.path),
+        "tier1_name": item.tier1_name,
+        "tier2_name": item.tier2_name,
+        "tier3_name": item.tier3_name,
+        "tier4_name": item.tier4_name,
+        "depth": item.depth,
+        "is_active": item.is_active,
+    }
 
 
 def iter_categories() -> list[dict[str, Any]]:
-    """전체 카테고리 행을 반환한다."""
-    return list(_document()["categories"])
+    """과거 저장 코드 표시를 위해 비활성 행도 포함한다."""
+    return [_row(item) for item in category.iter_categories(active_only=False)]
 
 
 def synced_on() -> str:
-    """`python-krtour-map`에서 복사한 기준 동기화 시각."""
-    return str(_document().get("_krtour_map_synced_on", ""))
+    """Common 코드표 기준일."""
+    return category.PLACE_CATEGORY_SYNCED_ON
 
 
 def is_known_code(code: str | None) -> bool:
     """8자리 코드가 카탈로그에 존재하는지 확인한다."""
-    return bool(code) and (code == UNKNOWN_CATEGORY_CODE or code in _by_code())
+    return bool(code) and (code == UNKNOWN_CATEGORY_CODE or code in category.PLACE_CATEGORY_BY_CODE)
 
 
 def normalize_code(code: str | None) -> str | None:
@@ -78,8 +69,8 @@ def label_for(code: str | None) -> str | None:
         return None
     if code == UNKNOWN_CATEGORY_CODE:
         return UNKNOWN_CATEGORY_LABEL
-    row = _by_code().get(code)
-    return row["label"] if row else None
+    item = category.PLACE_CATEGORY_BY_CODE.get(code)
+    return item.label if item else None
 
 
 def label_for_or_unknown(code: str | None) -> str:
@@ -90,9 +81,9 @@ def label_for_or_unknown(code: str | None) -> str:
 def selectable_categories() -> list[dict[str, Any]]:
     """제안 후보가 될 수 있는 활성·분류 코드(루트 `00000000` 제외)."""
     return [
-        row
-        for row in _document()["categories"]
-        if row.get("is_active", True) and row["code"] != UNCLASSIFIED_CODE
+        _row(item)
+        for item in category.iter_categories(active_only=True)
+        if item.code != UNCLASSIFIED_CODE
     ]
 
 

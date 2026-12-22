@@ -4,8 +4,17 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
+from kortravelcommon.prometheus_http import (
+    gauge_refresh_loop,
+    initialize_closed_labels,
+    metric_method,
+    metric_route,
+)
+from kortravelcommon.secrets import SECRET_DECRYPT_FAILED, SECRET_KEY_MISSING
 from prometheus_client import (
     GC_COLLECTOR,
     PLATFORM_COLLECTOR,
@@ -17,9 +26,8 @@ from prometheus_client import (
     ProcessCollector,
 )
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktc.models import CrawlRun, RunState
+from ktc.models import CrawlRun, RunState, SystemSetting
 
 # prometheus_client의 기본 수집기(process/platform/gc)는 접두어가 없어 kor-travel
 # 계열의 서비스별 네임스페이스 규약(concierge=ktc_, docker-manager=ktdm_)을 벗어난다.
@@ -62,9 +70,22 @@ GEOCODE_PROVIDER_ERRORS = Counter(
     "지오코딩 보조 provider(Kakao·NCP) 호출 실패 수 — 파이프라인은 빈 후보로 계속한다",
     ("provider", "kind"),
 )
+SECRET_CODES = (SECRET_KEY_MISSING, SECRET_DECRYPT_FAILED)
+SECRET_UNREADABLE = Gauge(
+    "ktc_secret_unreadable",
+    "저장한 공급자 키 중 해당 오류로 읽지 못하는 값이 있으면 1",
+    ("code",),
+)
+initialize_closed_labels(SECRET_UNREADABLE, SECRET_CODES)
+
 RUN_METRICS_REFRESH_SUCCESS = Gauge(
     "ktc_crawl_run_metrics_refresh_success",
     "작업 DB 지표의 마지막 갱신 성공 여부(1=성공, 0=실패)",
+)
+
+RUN_METRICS_LAST_SUCCESS = Gauge(
+    "ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds",
+    "작업 DB 지표를 마지막으로 갱신한 시각(Unix 초)",
 )
 
 _LABEL_RE = re.compile(r"[^A-Za-z0-9_.:/{}-]+")
@@ -78,21 +99,14 @@ def label_value(value: Any, *, max_length: int = 120) -> str:
 
 def request_path(request: Any) -> str:
     """FastAPI route template을 쓰고, 매칭되지 않은 요청은 한 시계열로 묶는다."""
-    route = request.scope.get("route")
-    route_path = getattr(route, "path", None)
-    if route_path:
-        return label_value(route_path)
-    # route가 없는 404·OPTIONS 요청에 원시 path를 넣으면 nonce/임의 ID마다
-    # Prometheus 시계열이 생긴다. 유효한 route는 FastAPI가 template을 채우므로
-    # 미매칭 요청은 의도적으로 고정 label만 사용한다.
-    return "/unmatched"
+    return label_value(metric_route(request.scope, unmatched="/unmatched"))
 
 
 def record_http_request(
     *, method: str, path: str, status_code: int, duration_seconds: float
 ) -> None:
     """HTTP 지표를 기록한다. 원시 URL, query, job ID는 label로 저장하지 않는다."""
-    normalized_method = label_value(method.upper(), max_length=16)
+    normalized_method = metric_method(method)
     normalized_path = label_value(path)
     HTTP_REQUESTS.labels(
         normalized_method, normalized_path, str(int(status_code))
@@ -128,22 +142,44 @@ def classify_error(error: str | None) -> str:
     return "unknown"
 
 
-async def refresh_run_metrics(session: AsyncSession) -> None:
-    """현재 DB 작업 상태와 실패 원인 집계를 gauge에 반영한다."""
-    state_rows = (
-        await session.execute(
-            select(CrawlRun.job_type, CrawlRun.state, func.count()).group_by(
-                CrawlRun.job_type, CrawlRun.state
+_Counts = dict[tuple[str, str], int]
+_Snapshot = tuple[_Counts, _Counts, set[str]]
+
+
+async def _load_run_metrics() -> _Snapshot:
+    """수집 요청은 DB를 열지 않는다. 세션을 반환한 뒤 완전한 집계만 게시한다."""
+    from ktc.core.database import async_session_factory
+    from ktc.services import settings_service
+
+    async with async_session_factory() as session:
+        state_rows = (
+            await session.execute(
+                select(CrawlRun.job_type, CrawlRun.state, func.count()).group_by(
+                    CrawlRun.job_type, CrawlRun.state
+                )
+            )
+        ).all()
+        failed_rows = (
+            await session.execute(
+                select(CrawlRun.job_type, CrawlRun.last_error).where(
+                    CrawlRun.state == RunState.FAILED
+                )
+            )
+        ).all()
+
+        # 설정 화면과 같은 판정만 공유한다. 이름·값·힌트는 스냅샷에 넣지 않는다.
+        rows = await session.scalars(
+            select(SystemSetting).where(
+                SystemSetting.key.in_(tuple(settings_service.SECRET_ENV_ATTRS)),
+                SystemSetting.value != "",
             )
         )
-    ).all()
-    failed_rows = (
-        await session.execute(
-            select(CrawlRun.job_type, CrawlRun.last_error).where(
-                CrawlRun.state == RunState.FAILED
-            )
-        )
-    ).all()
+        cipher = settings_service.credential_cipher()
+        unreadable = {
+            error
+            for row in rows
+            if (error := settings_service.secret_status(row, "", cipher).error) is not None
+        }
 
     state_counts: dict[tuple[str, str], int] = defaultdict(int)
     for job_type, state, count in state_rows:
@@ -153,6 +189,13 @@ async def refresh_run_metrics(session: AsyncSession) -> None:
     for job_type, last_error in failed_rows:
         error_counts[(label_value(job_type), classify_error(last_error))] += 1
 
+    return state_counts, error_counts, unreadable
+
+
+def _publish_run_metrics(snapshot: _Snapshot) -> None:
+    state_counts, error_counts, unreadable = snapshot
+    for code in SECRET_CODES:
+        SECRET_UNREADABLE.labels(code).set(int(code in unreadable))
     RUNS_BY_STATE.clear()
     for (job_type, state), count in state_counts.items():
         RUNS_BY_STATE.labels(job_type, state).set(count)
@@ -160,9 +203,27 @@ async def refresh_run_metrics(session: AsyncSession) -> None:
     RUN_ERRORS_BY_KIND.clear()
     for (job_type, kind), count in error_counts.items():
         RUN_ERRORS_BY_KIND.labels(job_type, kind).set(count)
+    RUN_METRICS_LAST_SUCCESS.set_to_current_time()
     RUN_METRICS_REFRESH_SUCCESS.set(1)
 
 
 def mark_run_metrics_refresh_failed() -> None:
     """DB 집계가 실패했음을 stale gauge와 구분할 상태 지표에 남긴다."""
     RUN_METRICS_REFRESH_SUCCESS.set(0)
+
+
+@asynccontextmanager
+async def run_metrics_lifespan(*, enabled: bool) -> AsyncIterator[None]:
+    """수집 요청과 별개로 한 세션씩 열어 마지막 정상 집계를 유지한다."""
+    if not enabled:
+        yield
+        return
+
+    async with gauge_refresh_loop(
+        _load_run_metrics,
+        _publish_run_metrics,
+        interval_seconds=30,
+        timeout_seconds=10,
+        on_failure=mark_run_metrics_refresh_failed,
+    ):
+        yield

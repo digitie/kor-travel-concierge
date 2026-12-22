@@ -36,9 +36,13 @@ const ADMIN_ROUTES: readonly { path: string; nested?: boolean; title: string; vi
   { path: "/review", nested: true, title: "검수 후보 상세" },
   { path: "/place", nested: true, title: "장소 상세" },
   { path: "/settings", title: "설정" },
-  { path: "/status", title: "상태" },
-  { path: "/dagster", title: "Dagster 운영" },
-  { path: "/api-test", title: "API 테스트" },
+  { path: "/status", title: "시스템 상태" },
+  { path: "/settings/audit", title: "로그인·관리자 감사" },
+  { path: "/settings/credentials", title: "비밀번호·키" },
+  { path: "/ops", title: "운영 콘솔" },
+  { path: "/ops/resources", title: "운영 자원" },
+  { path: "/ops/x/jobs", title: "수집 작업 큐" },
+  { path: "/api-test", title: "API 점검" },
 ];
 
 export function adminRouteLayout(pathname: string): AdminRouteLayout {

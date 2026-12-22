@@ -1,9 +1,9 @@
 import { connection } from "next/server";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+import { VWorldKeyProvider } from "@kor-travel/ui/map-engine";
 
 import { AppShell } from "@/components/AppShell";
 import { OpsLiveProvider } from "@/components/OpsLive";
-import { VWorldKeyProvider } from "@/components/VWorldKeyProvider";
 import { readOpsLiveUrl, readTicketSecret } from "@/lib/ops-live";
 import { readVWorldBrowserKey } from "@/lib/vworld-browser-key";
 
@@ -20,9 +20,12 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const liveUrl = readTicketSecret() ? readOpsLiveUrl() : null;
   return (
     <VWorldKeyProvider value={key}>
-      <OpsLiveProvider liveUrl={liveUrl}>
-        <AppShell>{children}</AppShell>
-      </OpsLiveProvider>
+      {/* 실시간 배지가 셸의 초기 HTML을 연결하기 전에 먼저 갱신되지 않도록 같은 경계에 둔다. */}
+      <Suspense fallback={<p role="status">메뉴를 불러오는 중입니다.</p>}>
+        <OpsLiveProvider liveUrl={liveUrl}>
+          <AppShell>{children}</AppShell>
+        </OpsLiveProvider>
+      </Suspense>
     </VWorldKeyProvider>
   );
 }

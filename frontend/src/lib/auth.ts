@@ -1,551 +1,154 @@
-import type { NextRequest } from "next/server";
+// 관리 UI 서버 세션 설정(서버 전용). 세션 쿠키·로그인 실패 제한·Origin·신뢰 IP 판정은
+// `@kor-travel/ui`의 서버 전용 subpath가 맡고, 여기에는 Concierge가 정하는 값만 둔다
+// (common `docs/architecture/admin-server-session.md` 이관 노트 — Concierge 항목).
+//
+// - audience `kor-travel-concierge-ui`, payload `v` 2, 쿠키 `ktc_ui_session`(이관 전 발급 쿠키도 그대로 검증된다).
+// - 서명 비밀은 `KTC_UI_SESSION_SECRET` 자체를 먼저 확인한 뒤 `${비밀}:${nonce}`를 쓴다(합친 값만 보면 미설정을
+//   잡지 못한다). nonce·폐기 표식은 파일 저장소(`auth-session-store.ts`)가 정본이다.
+// - 클라이언트 IP는 `KTC_UI_TRUST_FORWARDED_IPS`(참·거짓 또는 단 수)만큼 XFF 오른쪽에서 고른다.
+import {
+  constantTimeEqual,
+  createAdminSession,
+  isStrongSessionSecret,
+  type AdminSession,
+  type SessionRevocationStore,
+  type SessionVerification,
+} from "@kor-travel/ui/admin-session";
+import { createLoginGuard, createMemoryLoginRateLimitStore, hashLoginBucket } from "@kor-travel/ui/admin-login-limit";
+import { createPasswordRotation } from "@kor-travel/ui/admin-password-rotation";
+import {
+  isSameOriginRequest,
+  parseOriginList,
+  parseTrustedProxyHops,
+  trustedClientIp,
+  type RequestHeadersLike,
+} from "@kor-travel/ui/admin-request";
+import { createLoginPathSanitizer } from "@kor-travel/ui/navigation";
 
 import { revokeSession, sessionIsRevoked, sessionSigningSecret } from "./auth-session-store";
 
 export const SESSION_COOKIE_NAME = "ktc_ui_session";
-export const SESSION_TTL_SECONDS = 8 * 60 * 60;
+export const SESSION_AUDIENCE = "kor-travel-concierge-ui";
+export const SESSION_VERSION = 2;
 
 const ADMIN_USERNAME_ENV = "KTC_ADMIN_USERNAME";
 const ADMIN_PASSWORD_HASH_ENV = "KTC_ADMIN_PASSWORD_HASH";
 const SESSION_SECRET_ENV = "KTC_UI_SESSION_SECRET";
-const PASSWORD_HASH_ALGORITHM = "pbkdf2_sha256";
-const PASSWORD_HASH_ITERATIONS = 310_000;
-const SESSION_ALGORITHM = "HMAC";
-const SESSION_AUDIENCE = "kor-travel-concierge-ui";
-const SESSION_VERSION = 2;
-const SESSION_ID_BYTES = 32;
-const SESSION_SECRET_MIN_LENGTH = 32;
-const SESSION_CLOCK_SKEW_SECONDS = 60;
-const LOGIN_FAILURE_LIMIT = 5;
-const LOGIN_FAILURE_WINDOW_SECONDS = 10 * 60;
-const MAX_COOKIE_VALUE_LENGTH = 2048;
-const BASE64URL_RE = /^[0-9A-Za-z_-]+$/;
 const TRUST_FORWARDED_IPS_ENV = "KTC_UI_TRUST_FORWARDED_IPS";
-// TLS 종단 리버스 프록시(HAProxy 등)가 X-Forwarded-Proto를 주입하지 않아 requestOrigin이
-// http로 재구성되는 환경에서도 same-origin 검사가 https 공개 도메인을 허용하도록, 신뢰할
-// 브라우저 origin을 쉼표로 명시한다(예: https://concierge.example.org). 비우면 헤더 기반
-// 재구성에만 의존한다(기존 동작).
+// TLS 종단 리버스 프록시가 X-Forwarded-Proto를 넣지 않아 요청 origin이 http로 재구성되는 환경에서도
+// https 공개 도메인을 허용하도록 신뢰할 브라우저 origin을 쉼표로 둔다(예: https://concierge.example.org).
 const PUBLIC_ORIGINS_ENV = "KTC_UI_PUBLIC_ORIGINS";
 
 type Env = Record<string, string | undefined>;
-type HeaderReader = { get(name: string): string | null };
-type RequestLike = { headers: HeaderReader; nextUrl?: { host: string; protocol: string } };
 
 export type LoginVerification = "ok" | "invalid" | "misconfigured";
-export type LoginRateLimitResult =
-  | { allowed: true }
-  | { allowed: false; retryAfterSeconds: number };
-
-type SessionPayload = {
-  aud: string;
-  exp: number;
-  fp: string;
-  iat: number;
-  sid: string;
-  sub: string;
-  v: number;
-};
-
-type LoginFailureBucket = {
-  count: number;
-  resetAt: number;
-};
-
-const loginFailures = new Map<string, LoginFailureBucket>();
+export type SessionStatus = SessionVerification["status"];
 
 export function adminUsernameFromEnv(env: Env = process.env): string {
   return (env[ADMIN_USERNAME_ENV] ?? "admin").trim() || "admin";
+}
+
+export function adminPasswordRotation(env: Env = process.env) {
+  return createPasswordRotation({
+    path: env.KTC_UI_PASSWORD_DB,
+    actor: adminUsernameFromEnv(env),
+    bootstrapHash: env[ADMIN_PASSWORD_HASH_ENV]?.trim(),
+  });
 }
 
 export async function verifyAdminLogin(
   input: { username: string; password: string },
   env: Env = process.env,
 ): Promise<LoginVerification> {
-  const expectedUsername = adminUsernameFromEnv(env);
   const passwordHash = env[ADMIN_PASSWORD_HASH_ENV]?.trim();
-  const sessionSecret = env[SESSION_SECRET_ENV]?.trim();
-  if (!passwordHash || !sessionSecretIsStrong(sessionSecret)) {
+  if ((!passwordHash && env.KTC_UI_PASSWORD_DB === undefined) || !isStrongSessionSecret(env[SESSION_SECRET_ENV]?.trim())) {
     return "misconfigured";
   }
-  // 사용자명이 불일치하더라도 PBKDF2 검증을 항상 수행한다. 불일치 시 즉시 반환하면
-  // 응답 시간이 사용자명 일치 여부에 의존해 username 열거 타이밍 사이드채널이 된다.
-  const usernameOk = constantTimeEqual(input.username.trim(), expectedUsername);
-  const passwordOk = await verifyPassword(input.password, passwordHash);
-  return usernameOk && passwordOk ? "ok" : "invalid";
-}
-
-export async function hashAdminPasswordForEnv(
-  password: string,
-  salt: Uint8Array = randomBytes(16),
-  iterations = PASSWORD_HASH_ITERATIONS,
-): Promise<string> {
-  const hash = await pbkdf2(password, salt, iterations);
-  return [
-    PASSWORD_HASH_ALGORITHM,
-    String(iterations),
-    base64UrlEncode(salt),
-    base64UrlEncode(hash),
-  ].join("$");
-}
-
-export async function createSessionCookieValue(
-  source: HeaderReader | RequestLike | null = null,
-  env: Env = process.env,
-  nowMs = Date.now(),
-): Promise<string> {
-  const secret = env[SESSION_SECRET_ENV]?.trim();
-  if (!sessionSecretIsStrong(secret)) {
-    throw new Error("KTC_UI_SESSION_SECRET is not configured or is too short");
+  // 사용자명이 달라도 PBKDF2 검증을 항상 수행한다. 즉시 반환하면 응답 시간이 사용자명 일치 여부를 드러낸다.
+  const usernameOk = constantTimeEqual(input.username.trim(), adminUsernameFromEnv(env));
+  try {
+    const passwordOk = await adminPasswordRotation(env).verify(input.password);
+    return usernameOk && passwordOk ? "ok" : "invalid";
+  } catch {
+    return "misconfigured";
   }
-  const signingSecret = await sessionSigningSecret(env);
-  const issuedAt = Math.floor(nowMs / 1000);
-  const payload: SessionPayload = {
-    aud: SESSION_AUDIENCE,
-    exp: issuedAt + SESSION_TTL_SECONDS,
-    fp: await sessionFingerprint(source, signingSecret),
-    iat: issuedAt,
-    sid: base64UrlEncode(randomBytes(SESSION_ID_BYTES)),
-    sub: adminUsernameFromEnv(env),
-    v: SESSION_VERSION,
-  };
-  const payloadPart = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
-  const signature = await signSession(payloadPart, signingSecret);
-  return `${payloadPart}.${signature}`;
 }
 
-export type SessionStatus = "valid" | "invalid" | "unavailable";
+/** 파일 폐기 표식을 공용 `SessionRevocationStore` 계약으로 감싼다. 예외는 세션 판정 `unavailable`이 된다. */
+function fileRevocationStore(env: Env, now: () => number): SessionRevocationStore {
+  return {
+    isRevoked: (ref) => sessionIsRevoked(env, ref.sid, ref.exp),
+    revoke: (ref) => revokeSession(env, ref.sid, ref.exp, Math.floor(now() / 1000)),
+  };
+}
 
-async function sessionStatus(
-  value: string | undefined,
-  env: Env,
-  nowMs: number,
-  source: HeaderReader | RequestLike | null,
+/** 시험에서 env·시각을 바꿔 만들 수 있게 공장 함수로 둔다. 운영 코드는 `adminSession`을 쓴다. */
+export function createConciergeSession(env: Env = process.env, now: () => number = Date.now): AdminSession {
+  return createAdminSession({
+    audience: SESSION_AUDIENCE,
+    cookieName: SESSION_COOKIE_NAME,
+    version: SESSION_VERSION,
+    secret: async () => {
+      const secret = env[SESSION_SECRET_ENV]?.trim();
+      if (!isStrongSessionSecret(secret)) return undefined;
+      return sessionSigningSecret(env);
+    },
+    expectedSubject: () => adminUsernameFromEnv(env),
+    // 기존 동작과 같이 앞단 프록시의 X-Forwarded-Proto·Host를 믿는다(Secure 판정·Origin 재구성).
+    https: { trustForwardedHeaders: true },
+    revocations: fileRevocationStore(env, now),
+    now,
+  });
+}
+
+export const adminSession = createConciergeSession();
+
+type CookieRequest = RequestHeadersLike & {
+  method?: string;
+  cookies?: { get(name: string): { value: string } | undefined };
+};
+
+/**
+ * 요청 세션 상태. 쿠키가 없으면 상태 저장소를 건드리지 않고 `invalid`(로그인 이동)로 끝낸다.
+ * `misconfigured`·`unavailable`은 보호 자원을 열지 않고 503으로 응답한다.
+ */
+export async function requestSessionStatus(
+  request: CookieRequest,
+  session: AdminSession = adminSession,
 ): Promise<SessionStatus> {
-  const secret = env[SESSION_SECRET_ENV]?.trim();
-  if (!value || !sessionSecretIsStrong(secret)) return "invalid";
-  try {
-    const signingSecret = await sessionSigningSecret(env);
-    const payload = await decodeSignedSession(value, signingSecret);
-    if (payload === null) return "invalid";
-    return await validateSessionPayload(payload, {
-      env, nowSeconds: Math.floor(nowMs / 1000), secret: signingSecret, source,
-    }) ? "valid" : "invalid";
-  } catch {
-    // I/O 장애·포화를 잘못된 cookie와 구분한다. 둘 다 보호 데이터는 허용하지 않는다.
-    return "unavailable";
-  }
+  if (!session.readCookie(request)) return "invalid";
+  return (await session.verifyRequest(request)).status;
 }
 
-export async function verifySessionCookieValue(
-  value: string | undefined,
-  env: Env = process.env,
-  nowMs = Date.now(),
-  source: HeaderReader | RequestLike | null = null,
-): Promise<boolean> {
-  return await sessionStatus(value, env, nowMs, source) === "valid";
+export function requestHasSameOrigin(request: RequestHeadersLike, env: Env = process.env): boolean {
+  // Origin이 없으면 거절한다(kor-travel-docker-manager require_frontend_origin과 같다).
+  return isSameOriginRequest(request, {
+    publicOrigins: parseOriginList(env[PUBLIC_ORIGINS_ENV]),
+    trustForwardedHeaders: true,
+  });
 }
 
-export function requestSessionStatus(request: NextRequest, env: Env = process.env): Promise<SessionStatus> {
-  return sessionStatus(request.cookies.get(SESSION_COOKIE_NAME)?.value, env, Date.now(), request);
+export function trustedProxyHops(env: Env = process.env): number {
+  return parseTrustedProxyHops(env[TRUST_FORWARDED_IPS_ENV]);
 }
 
-export async function revokeSessionCookieValue(
-  value: string | undefined,
-  env: Env = process.env,
-  nowMs = Date.now(),
-): Promise<void> {
-  const secret = env[SESSION_SECRET_ENV]?.trim();
-  if (!value || !sessionSecretIsStrong(secret)) {
-    return;
-  }
-  const payload = await decodeSignedSession(value, await sessionSigningSecret(env));
-  const nowSeconds = Math.floor(nowMs / 1000);
-  if (payload !== null && payload.exp > nowSeconds && payload.exp <= nowSeconds + SESSION_TTL_SECONDS + SESSION_CLOCK_SKEW_SECONDS) {
-    await revokeSession(env, payload.sid, payload.exp, nowSeconds);
-  }
+export function clientIpForSecurity(request: RequestHeadersLike, env: Env = process.env): string | null {
+  return trustedClientIp(request, { trustedProxyHops: trustedProxyHops(env) });
 }
 
-export async function requestHasValidSession(
-  request: NextRequest,
-  env: Env = process.env,
-): Promise<boolean> {
-  return verifySessionCookieValue(
-    request.cookies.get(SESSION_COOKIE_NAME)?.value,
-    env,
-    Date.now(),
-    request,
-  );
+/**
+ * 로그인 실패 버킷. 신뢰 IP가 있으면 IP+계정, 없으면 계정 단위로만 묶인다. 운영에서는 리버스 프록시
+ * 단 수를 `KTC_UI_TRUST_FORWARDED_IPS`로 지정해 클라이언트별 제한을 켠다.
+ */
+export function loginBucket(request: RequestHeadersLike, username: string, env: Env = process.env): Promise<string> {
+  const ip = (clientIpForSecurity(request, env) ?? "local").slice(0, 128);
+  const who = username.trim().toLowerCase().slice(0, 64);
+  return hashLoginBucket(`ip:${ip}|user:${who}`);
 }
 
-export function sessionCookieOptions(request: RequestLike | null = null) {
-  return {
-    httpOnly: true,
-    sameSite: "strict" as const,
-    secure: isHttpsRequest(request),
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  };
-}
+/** 단일 replica UI라 프로세스 메모리 저장소를 쓴다(5회/10분, 같은 버킷 동시 시도 1개). */
+export const loginGuard = createLoginGuard({
+  stores: [createMemoryLoginRateLimitStore({ key: SESSION_AUDIENCE })],
+});
 
-export function expiredSessionCookieOptions(request: RequestLike | null = null) {
-  return {
-    ...sessionCookieOptions(request),
-    maxAge: 0,
-  };
-}
-
-export function requestHasSameOrigin(
-  request: RequestLike,
-  env: Env = process.env,
-): boolean {
-  const origin = request.headers.get("origin");
-  // kor-travel-docker-manager의 require_frontend_origin과 동일하게 Origin 헤더
-  // 부재를 거부한다. 브라우저는 same-origin POST/state-changing 요청에도 항상
-  // Origin을 보내므로(Fetch 표준), 정상적인 로그인/로그아웃 흐름에는 영향이 없다.
-  if (!origin) {
-    return false;
-  }
-  try {
-    const normalized = normalizeOrigin(origin);
-    if (normalized === requestOrigin(request)) {
-      return true;
-    }
-    // TLS 종단 프록시가 X-Forwarded-Proto를 주입하지 않으면 requestOrigin이 http로
-    // 재구성돼 https 공개 도메인과 불일치한다. 명시적으로 신뢰한 공개 origin과 일치하면
-    // 허용한다(브라우저가 보낸 Origin을 화이트리스트와 대조하므로 CSRF 방어는 유지).
-    return trustedPublicOrigins(env).includes(normalized);
-  } catch {
-    return false;
-  }
-}
-
-export function checkLoginRateLimit(
-  request: RequestLike,
-  nowMs = Date.now(),
-  identifier?: string,
-): LoginRateLimitResult {
-  const nowSeconds = Math.floor(nowMs / 1000);
-  cleanupLoginFailures(nowSeconds);
-  const bucket = loginFailures.get(loginAttemptKey(request, identifier));
-  if (!bucket || bucket.resetAt <= nowSeconds || bucket.count < LOGIN_FAILURE_LIMIT) {
-    return { allowed: true };
-  }
-  return { allowed: false, retryAfterSeconds: Math.max(bucket.resetAt - nowSeconds, 1) };
-}
-
-export function recordLoginFailure(
-  request: RequestLike,
-  nowMs = Date.now(),
-  identifier?: string,
-): void {
-  const nowSeconds = Math.floor(nowMs / 1000);
-  cleanupLoginFailures(nowSeconds);
-  const key = loginAttemptKey(request, identifier);
-  const current = loginFailures.get(key);
-  if (!current || current.resetAt <= nowSeconds) {
-    loginFailures.set(key, {
-      count: 1,
-      resetAt: nowSeconds + LOGIN_FAILURE_WINDOW_SECONDS,
-    });
-    return;
-  }
-  loginFailures.set(key, { ...current, count: current.count + 1 });
-}
-
-export function clearLoginFailures(request: RequestLike, identifier?: string): void {
-  loginFailures.delete(loginAttemptKey(request, identifier));
-}
-
-export function sanitizeLocalPath(raw: string | null | undefined, fallback = "/"): string {
-  if (!raw) {
-    return fallback;
-  }
-  try {
-    const decoded = decodeURIComponent(raw);
-    if (!decoded.startsWith("/") || decoded.startsWith("//") || decoded.includes("\\")) {
-      return fallback;
-    }
-    return decoded;
-  } catch {
-    return fallback;
-  }
-}
-
-export function clientIpForSecurity(request: RequestLike, env: Env = process.env): string | null {
-  if (!isEnabled(env[TRUST_FORWARDED_IPS_ENV])) {
-    return null;
-  }
-  return (
-    firstForwardedValue(request.headers.get("x-forwarded-for")) ??
-    firstForwardedValue(request.headers.get("x-real-ip"))
-  );
-}
-
-async function verifyPassword(password: string, encoded: string): Promise<boolean> {
-  const parts = encoded.split("$");
-  if (parts.length !== 4 || parts[0] !== PASSWORD_HASH_ALGORITHM) {
-    return false;
-  }
-  const iterations = Number(parts[1]);
-  if (!Number.isInteger(iterations) || iterations < 100_000) {
-    return false;
-  }
-  const salt = base64UrlDecode(parts[2]);
-  const expected = base64UrlDecode(parts[3]);
-  const actual = await pbkdf2(password, salt, iterations);
-  return constantTimeEqualBytes(actual, expected);
-}
-
-async function decodeSignedSession(
-  value: string,
-  secret: string,
-): Promise<SessionPayload | null> {
-  if (value.length > MAX_COOKIE_VALUE_LENGTH) {
-    return null;
-  }
-  const [payloadPart, signaturePart, extra] = value.split(".");
-  if (
-    !payloadPart ||
-    !signaturePart ||
-    extra !== undefined ||
-    !isBase64UrlString(payloadPart) ||
-    !isBase64UrlString(signaturePart)
-  ) {
-    return null;
-  }
-  const expectedSignature = await signSession(payloadPart, secret);
-  if (!constantTimeEqual(signaturePart, expectedSignature)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(
-      new TextDecoder().decode(base64UrlDecode(payloadPart)),
-    ) as Partial<SessionPayload>;
-    return sessionPayloadHasShape(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-async function validateSessionPayload(
-  payload: SessionPayload,
-  context: {
-    env: Env;
-    nowSeconds: number;
-    secret: string;
-    source: HeaderReader | RequestLike | null;
-  },
-): Promise<boolean> {
-  if (payload.v !== SESSION_VERSION || payload.aud !== SESSION_AUDIENCE) {
-    return false;
-  }
-  if (payload.sub !== adminUsernameFromEnv(context.env)) {
-    return false;
-  }
-  if (payload.iat > context.nowSeconds + SESSION_CLOCK_SKEW_SECONDS) {
-    return false;
-  }
-  if (payload.exp <= context.nowSeconds) {
-    return false;
-  }
-  if (payload.exp - payload.iat > SESSION_TTL_SECONDS + SESSION_CLOCK_SKEW_SECONDS) {
-    return false;
-  }
-  if (await sessionIsRevoked(context.env, payload.sid, payload.exp)) {
-    return false;
-  }
-  const expectedFingerprint = await sessionFingerprint(context.source, context.secret);
-  return constantTimeEqual(payload.fp, expectedFingerprint) && context.secret === await sessionSigningSecret(context.env);
-}
-
-function sessionPayloadHasShape(payload: Partial<SessionPayload>): payload is SessionPayload {
-  return (
-    payload.aud === SESSION_AUDIENCE &&
-    typeof payload.exp === "number" &&
-    Number.isInteger(payload.exp) &&
-    typeof payload.fp === "string" &&
-    isBase64UrlString(payload.fp) &&
-    typeof payload.iat === "number" &&
-    Number.isInteger(payload.iat) &&
-    typeof payload.sid === "string" &&
-    isBase64UrlString(payload.sid) &&
-    typeof payload.sub === "string" &&
-    payload.v === SESSION_VERSION
-  );
-}
-
-async function sessionFingerprint(
-  source: HeaderReader | RequestLike | null,
-  secret: string,
-): Promise<string> {
-  const userAgent = (headersFrom(source)?.get("user-agent") ?? "").slice(0, 300);
-  return signSession(`fingerprint:${userAgent}`, secret);
-}
-
-async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations },
-    key,
-    256,
-  );
-  return new Uint8Array(bits);
-}
-
-async function signSession(payloadPart: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: SESSION_ALGORITHM, hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign(
-    SESSION_ALGORITHM,
-    key,
-    new TextEncoder().encode(payloadPart),
-  );
-  return base64UrlEncode(new Uint8Array(signature));
-}
-
-function randomBytes(length: number): Uint8Array {
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
-  return bytes;
-}
-
-function base64UrlEncode(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-
-function base64UrlDecode(value: string): Uint8Array {
-  if (!isBase64UrlString(value) || value.length % 4 === 1) {
-    throw new Error("invalid base64url");
-  }
-  const normalized = value.replaceAll("-", "+").replaceAll("_", "/");
-  const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=");
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function isBase64UrlString(value: string): boolean {
-  return value.length > 0 && BASE64URL_RE.test(value);
-}
-
-function constantTimeEqual(left: string, right: string): boolean {
-  return constantTimeEqualBytes(new TextEncoder().encode(left), new TextEncoder().encode(right));
-}
-
-function constantTimeEqualBytes(left: Uint8Array, right: Uint8Array): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < left.length; i += 1) {
-    diff |= left[i] ^ right[i];
-  }
-  return diff === 0;
-}
-
-function sessionSecretIsStrong(value: string | undefined): value is string {
-  return typeof value === "string" && value.length >= SESSION_SECRET_MIN_LENGTH;
-}
-
-function headersFrom(source: HeaderReader | RequestLike | null): HeaderReader | null {
-  if (!source) {
-    return null;
-  }
-  return "headers" in source ? source.headers : source;
-}
-
-function firstForwardedValue(value: string | null): string | null {
-  return value?.split(",")[0]?.trim() || null;
-}
-
-function requestOrigin(request: RequestLike): string {
-  const proto =
-    firstForwardedValue(request.headers.get("x-forwarded-proto")) ??
-    request.nextUrl?.protocol.replace(":", "") ??
-    "http";
-  const host =
-    firstForwardedValue(request.headers.get("x-forwarded-host")) ??
-    firstForwardedValue(request.headers.get("host")) ??
-    request.nextUrl?.host;
-  if (!host) {
-    return "";
-  }
-  return normalizeOrigin(`${proto}://${host}`);
-}
-
-function normalizeOrigin(value: string): string {
-  const url = new URL(value);
-  return `${url.protocol}//${url.host}`.toLowerCase();
-}
-
-function trustedPublicOrigins(env: Env): string[] {
-  const raw = env[PUBLIC_ORIGINS_ENV];
-  if (!raw) {
-    return [];
-  }
-  const result: string[] = [];
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) {
-      continue;
-    }
-    try {
-      result.push(normalizeOrigin(trimmed));
-    } catch {
-      // 잘못된 origin 항목은 무시한다.
-    }
-  }
-  return result;
-}
-
-function isHttpsRequest(request: RequestLike | null): boolean {
-  const forwardedProto = firstForwardedValue(request?.headers.get("x-forwarded-proto") ?? null);
-  if (forwardedProto) {
-    return forwardedProto.toLowerCase() === "https";
-  }
-  if (request?.nextUrl?.protocol) {
-    return request.nextUrl.protocol === "https:";
-  }
-  return process.env.NODE_ENV === "production";
-}
-
-function loginAttemptKey(request: RequestLike, identifier?: string): string {
-  // 신뢰 가능한 client IP가 있으면 IP+계정으로 버킷을 나눠 정확한 per-client 제한을
-  // 적용한다. 신뢰 IP가 없으면(KTC_UI_TRUST_FORWARDED_IPS=off) IP가 'local'로 떨어지므로
-  // 모든 시도가 계정 단위로만 묶인다. 효과적인 per-client 제한을 위해서는 운영에서
-  // (리버스 프록시 IP 고정을 전제로) KTC_UI_TRUST_FORWARDED_IPS 활성화를 권장한다.
-  const ip = (clientIpForSecurity(request) ?? "local").slice(0, 128);
-  const who = (identifier ?? "").trim().toLowerCase().slice(0, 64);
-  return `${ip}|${who}`;
-}
-
-function cleanupLoginFailures(nowSeconds: number): void {
-  for (const [key, bucket] of loginFailures) {
-    if (bucket.resetAt <= nowSeconds) {
-      loginFailures.delete(key);
-    }
-  }
-}
-
-
-function isEnabled(value: string | undefined): boolean {
-  return value === "1" || value?.toLowerCase() === "true";
-}
+export const sanitizeLocalPath = createLoginPathSanitizer({ decode: true });

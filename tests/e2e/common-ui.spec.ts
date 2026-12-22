@@ -1,5 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { login, mockApi } from "./common-ui-fixtures";
+import {
+  expectAdminDrawerClosed,
+  expectAdminDrawerLeft,
+  expectAdminShellHeader,
+  expectAdminShellNavigation,
+  expectAdminShellWidth,
+  expectCallTimeline,
+  expectInboundCall,
+} from "../vendor/common-ui/ops-browser-test";
+import { candidates, envelope, login, mockApi } from "./common-ui-fixtures";
 
 test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적용한다", async ({ page }) => {
   await mockApi(page);
@@ -75,16 +84,45 @@ test("검수 공통 표는 체크박스·부분 선택·행 키보드를 구분�
 
 test("데스크톱 Radix Select는 필터와 Escape 포커스를 보존한다", async ({ page }) => {
   await mockApi(page);
-  await login(page, "/jobs");
-  const selects = page.getByRole("combobox");
-  await expect(selects.first()).toBeVisible();
-  await selects.first().click();
+  // 작업 이력 필터는 Common FilterBar(native select)로 옮겼다. Radix Select는 수집 폼에서 본다.
+  await login(page, "/collect");
+  const select = page.locator("#harvest-content-filter");
+  await expect(select).toBeVisible();
+  await select.click();
   await expect(page.getByRole("listbox")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(selects.first()).toBeFocused();
-  await selects.first().click();
+  await expect(select).toBeFocused();
+  await select.click();
   await page.getByRole("option").first().click();
   await expect(page.getByRole("listbox")).toHaveCount(0);
+});
+
+test("작업 이력은 Common 필터 줄·상태 배지로 서버 질의와 URL을 바꾼다", async ({ page }) => {
+  await mockApi(page);
+  const runs: URL[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/runs") runs.push(url);
+  });
+  await login(page, "/jobs");
+  const row = page.getByRole("row", { name: /공통 검증 검색/ }).first();
+  const status = row.locator('[data-slot="ops-status-badge"]').first();
+  await expect(status).toHaveText("성공");
+  await expect(status).toHaveAttribute("data-tone", "success");
+  const filters = page.getByRole("group", { name: "작업 이력 필터" });
+  await filters.getByLabel("작업 상태").selectOption("failed");
+  await expect.poll(() => runs.at(-1)?.searchParams.get("state")).toBe("failed");
+  await filters.getByLabel("작업 유형").selectOption("harvest");
+  await expect.poll(() => runs.at(-1)?.searchParams.get("job_types")).toBe("harvest");
+  const attention = filters.getByRole("switch", { name: "확인 필요만" });
+  await attention.click();
+  await expect(page).toHaveURL(/\/jobs\?attention=open$/);
+  await expect(attention).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => runs.at(-1)?.searchParams.get("attention")).toBe("open");
+  await filters.getByRole("button", { name: "초기화", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs$/);
+  await expect(filters.getByLabel("작업 상태")).toHaveValue("");
+  await expect(attention).toHaveAttribute("aria-checked", "false");
 });
 
 test("터치 Select는 OS picker와 기존 필드 id를 보존한다", async ({ browser }) => {
@@ -216,6 +254,8 @@ test("viewport 고정은 lg 이상에만 적용하고 모바일 하단 입력은
       await mockApi(page);
       await login(page, "/");
       const main = page.locator("#main-content");
+      // 로그인 직후 URL만 바뀌고 셸이 아직 숨겨져 있을 수 있어 실제 결과 마커를 기다린다.
+      await expect(main.getByRole("button", { name: "2번 키 없는 지도 검증 장소 2 선택", exact: true })).toBeVisible();
       // 실제 셸/CSS에서 지도·목록의 두 22rem 모바일 스택과 하단 입력 높이를 재현한다.
       await main.evaluate(element => {
         const fixture = document.createElement("div");
@@ -294,10 +334,9 @@ for (const width of [1280, 390]) {
           await h1.evaluate(el => parseFloat(getComputedStyle(el).fontSize)),
         );
       }
-      const box = await header.boundingBox();
-      expect(box?.y).toBe(0);
-      expect(box?.height).toBeLessThanOrEqual(56);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      const box = await expectAdminShellHeader(header);
+      expect(box.y).toBe(0);
+      await expectAdminShellWidth(page, { tolerance: 1 });
     }
     // 로그인 화면에는 셸이 없다.
     await page.goto("/login");
@@ -312,28 +351,25 @@ test("모바일 메뉴는 좌측 drawer로 열리고 Esc·이동으로 닫히며
   const page = await context.newPage();
   await mockApi(page);
   await login(page, "/jobs");
-  await expect(page.locator('[data-slot="admin-shell-rail"]')).toBeHidden();
-  const menuButton = page.locator('[data-slot="admin-shell-menu-button"]');
+  const { menuButton } = await expectAdminShellNavigation(page, "mobile");
   await expect(page.getByRole("button", { name: "메뉴 열기", exact: true })).toBeVisible();
   await expect(menuButton).toHaveAttribute("aria-expanded", "false");
   await menuButton.click();
   const drawer = page.getByRole("dialog", { name: "주요 메뉴" });
   await expect(drawer).toBeVisible();
   await expect(menuButton).toHaveAttribute("aria-expanded", "true");
-  await expect.poll(async () => (await drawer.boundingBox())?.x).toBe(0);
-  expect((await drawer.boundingBox())?.width).toBeLessThanOrEqual(280);
+  await expectAdminDrawerLeft(drawer);
   await expect(drawer.getByRole("link", { name: "작업", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(drawer).toHaveCount(0);
-  await expect(menuButton).toBeFocused();
+  await expectAdminDrawerClosed(drawer, "absent", menuButton);
   // 셸은 레이아웃에서 한 번만 그린다. 이동 뒤에도 같은 DOM 노드인지 표식으로 확인한다.
   await page.locator('[data-slot="admin-shell"]').evaluate(el => { (el as HTMLElement & { __shellMarker?: string }).__shellMarker = "persist"; });
   await page.locator("#main-content").evaluate(el => { (el as HTMLElement & { __mainMarker?: string }).__mainMarker = "persist"; });
   await menuButton.click();
   await drawer.getByRole("link", { name: "수집", exact: true }).click();
   await expect(page).toHaveURL(/\/collect$/);
-  await expect(drawer).toHaveCount(0);
+  await expectAdminDrawerClosed(drawer, "absent");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("수집 파이프라인 - 수집");
   await expect(page.locator("#main-content")).toBeFocused();
   expect(await page.locator('[data-slot="admin-shell"]').evaluate(el => (el as HTMLElement & { __shellMarker?: string }).__shellMarker)).toBe("persist");
@@ -342,7 +378,7 @@ test("모바일 메뉴는 좌측 drawer로 열리고 Esc·이동으로 닫히며
   await menuButton.click();
   await drawer.getByRole("link", { name: "작업", exact: true }).click();
   await expect(page).toHaveURL(/\/jobs$/);
-  await expect(drawer).toHaveCount(0);
+  await expectAdminDrawerClosed(drawer, "absent");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("수집 파이프라인 - 작업");
   await expect(page.locator("#main-content")).toBeFocused();
   expect(await page.locator('[data-slot="admin-shell"]').evaluate(el => (el as HTMLElement & { __shellMarker?: string }).__shellMarker)).toBe("persist");
@@ -351,7 +387,7 @@ test("모바일 메뉴는 좌측 drawer로 열리고 Esc·이동으로 닫히며
   // 이전 경로로 돌아와도 drawer가 다시 열리지 않는다.
   await page.goBack();
   await expect(page).toHaveURL(/\/jobs$/);
-  await expect(drawer).toHaveCount(0);
+  await expectAdminDrawerClosed(drawer, "absent");
   await context.close();
 });
 
@@ -360,9 +396,7 @@ test("데스크톱은 drawer 없이 좌측 rail을 쓴다", async ({ browser }) 
   const page = await context.newPage();
   await mockApi(page);
   await login(page, "/jobs");
-  await expect(page.locator('[data-slot="admin-shell-menu-button"]')).toBeHidden();
-  const rail = page.locator('[data-slot="admin-shell-rail"]');
-  await expect(rail).toBeVisible();
+  const { rail } = await expectAdminShellNavigation(page, "desktop");
   expect((await rail.boundingBox())?.x).toBe(0);
   await expect(rail.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
   // rail을 접은 채 이동해도 셸이 다시 마운트되지 않고 접힘·표식이 유지된다.
@@ -374,6 +408,43 @@ test("데스크톱은 drawer 없이 좌측 rail을 쓴다", async ({ browser }) 
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("수집 파이프라인 - 수집");
   await expect(rail).toHaveAttribute("data-collapsed", "true");
   expect(await rail.evaluate(el => (el as HTMLElement & { __railMarker?: string }).__railMarker)).toBe("persist");
+  await context.close();
+});
+
+test("identity 응답에 roles가 없으면 셸·로그아웃은 두고 권한 확인 불가 안내를 보인다(Common AC-17)", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const calls = await mockApi(page, { identity: { actor: "test-operator" } });
+  await login(page, "/jobs");
+  const { rail } = await expectAdminShellNavigation(page, "desktop");
+  await expect(rail.locator("[data-slot=admin-identity-roles]")).toContainText("권한 확인 불가");
+  await expect(rail.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
+  const notice = page.getByTestId("concierge-admin-roles-notice");
+  await expect(notice).toHaveAttribute("role", "alert");
+  await expect(page.getByRole("table").filter({ hasText: "공통 검증 검색" })).toBeVisible();
+  const before = calls.filter(call => call === "GET /api/v1/admin/me").length;
+  await notice.getByRole("button", { name: "다시 시도" }).click();
+  await expect.poll(() => calls.filter(call => call === "GET /api/v1/admin/me").length).toBeGreaterThan(before);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test("검수에서 결과로 메뉴 이동하면 장소 목록이 로딩 중에 멈추지 않는다", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const calls = await mockApi(page);
+  await login(page, "/review");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/검수/);
+  await page.getByRole("navigation").getByRole("link", { name: "결과", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText("키 없는 지도 검증 장소 1").first()).toBeVisible();
+  await expect(page.getByText("로딩 중", { exact: true })).toHaveCount(0);
+  expect(calls.filter(call => call === "GET /api/v1/destinations").length).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
   await context.close();
 });
 
@@ -575,4 +646,179 @@ test("지도 키는 실행 env에서 로그인한 화면으로만 오고 로그�
   }
   expect(errors).toEqual([]);
   await context.close();
+});
+
+for (const width of [390, 1440]) {
+  test("인바운드 요청 JSON과 같은 요청의 타임라인 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    const requestId = "77777777-2222-4333-8444-555555555555";
+    const at = "2026-12-14T09:00:00+09:00";
+    const meta = { request_id: requestId, duration_ms: 1, generated_at: at };
+    const ops = "**/api/v1/admin/ops";
+    await page.route(ops + "/capabilities", route => route.fulfill({
+      json: { data: { capabilities: ["calls", "logs"], actions: [], topics: [] }, meta },
+    }));
+    await page.route(ops + "/calls/outbound", route => route.fulfill({
+      json: { data: { targets: [], window_from: "2026-12-13T09:00:00+09:00", window_to: at }, meta },
+    }));
+    await page.route(ops + "/calls/inbound?*", route => route.fulfill({
+      json: {
+        data: { items: [{
+          request_log_id: "request-row-1", request_id: requestId, at, method: "GET",
+          route: "/api/v1/runs?key=private-query#private-fragment", status: 200, duration_ms: 12,
+          actor: "private-actor", client: "private-client", body: "private-body",
+        }] },
+        meta: { ...meta, page: { next_cursor: null, page_size: 50 } },
+      },
+    }));
+    await page.route(ops + "/timeline/" + requestId + "?*", route => {
+      expect(new URL(route.request().url()).searchParams.get("local_only")).toBe("true");
+      return route.fulfill({
+        json: {
+          data: { request_id: requestId, items: [
+            { app: "concierge", kind: "request", ref: requestId, at, summary: "Concierge inbound trace" },
+          ] },
+          meta,
+        },
+      });
+    });
+    await login(page, "/");
+    await page.goto("/ops?view=calls");
+    await page.getByRole("tab", { name: "인바운드 요청", exact: true }).click();
+    const href = "/ops?view=timeline&request=" + requestId;
+    const link = await expectInboundCall(page, {
+      requestId, href, expected: "/api/v1/runs", forbidden: /private-(query|fragment|actor|client|body)/,
+    });
+    await expectCallTimeline(page, link, href, "Concierge inbound trace");
+  });
+}
+
+async function openReviewSearch(page: Page) {
+  await login(page, "/review");
+  await page.getByRole("button", { name: "목록/관리", exact: true }).click();
+  await expect(page.getByRole("table").filter({ hasText: "검증 장소 1" })).toBeVisible();
+  return page.getByRole("textbox", { name: "검수 후보 검색" });
+}
+
+test("검수 검색은 한글 조합 후 한 번 제출하고 늦은 목록 응답과 새 입력을 분리한다", async ({ page }) => {
+  await mockApi(page);
+  const queries: string[] = [];
+  const first = "검증 장소 1";
+  const second = "검증 장소 2";
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/destinations/unmatched?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const q = params.get("q") ?? "";
+    if (q && !params.has("newer_than_id")) {
+      queries.push(q);
+      if (q === first) await gate;
+    }
+    const items = candidates.filter(item => item.ai_place_name?.includes(q));
+    await route.fulfill({ json: { ...envelope(items), newest_id: items.at(-1)?.id ?? 0 } });
+  });
+  const input = await openReviewSearch(page);
+  const node = await input.elementHandle();
+  const currentQuery = () => new URL(page.url()).searchParams.get("q");
+  await expect(input).toHaveAttribute("maxlength", "255");
+  await input.focus();
+  await input.dispatchEvent("compositionstart");
+  await input.fill("검증 장");
+  await page.waitForTimeout(500);
+  expect(queries).toEqual([]);
+  expect(currentQuery()).toBeNull();
+  await input.fill("  " + first + " ");
+  await input.dispatchEvent("compositionend", { data: first });
+  const lateResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/destinations/unmatched" && url.searchParams.get("q") === first;
+  });
+  try {
+    await expect.poll(() => queries).toEqual([first]);
+    expect(currentQuery()).toBe(first);
+    await input.fill(second);
+    await expect.poll(() => queries).toEqual([first, second]);
+    await expect(page.getByRole("table").filter({ hasText: first })).toHaveCount(0);
+    await expect(page.getByRole("table").filter({ hasText: second })).toBeVisible();
+    await input.dispatchEvent("compositionstart");
+    await input.fill("새 초안");
+  } finally {
+    release();
+  }
+  await (await lateResponse).finished();
+  await page.waitForTimeout(500);
+  expect(queries).toEqual([first, second]);
+  expect(currentQuery()).toBe(second);
+  await expect(page.getByRole("table").filter({ hasText: second })).toBeVisible();
+  await expect(input).toHaveValue("새 초안");
+  expect(await node!.evaluate(el => document.activeElement === el)).toBe(true);
+});
+
+test("검수 검색은 빈 q의 필터 해제와 같은 q의 뒤로 가기에서 이전 입력을 폐기한다", async ({ page }) => {
+  await mockApi(page);
+  const queries: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/destinations/unmatched" && url.searchParams.has("q"))
+      queries.push(url.searchParams.get("q")!);
+  });
+  const input = await openReviewSearch(page);
+  await page.evaluate(() => {
+    const url = new URL(location.href);
+    url.searchParams.set("is_domestic", "true");
+    history.pushState(null, "", url);
+    window.dispatchEvent(new Event("ktc:review-url-change"));
+  });
+  const clear = page.getByRole("button", { name: "필터 해제", exact: true });
+  await expect(clear).toBeVisible();
+  const old = await input.elementHandle();
+  await input.dispatchEvent("compositionstart");
+  await input.fill("취소할 조합");
+  await clear.click();
+  await expect(input).toHaveValue("");
+  await old!.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await page.waitForTimeout(500);
+  await expect(input).toHaveValue("");
+  await input.fill("예약한 초안");
+  await page.goBack();
+  await expect(input).toHaveValue("");
+  await page.waitForTimeout(500);
+  expect(new URL(page.url()).searchParams.has("q")).toBe(false);
+  expect(queries).toEqual([]);
+  await input.fill("  제주 + %  ");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("제주 + %");
+  await page.goForward();
+  await expect(input).toHaveValue("");
+});
+
+test("검수 검색은 잘못된 퍼센트 인코딩을 안전하게 읽고 정렬 시 조합을 보존한다", async ({ page }) => {
+  await mockApi(page);
+  await login(page, "/review");
+  await page.getByRole("button", { name: "목록/관리", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "검수 후보 검색" });
+  await expect(input).toBeVisible();
+  await page.evaluate(() => {
+    history.pushState(null, "", location.href + "&q=%20%EC%84%9C%EC%9A%B8%ZZ%20");
+    window.dispatchEvent(new Event("ktc:review-url-change"));
+  });
+  await expect(input).toHaveValue("서울%ZZ");
+  const original = await input.elementHandle();
+  await input.dispatchEvent("compositionstart");
+  await input.fill("제주");
+  const sort = page.getByRole("combobox", { name: "검수 후보 정렬" });
+  if (await sort.evaluate(el => el.tagName === "SELECT")) {
+    await sort.selectOption("newest");
+  } else {
+    await sort.click();
+    await page.getByRole("option", { name: "최신 후보 우선" }).click();
+  }
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("newest");
+  await expect(input).toHaveValue("제주");
+  expect(await original!.evaluate(el => el.isConnected)).toBe(true);
+  await input.dispatchEvent("compositionend", { data: "제주" });
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("제주");
+  await input.fill("   ");
+  await expect.poll(() => new URL(page.url()).searchParams.has("q")).toBe(false);
+  expect(new URL(page.url()).searchParams.get("sort")).toBe("newest");
 });

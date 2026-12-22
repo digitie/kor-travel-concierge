@@ -1,17 +1,9 @@
 "use client";
 
-import { useState, type ReactElement, type ReactNode } from "react";
+import { type ReactElement, type ReactNode } from "react";
 
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { TriggerConfirm } from "@kor-travel/ui/confirm-dialog";
+import { AlertDialogCancel, AlertDialogContent } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
 // window.confirm 대체 — 파괴적 액션 공통 확인 다이얼로그.
@@ -32,18 +24,14 @@ export function ConfirmActionButton({
   confirmVariant?: "default" | "destructive" | "outline";
   onConfirm: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          {description ? (
-            <AlertDialogDescription>{description}</AlertDialogDescription>
-          ) : null}
-        </AlertDialogHeader>
-        <AlertDialogFooter>
+    <TriggerConfirm
+      Content={AlertDialogContent}
+      trigger={trigger}
+      title={title}
+      description={description}
+      footer={(close) => (
+        <>
           <AlertDialogCancel asChild>
             <Button type="button" variant="outline" size="sm">
               취소
@@ -54,14 +42,14 @@ export function ConfirmActionButton({
             size="sm"
             variant={confirmVariant}
             onClick={() => {
-              setOpen(false);
+              close();
               onConfirm();
             }}
           >
             {confirmLabel}
           </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        </>
+      )}
+    />
   );
 }

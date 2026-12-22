@@ -43,5 +43,5 @@
 - 토큰: `frontend/tokens.css`, `frontend/src/app/globals.css`, `frontend/tailwind.config.ts`
 - 셸: `frontend/src/components/AppShell.tsx`
 - 공통 primitive: `frontend/src/components/ui/`
-- 패널/KPI: `frontend/src/components/panels.tsx`, `frontend/src/components/SectionCard.tsx`,
+- 패널/KPI: `frontend/src/components/panels.tsx`, `@kor-travel/ui/admin-section-card`,
   `frontend/src/components/StatStrip.tsx`

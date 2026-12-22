@@ -23,7 +23,7 @@ import asyncio
 import hashlib
 import json
 import logging
-import random
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -31,6 +31,8 @@ from enum import Enum
 from typing import Any, TypeVar
 
 import httpx
+from kortravelcommon.provider_errors import is_transient
+from kortravelcommon.retrying import RetryPolicy, acall_with_retries
 from placesapi import (
     TRANSIENT_ERRORS,
     KakaoLocalClient,
@@ -169,22 +171,32 @@ async def request_with_backoff(
     쿼터(Kakao -10이 HTTP 400으로, Naver 010)나 대기 시간을 알려 주지 않은 한도는 몇 초 뒤 다시
     불러도 같으므로 예전처럼 즉시 포기한다.
     """
-    attempt = 0
-    while True:
-        try:
-            if semaphore is not None:
-                async with semaphore:
-                    return await send()
-            return await send()
-        except TRANSIENT_ERRORS as exc:
-            if attempt >= max_retries or not _retryable_rate_limit(exc):
-                raise
-            retry_after = exc.retry_after
-        delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
-        if retry_after is not None:
-            delay = max(delay, min(retry_after, _MAX_RETRY_AFTER_SECONDS))
-        await asyncio.sleep(delay)
-        attempt += 1
+    base = base_delay if base_delay > 0 else math.ulp(0.0)
+
+    async def attempt(_number: int) -> _T:
+        if semaphore is not None:
+            async with semaphore:
+                return await send()
+        return await send()
+
+    def hinted(outcome: object) -> float | None:
+        value = getattr(outcome, "retry_after", None)
+        return None if value is None else min(float(value), _MAX_RETRY_AFTER_SECONDS)
+
+    # 루프는 Common `retrying.acall_with_retries`다. 간격은 지수(아래쪽 jitter)와 Retry-After(상한 30초) 중 큰 값.
+    return await acall_with_retries(
+        attempt,
+        policy=RetryPolicy(
+            max_attempts=max_retries + 1,
+            base_seconds=base,
+            cap_seconds=max(base * 2**max_retries, base),
+            jitter=0.5,
+            max_retry_after_seconds=_MAX_RETRY_AFTER_SECONDS,
+        ),
+        should_retry=lambda exc: isinstance(exc, TRANSIENT_ERRORS) and _retryable_rate_limit(exc),
+        retry_after=hinted,
+        sleep=lambda seconds: asyncio.sleep(seconds),
+    )
 
 
 # =========================================================================
@@ -328,7 +340,7 @@ def classify_geocode_success(
 def classify_geocode_exception(exc: BaseException) -> GeocodeResponseClass:
     """provider 호출 예외를 transient/permanent로 분류한다.
 
-    429·5xx·타임아웃·네트워크 오류 = transient(재시도 가능), 그 외 4xx(인증/무효) =
+    429·일시 5xx·타임아웃·네트워크 오류 = transient(재시도 가능), 그 외 4xx(인증/무효) =
     permanent. 어느 쪽도 캐시하지 않으므로(성공만 저장) 이 분류는 진단·테스트용이다.
     """
     if isinstance(exc, PlacesApiError):
@@ -337,13 +349,9 @@ def classify_geocode_exception(exc: BaseException) -> GeocodeResponseClass:
         if isinstance(exc, TRANSIENT_ERRORS):
             return GeocodeResponseClass.TRANSIENT_ERROR
         return GeocodeResponseClass.PERMANENT_ERROR
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        if status == 429 or 500 <= status < 600:
-            return GeocodeResponseClass.TRANSIENT_ERROR
-        return GeocodeResponseClass.PERMANENT_ERROR
-    if isinstance(exc, httpx.HTTPError):
-        # 타임아웃·연결·전송 오류 등은 재시도 가능한 transient로 본다.
+    # 그 밖(HTTP 상태·전송 예외·timeout)은 Common provider 실패 판정을 따른다 — 408·425·429·500·502·503·504와
+    # httpx 전송 예외는 transient, 501·505 등 목록 밖 상태와 판정 신호 없는 예외는 permanent.
+    if is_transient(exc):
         return GeocodeResponseClass.TRANSIENT_ERROR
     return GeocodeResponseClass.PERMANENT_ERROR
 
@@ -784,7 +792,7 @@ def _candidate_from_vworld_get_coord(
     if not isinstance(point, dict) or "x" not in point or "y" not in point:
         return None
     lng, lat = normalize_to_wgs84(float(point["x"]), float(point["y"]))
-    refined_text = _vworld_result_text(result)
+    refined_text = _vworld_result_text(body) or _vworld_result_text(result)
     text = refined_text or original_address
     return GeocodeCandidate(
         latitude=lat,

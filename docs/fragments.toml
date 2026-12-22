@@ -1,0 +1,17 @@
+# 문서 조각 설정 — Common `tools/fragments.py`가 읽는다(kor-travel-common templates/fragments/concierge.toml 사본).
+# 기존 scripts/assemble_fragments.py 동작(정본 앞에 그대로 덧붙임, archive 분리 PR 예외, 조각은 선택)을 옮긴 것이다.
+version = 1
+
+[[target]]
+name = "journal"
+directory = "docs/journal.d"
+document = "docs/journal.md"
+first_line = '^## \d{4}-\d{2}-\d{2} — \S'
+date = true
+insert = "top"
+direct_edit = "forbid"
+archive_prefix = "docs/archive/journal-"
+
+[[companion]]
+path = "docs/resume.md"
+rule = "free"

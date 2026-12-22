@@ -59,14 +59,14 @@ def test_no_compose_healthcheck_spawns_python_or_node_or_a_shell():
         assert int(re.fullmatch(r"(\d+)s", interval).group(1)) >= 30, name
 
 
-@pytest.mark.parametrize("name", ["api", "frontend", "scheduler", "dagster-code-server"])
+@pytest.mark.parametrize("name", ["api", "frontend", "dagster-code-server"])
 def test_forking_project_containers_run_under_init(name):
     assert _services()[name].get("init") is True
 
 
 def test_runtime_image_installs_curl_for_the_health_probe():
     dockerfile = (ROOT / "Dockerfile.python").read_text(encoding="utf-8")
-    start = re.search(r"^FROM python:[0-9.]+-slim AS runtime$", dockerfile, re.M)
+    start = re.search(r"^FROM python:[0-9.]+-slim-trixie@sha256:[0-9a-f]{64} AS runtime$", dockerfile, re.M)
     assert start is not None
     runtime = dockerfile[start.start():dockerfile.index("FROM runtime AS dagster")]
     install = re.search(r"apt-get install -y --no-install-recommends(.*?)&& rm -rf /var/lib/apt/lists/\*", runtime, re.S)

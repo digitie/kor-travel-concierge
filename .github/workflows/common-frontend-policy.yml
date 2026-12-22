@@ -2,17 +2,31 @@
 # SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 name: 공통 프론트엔드 정책
 on:
+  # PR은 중앙 guard가 읽는 파일(frontend package·lock·Dockerfile, tests private anchor, .nvmrc)이
+  # 바뀔 때만 돈다. main push와 수동 실행은 경로와 관계없이 전체를 본다.
   pull_request:
+    paths:
+      - "frontend/**"
+      - "tests/package.json"
+      - "tests/package-lock.json"
+      - ".nvmrc"
+      - ".github/workflows/common-frontend-policy.yml"
   push:
     branches: [main]
   workflow_dispatch:
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:
   common-policy:
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
+    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@b9239dac55388d343a9cc60bafeac1540fd4e40b
     with:
-      common-ref: 02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
+      common-ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
       frontends: >-
         [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"}]
       toolchain-manifests: '["tests/package.json"]'

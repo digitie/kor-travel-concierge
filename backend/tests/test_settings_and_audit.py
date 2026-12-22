@@ -83,7 +83,12 @@ async def test_get_all_falls_back_to_gemini_default_for_stale_deepseek_v4_flash_
 
 
 async def test_get_secret_db_override_and_env_fallback(session, monkeypatch):
-    fake = types.SimpleNamespace(YOUTUBE_API_KEY="env-youtube")
+    from ktc.core.config import get_settings
+
+    fake = types.SimpleNamespace(
+        YOUTUBE_API_KEY="env-youtube",
+        KTC_CREDENTIAL_ENCRYPTION_KEY=get_settings().KTC_CREDENTIAL_ENCRYPTION_KEY,
+    )
     monkeypatch.setattr(settings_service, "get_settings", lambda: fake)
     # DB 미저장 → .env 폴백.
     assert await settings_service.get_secret(session, "youtube_api_key") == "env-youtube"
@@ -101,13 +106,18 @@ async def test_get_all_exposes_api_key_set_flags(session):
     merged = await settings_service.get_all(session)
     assert set(merged["api_keys"]) == set(settings_service.SECRET_ENV_ATTRS)
     for entry in merged["api_keys"].values():
-        # 값은 노출하지 않고 설정 여부만 반환한다.
-        assert list(entry) == ["set"]
-        assert isinstance(entry["set"], bool)
+        # 값은 노출하지 않고 설정 여부와 공용 SecretStatus(끝 4자 힌트)만 반환한다.
+        assert list(entry) == ["set", "configured", "hint"]
+        assert isinstance(entry["set"], bool) and entry["set"] is entry["configured"]
 
     await settings_service.set_setting(session, "kakao_rest_api_key", "db-kakao")
     merged2 = await settings_service.get_all(session)
-    assert merged2["api_keys"]["kakao_rest_api_key"]["set"] is True
+    # 12자 미만 값은 힌트를 만들지 않는다.
+    assert merged2["api_keys"]["kakao_rest_api_key"] == {"set": True, "configured": True, "hint": None}
+    await settings_service.set_setting(session, "kakao_rest_api_key", "db-kakao-rest-9f3a")
+    merged3 = await settings_service.get_all(session)
+    assert merged3["api_keys"]["kakao_rest_api_key"]["hint"] == "9f3a"
+    assert "db-kakao-rest-9f3a" not in str(merged3)
 
 
 async def test_audit_record_and_list(session):

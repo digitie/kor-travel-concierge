@@ -1,10 +1,32 @@
 name: Psycopg source policy
 
 on:
+  # PR은 검사기가 읽는 선언 파일이 바뀔 때만 돈다(check_versions.py가 읽는 파일: requirements*·constraints·
+  # pyproject·lock·package*.json·.github/workflows/*, 그리고 Dockerfile.python 설치 계약 시험).
+  # main push와 수동 실행은 경로와 관계없이 전체를 본다.
   pull_request:
+    paths:
+      - "**/requirements*.txt"
+      - "**/*constraints*.txt"
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/poetry.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/Dockerfile*"
+      - ".nvmrc"
+      - ".github/workflows/**"
+      - "backend/tests/test_application_build_contract.py"
+      - "scripts/check_application_install.py"
   push:
     branches: [main]
   workflow_dispatch:
+
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -26,7 +48,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: digitie/kor-travel-common
-          ref: 02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
+          ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
           path: common
           fetch-depth: 0
           persist-credentials: false
@@ -40,7 +62,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C "$GITHUB_WORKSPACE/common" rev-parse HEAD)" = 02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
+          test "$(git -C "$GITHUB_WORKSPACE/common" rev-parse HEAD)" = b9239dac55388d343a9cc60bafeac1540fd4e40b
           python -B "$GITHUB_WORKSPACE/common/tools/check_versions.py" \
             "$GITHUB_WORKSPACE/consumer" \
             --repo kor-travel-concierge \

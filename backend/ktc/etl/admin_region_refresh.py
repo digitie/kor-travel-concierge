@@ -6,6 +6,8 @@ import json
 from dataclasses import asdict, dataclass
 
 import httpx
+from kortravelcommon.geo_data_version import compare_data_tokens
+from kortravelcommon.provider_errors import is_transient
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -53,12 +55,9 @@ class RefreshError(RuntimeError):
 
 
 def is_transient_http_error(error: BaseException) -> bool:
-    if isinstance(error, httpx.TransportError):
-        return True
-    if isinstance(error, httpx.HTTPStatusError):
-        status = error.response.status_code
-        return status == 429 or status >= 500
-    return False
+    """Common provider 실패 판정(`provider_errors.is_transient`): 408·425·429·500·502·503·504와
+    httpx 전송 예외·timeout만 일시 오류다(501·505 등 목록 밖 5xx는 다시 해도 같다)."""
+    return is_transient(error)
 
 
 def stale_condition(token: str):
@@ -139,10 +138,11 @@ def read_progress(raw: str | None, token: str) -> tuple[int, int | None, bool]:
         or set(value) != {"token", "after", "ceiling", "phase"}
         or after != 0
         or ceiling is not None
-        or parse_data_token(value["token"]) != value["token"]
     ):
         raise ValueError("재해결 기준선 형식 오류")
-    return (after, ceiling, baseline) if value["token"] == token else (0, None, False)
+    if compare_data_tokens(token, value["token"]) != "match":
+        return 0, None, False
+    return after, ceiling, baseline
 
 
 async def current_token(
@@ -155,10 +155,8 @@ async def current_token(
     )
     response.raise_for_status()
     payload = response.json()
-    if not isinstance(payload, dict) or payload.get("status") not in {
-        "OK",
-        "NOT_FOUND",
-    }:
+    # 버전 API는 활성 릴리스가 없어도 OK와 available=false를 보낸다.
+    if not isinstance(payload, dict) or payload.get("status") != "OK":
         raise ValueError("geo 버전 응답 형식 오류")
     if not isinstance(payload.get("available"), bool):
         raise TypeError("geo 버전 available 형식 오류")
@@ -170,7 +168,7 @@ async def current_token(
     token = current.get("data_token")
     if token is None:
         return None
-    if parse_data_token(token) != token:
+    if parse_data_token(token) is None:
         raise ValueError("geo 데이터 토큰 형식 오류")
     return token
 
@@ -221,7 +219,8 @@ async def _refresh(factory, settings, client, base_url, api_key, stats):
             stats.state = "baseline"
             stats.token_advanced = True
         return stats
-    if previous == token and not stale:
+    same_release = compare_data_tokens(previous, token) == "match"
+    if same_release and not stale:
         stats.state = "noop"
         return stats
 
@@ -229,7 +228,7 @@ async def _refresh(factory, settings, client, base_url, api_key, stats):
         after, ceiling, baseline = read_progress(progress, token)
     except (ValueError, TypeError):
         raise RefreshError("재해결 진행 위치 형식 오류", stats) from None
-    if previous == token and baseline:
+    if same_release and baseline:
         stats.state = "noop"
         return stats
     if ceiling is None:
@@ -305,6 +304,6 @@ async def _refresh(factory, settings, client, base_url, api_key, stats):
             return stats
         await write_setting(session, CURSOR_KEY, token)
         await session.commit()
-    stats.token_advanced = previous != token
+    stats.token_advanced = not same_release
     stats.state = "completed"
     return stats

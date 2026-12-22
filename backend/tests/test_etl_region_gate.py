@@ -5,7 +5,7 @@ DB 없이 시도 토큰 추출·별칭 정규화·불일치 판정을 검증한�
 
 from __future__ import annotations
 
-from ktc.etl import region_gate
+from kortravelcommon import region_gate
 
 
 # --- 시도 토큰 추출 ---

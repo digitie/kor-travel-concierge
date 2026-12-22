@@ -14,8 +14,11 @@ import re
 from typing import Any
 
 import httpx
+from kortravelcommon.retrying import RetryPolicy, acall_with_retries
 
 BASE_URL = "https://www.googleapis.com/youtube/v3"
+
+_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
 # 엔드포인트별 쿼터 비용 (유닛)
 QUOTA_COST = {
@@ -66,71 +69,68 @@ class YouTubeClient:
         cost = QUOTA_COST.get(path, 1)
         self._ensure_quota(cost)
 
-        last_error: Exception | None = None
-        for attempt in range(self._max_retries + 1):
-            try:
-                resp = await self._client.get(
-                    f"{BASE_URL}/{path}",
-                    params=query,
-                    headers={"X-goog-api-key": self._api_key},
-                )
-                if resp.status_code in {429, 500, 502, 503, 504} and attempt < self._max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
-                    continue
-                resp.raise_for_status()
-                self.quota_used += cost
-                try:
-                    payload = resp.json()
-                except ValueError as exc:
-                    raise YouTubeApiError(
-                        f"YouTube API {path} 응답 파싱 실패(status={resp.status_code}; "
-                        f"attempts={attempt + 1}; error={_clip(str(exc))})",
-                        status_code=resp.status_code,
-                    ) from exc
-                if not isinstance(payload, dict):
-                    raise YouTubeApiError(
-                        f"YouTube API {path} 응답 형식 오류(status={resp.status_code}; "
-                        f"attempts={attempt + 1}; payload_type={type(payload).__name__})",
-                        status_code=resp.status_code,
-                    )
-                return payload
-            except httpx.HTTPStatusError as exc:
-                last_error = exc
-                status_code = exc.response.status_code
-                if status_code in {429, 500, 502, 503, 504} and attempt < self._max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
-                    continue
-                reason, api_status, detail = _youtube_error_details(exc.response)
-                details = [f"status={status_code}", f"attempts={attempt + 1}"]
-                if reason:
-                    details.append(f"reason={_mask_api_key(reason, self._api_key)}")
-                if api_status:
-                    details.append(f"api_status={_mask_api_key(api_status, self._api_key)}")
-                if detail:
-                    details.append(f"message={_mask_api_key(detail, self._api_key)}")
-                details.append(
-                    f"url={_mask_api_key(str(exc.request.url), self._api_key)}"
-                )
-                raise YouTubeApiError(
-                    f"YouTube API {path} 호출 실패({'; '.join(details)})",
-                    status_code=status_code,
-                    reason=reason,
-                ) from exc
-            except httpx.HTTPError as exc:
-                last_error = exc
-                if attempt < self._max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
-                    continue
-                raise YouTubeApiError(
-                    f"YouTube API {path} 네트워크 오류(attempts={attempt + 1}; "
-                    f"error={type(exc).__name__}: "
-                    f"{_mask_api_key(_clip(str(exc)), self._api_key)})"
-                ) from exc
+        tried = 0
 
-        raise YouTubeApiError(
-            f"YouTube API {path} 호출 실패: "
-            f"{_mask_api_key(_clip(str(last_error)), self._api_key)}"
-        )
+        async def attempt(number: int) -> httpx.Response:
+            nonlocal tried
+            tried = number
+            return await self._client.get(
+                f"{BASE_URL}/{path}", params=query, headers={"X-goog-api-key": self._api_key}
+            )
+
+        # 재시도 루프는 Common `retrying.acall_with_retries`(GET이라 멱등): 429·일시 5xx 응답과 Common
+        # provider 판정이 일시 오류로 보는 전송 예외만 다시 보낸다. 간격 0.5·1·2…초, 응답 `Retry-After`가 하한.
+        try:
+            resp = await acall_with_retries(
+                attempt,
+                policy=RetryPolicy(
+                    max_attempts=self._max_retries + 1,
+                    base_seconds=0.5,
+                    cap_seconds=0.5 * 2 ** max(self._max_retries, 0),
+                    jitter=0.0,
+                ),
+                retry_result=lambda response: response.status_code in _RETRYABLE_STATUS,
+                sleep=lambda seconds: asyncio.sleep(seconds),
+            )
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            reason, api_status, detail = _youtube_error_details(exc.response)
+            details = [f"status={status_code}", f"attempts={tried}"]
+            if reason:
+                details.append(f"reason={_mask_api_key(reason, self._api_key)}")
+            if api_status:
+                details.append(f"api_status={_mask_api_key(api_status, self._api_key)}")
+            if detail:
+                details.append(f"message={_mask_api_key(detail, self._api_key)}")
+            details.append(f"url={_mask_api_key(str(exc.request.url), self._api_key)}")
+            raise YouTubeApiError(
+                f"YouTube API {path} 호출 실패({'; '.join(details)})",
+                status_code=status_code,
+                reason=reason,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise YouTubeApiError(
+                f"YouTube API {path} 네트워크 오류(attempts={tried}; "
+                f"error={type(exc).__name__}: "
+                f"{_mask_api_key(_clip(str(exc)), self._api_key)})"
+            ) from exc
+        self.quota_used += cost
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise YouTubeApiError(
+                f"YouTube API {path} 응답 파싱 실패(status={resp.status_code}; "
+                f"attempts={tried}; error={_clip(str(exc))})",
+                status_code=resp.status_code,
+            ) from exc
+        if not isinstance(payload, dict):
+            raise YouTubeApiError(
+                f"YouTube API {path} 응답 형식 오류(status={resp.status_code}; "
+                f"attempts={tried}; payload_type={type(payload).__name__})",
+                status_code=resp.status_code,
+            )
+        return payload
 
     def _ensure_quota(self, cost: int) -> None:
         if self._quota_budget_units is None:

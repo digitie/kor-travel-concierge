@@ -1,8 +1,11 @@
 "use client";
 
+import { useSettingsSession } from "@/components/settings-session";
+import { ApiCheckSection, SettingsWorkspace, SettingsBoundary } from "@kor-travel/ui/settings";
+
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2Icon, PlayIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -120,7 +123,38 @@ const PARAM_LABELS: Record<ParamKind, string> = {
   include: "출처 포함(include)",
 };
 
+function DatabaseCheck({ access }: { access: ReturnType<typeof useSettingsSession> }) {
+  if (!access.isAdmin) return null;
+  return (
+    <SettingsWorkspace className="xl:col-span-2" sections={{
+      checks: (
+        <ApiCheckSection
+          title="연결 검사"
+          sessionKey={access.sessionKey}
+          checks={[{ id: "database", label: "여행 데이터베이스" }]}
+          run={async (_id, signal) => {
+            if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
+            const response = await fetch("/api/v1/admin/api-checks/database", { method: "POST", signal });
+            if (!response.ok) throw new Error("점검 실패");
+            return response.json();
+          }}
+        />
+      ),
+    }} />
+  );
+}
+
 export function ApiTestPanel() {
+  const access = useSettingsSession();
+  return (
+    <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
+      errorFallback={<Button type="button" variant="outline" onClick={() => void access.retry()}>권한 확인 다시 시도</Button>}>
+      <ApiRequests access={access} />
+    </SettingsBoundary>
+  );
+}
+
+function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession> }) {
   const [endpointId, setEndpointId] = useState(ENDPOINTS[0].id);
   const [params, setParams] = useState<Record<string, string>>({
     kind: "channel",
@@ -130,16 +164,26 @@ export function ApiTestPanel() {
   const path = endpoint.buildPath(params);
 
   // 테마 값 자동완성용 목록(선택 편의). 실패해도 페이지는 동작한다.
-  const themesQuery = useQuery({ queryKey: ["themes"], queryFn: listThemes });
+  const themesQuery = useQuery({ queryKey: ["themes", access.sessionKey], gcTime: 0, queryFn: listThemes });
 
-  const probe = useMutation({
-    mutationFn: () => probeApi(path),
-  });
+  // 수동 GET 응답은 현재 화면에서만 보관한다. 계정이 바뀐 뒤 도착한 본문은 버린다.
+  const [probe, setProbe] = useState<{ isPending: boolean; data?: ApiProbeResult; error?: string }>({ isPending: false });
+  async function runProbe() {
+    if (probe.isPending || !access.isCurrent()) return;
+    setProbe({ isPending: true });
+    try {
+      const data = await probeApi(path);
+      if (access.isCurrent()) setProbe({ isPending: false, data });
+    } catch {
+      if (access.isCurrent()) setProbe({ isPending: false, error: "응답을 확인하지 못했습니다." });
+    }
+  }
 
   const externalCurl = `curl -H "X-API-Key: <발급받은_read_키>" "https://<REST-API-도메인>${path}"`;
 
   return (
     <div className="ktc-workspace grid gap-5 xl:grid-cols-[0.9fr_1.1fr]">
+      <DatabaseCheck access={access} />
       <section className="flex flex-col gap-5 rounded-panel border border-border bg-card p-4">
         <SupplyApiHeading
           eyebrow="공급 검증"
@@ -272,7 +316,7 @@ export function ApiTestPanel() {
 
         <Button
           type="button"
-          onClick={() => probe.mutate()}
+          onClick={runProbe}
           disabled={probe.isPending}
         >
           {probe.isPending ? (
@@ -302,7 +346,7 @@ export function ApiTestPanel() {
             <ResponseView result={probe.data} />
           ) : probe.error ? (
             <p className="text-[13px] text-destructive">
-              {probe.error.message}
+              {probe.error}
             </p>
           ) : (
             <EmptyState>

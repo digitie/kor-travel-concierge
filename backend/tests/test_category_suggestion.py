@@ -5,18 +5,79 @@ DB 없이 순수 함수만 검증한다. 실제 Gemini 호출은 주입형 fake 
 
 from __future__ import annotations
 
+import hashlib
 import json
+import runpy
+from pathlib import Path
 
-from ktc.etl import category_catalog, category_suggestion
-
+from kortravelcommon.feature import category
+from ktc.etl import category_catalog, category_suggestion, poi_extraction
 
 # --- 카탈로그 로더 ---
 
 
 def test_catalog_loads_full_table():
     cats = category_catalog.iter_categories()
-    assert len(cats) == 144
-    assert category_catalog.synced_on() == "2026-05-25"
+    assert [row["code"] for row in cats] == [
+        item.code for item in category.iter_categories(active_only=False)
+    ]
+    assert category_catalog.synced_on() == category.PLACE_CATEGORY_SYNCED_ON
+    # 교체 직전 144행의 필드·한글 경로·상대 순서를 고정한다. 신규 코드 추가는 허용한다.
+    old = {*_migration_codes(), "00000000"}
+    legacy = [row for row in cats if row["code"] in old]
+    assert len(legacy) == 144
+    assert hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest() == (
+        "02ad0732f5b9f08acbb3c31fd93774518f1a0b77c5e428e858cd1ef47ba78c85"
+    )
+
+
+def _migration_codes():
+    path = Path(__file__).resolve().parents[1] / "alembic/versions/20260627_0014_category_admin_codes.py"
+    return runpy.run_path(str(path))["_category_codes"]()
+
+
+def test_old_upgrade_uses_only_its_original_allowlist():
+    codes = _migration_codes()
+    assert codes[0] == "0" and "00000000" not in codes
+    assert hashlib.sha256(",".join(codes).encode()).hexdigest() == (
+        "1e6a21fea6988124cfd57babde8b99056a59f378b88c69087ada7e722285b5aa"
+    )
+
+
+async def test_common_categories_reach_review_and_both_prompts():
+    from ktc.api.routes import list_categories
+
+    choices = await list_categories()
+    assert choices[0] == {"code": "0", "label": "unknown", "depth": 0, "tier1_name": "unknown"}
+    items = [item for item in category.iter_categories() if item.code != "00000000"]
+    assert choices[1:] == [
+        {"code": item.code, "label": item.label, "depth": item.depth, "tier1_name": item.tier1_name}
+        for item in items
+    ]
+    catalog = category_catalog.prompt_catalog()
+    assert catalog.splitlines() == [f"{item.code}\t{item.label}" for item in items]
+    assert catalog in category_suggestion.build_prompt(name="등대")
+    assert catalog in poi_extraction.build_prompt(timestamped_transcript="등대", description_raw=None)
+    assert category_catalog.match_label("전통시장") == {"code": "05070000", "label": "편의 > 전통시장"}
+
+
+def test_new_codes_and_unknown_survive_extraction_and_export():
+    from ktc.models import ExtractedPlaceCandidate, TravelPlace
+    from ktc.services.feature_export_service import _build_payload
+
+    for code in ("01050400", "01080600", "01090000", "05070000", "06060000", "0"):
+        entry = {"name": "시험", "category_code": code}
+        assert category_suggestion.select_category_code(json.dumps(entry)) == code
+        result = poi_extraction.parse_extraction(json.dumps({"places": [entry]}))
+        assert result.places[0].category_code == code
+        place = TravelPlace(category_code_suggestion=category_catalog.normalize_code_or_unknown(code))
+        payload = _build_payload(
+            ExtractedPlaceCandidate(id=3), video=None, channel=None, playlist=None, place=place
+        )
+        assert payload["place"]["category_code_suggestion"] == code
+    for missing in ("00000000", "99999999", "", None):
+        assert category_catalog.normalize_code(missing) is None
+        assert category_catalog.normalize_code_or_unknown(missing) == "0"
 
 
 def test_catalog_is_known_code():

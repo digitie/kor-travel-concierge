@@ -11,29 +11,16 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
+from kortravelcommon.process_guard import group_rss_mb
+
 from ktc.core.config import get_settings
+
+# Common `process_guard` 감시자가 자식에게 감시자 PID를 알리는 환경 변수 이름(자식 `protect_child`와 같아야 한다).
+GUARD_PID_ENV = "KTC_PROVIDER_GUARD_PID"
 
 # 두 worker lane 및 harvest/poi_batch가 동일한 상한을 공유한다.
 _whisper_slots = asyncio.Semaphore(1)
 _caption_slots: asyncio.Semaphore | None = None
-
-
-def _group_rss_mb(group_id: int) -> float:
-    """Linux 프로세스 그룹의 RSS 합계. FFmpeg 등 자식도 같은 그룹에 속한다."""
-    total = 0
-    for entry in Path("/proc").glob("[0-9]*"):
-        try:
-            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-            if int(fields[2]) != group_id:
-                continue
-            for line in (entry / "status").read_text().splitlines():
-                if line.startswith("VmRSS:"):
-                    total += int(line.split()[1])
-                    break
-        except (OSError, ValueError, IndexError):
-            # 자식이 조회 도중 종료되면 해당 항목만 건너뛴다.
-            continue
-    return total / 1024
 
 
 async def _stop_group(process: asyncio.subprocess.Process) -> None:
@@ -103,7 +90,9 @@ async def run_provider_process(
                 process = await asyncio.create_subprocess_exec(
                     sys.executable,
                     "-m",
-                    "ktc.process_guard",
+                    "kortravelcommon.process_guard",
+                    "--env",
+                    GUARD_PID_ENV,
                     str(read_fd),
                     ",".join(map(str, slot_fds)),
                     str(memory_mb),
@@ -130,7 +119,7 @@ async def run_provider_process(
             started = asyncio.get_running_loop().time()
             try:
                 while process.returncode is None:
-                    if _group_rss_mb(process.pid) > memory_mb:
+                    if group_rss_mb(process.pid) > memory_mb:
                         raise RuntimeError(
                             f"자막 처리 메모리 한도 초과({memory_mb}MiB)"
                         )
@@ -165,9 +154,9 @@ async def run_provider_process(
 
 def main() -> None:
     """신뢰한 내부 provider만 실행하는 자식 프로세스 진입점."""
-    from ktc.process_guard import protect_provider
+    from kortravelcommon.process_guard import protect_child
 
-    protect_provider()
+    protect_child(GUARD_PID_ENV)
     from ktc.etl.transcript import (
         fetch_via_transcript_api,
         fetch_via_ytdlp,
