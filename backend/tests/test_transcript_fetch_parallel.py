@@ -463,8 +463,12 @@ async def test_caption_parallel_fetch_is_faster_than_sequential(session, monkeyp
     delay = 0.08
     sem = get_settings().CRAWL_MAX_CONCURRENT_VIDEOS  # 3 (병렬 실행 semaphore)
 
+    fetch_times: list[float] = []
+
     async def caption_fetcher(video_id: str) -> TranscriptResult:
+        fetch_times.append(time.monotonic())
         await asyncio.sleep(delay)
+        fetch_times.append(time.monotonic())
         return TranscriptResult(
             video_id=video_id,
             source="transcript_api",
@@ -475,7 +479,6 @@ async def test_caption_parallel_fetch_is_faster_than_sequential(session, monkeyp
     monkeypatch.setattr(batch_poi, "extract_batch", _no_candidates_extract())
 
     videos_par = await _seed_videos(session, "wcp", n)
-    started = time.monotonic()
     await batch_poi_service.process_video_batch(
         session,
         InMemoryMediaStore(),
@@ -484,13 +487,14 @@ async def test_caption_parallel_fetch_is_faster_than_sequential(session, monkeyp
         caption_fetcher=caption_fetcher,
         whisper_fetcher=None,
     )
-    parallel_elapsed = time.monotonic() - started
+    assert len(fetch_times) == n * 2
+    parallel_fetch = max(fetch_times) - min(fetch_times)
+    fetch_times.clear()
 
     videos_seq = await _seed_videos(session, "wcs", n)
     base_settings = get_settings()
     seq_settings = base_settings.model_copy(update={"CRAWL_MAX_CONCURRENT_VIDEOS": 1})
     monkeypatch.setattr(batch_poi_service, "get_settings", lambda: seq_settings)
-    started = time.monotonic()
     await batch_poi_service.process_video_batch(
         session,
         InMemoryMediaStore(),
@@ -499,16 +503,16 @@ async def test_caption_parallel_fetch_is_faster_than_sequential(session, monkeyp
         caption_fetcher=caption_fetcher,
         whisper_fetcher=None,
     )
-    sequential_elapsed = time.monotonic() - started
+    assert len(fetch_times) == n * 2
+    sequential_fetch = max(fetch_times) - min(fetch_times)
 
-    # 병렬화는 오직 fetch 단계에만 적용된다 — 나머지 Phase 1c(교정·저장·commit) 순차
-    # 오버헤드는 두 실행에 동일하게 들어가 벽시계 차이에서 상쇄된다. 따라서 절대 비율
-    # 대신 **차이**로 단언하면 상수 오버헤드·시스템 부하에 강건하다(플래키 회피).
+    # 병렬화는 오직 fetch 단계에만 적용된다. 그래서 첫 fetch 시작부터 마지막 fetch 끝까지만 잰다.
+    # 처리 전체 시간으로 재면 뒤따르는 Phase 1c(교정·저장·commit)의 DB 지연이 두 실행에 다르게
+    # 들어가, fetch가 정상이어도 차이가 사라져 가끔 실패했다.
     # 이론적 fetch 이득 = (전체 - 병렬 wave 수) × delay. 스케줄 지터 여유로 절반만 요구.
     waves_parallel = (n + sem - 1) // sem  # ceil(n/sem) = 2 (semaphore=3, n=6)
     theoretical_savings = (n - waves_parallel) * delay
-    assert parallel_elapsed < sequential_elapsed
-    assert sequential_elapsed - parallel_elapsed >= theoretical_savings * 0.5
+    assert sequential_fetch - parallel_fetch >= theoretical_savings * 0.5
 
 
 # --- 7. stage 이벤트 정합 — transcript_fetch는 영상당 정확히 1건 -------------
