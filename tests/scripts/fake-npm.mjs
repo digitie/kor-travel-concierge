@@ -26,6 +26,10 @@ const cli = 'node_modules/@playwright/test/cli.js';
 const { version } = packages['node_modules/@playwright/test'];
 writeFileSync(cli, FAKE_NPM_MODE === 'broken-cli' ? '' : `#!/usr/bin/env node\nconsole.log('Version ${version}');\n`);
 chmodSync(cli, 0o755);
+// 시험 라이브러리. 진짜처럼 @playwright/test가 playwright/lib/index.js를 읽는다(volume이 심볼릭 링크라 상대 경로로 적는다).
+writeFileSync('node_modules/@playwright/test/index.js', "module.exports = require('../../playwright/lib/index.js');\n");
+mkdirSync('node_modules/playwright/lib');
+writeFileSync('node_modules/playwright/lib/index.js', 'module.exports = { test() {}, defineConfig() {} };\n');
 mkdirSync('node_modules/.bin');
 symlinkSync('../@playwright/test/cli.js', 'node_modules/.bin/playwright');
 if (FAKE_NPM_MODE === 'fail') process.exit(1);

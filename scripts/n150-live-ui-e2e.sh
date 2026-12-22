@@ -218,12 +218,14 @@ fi
 export PATH="$node_root/bin:$PATH"
 hash -r
 # node_modules 재사용: 설치 키 stamp가 같고 트리가 package-lock.json과 같고 Playwright가 실제로 실행될 때만
-# npm ci를 건너뛴다(트리 검사는 package.json만 보므로 빠지거나 빈 실행 파일은 실행해 봐야 안다).
+# npm ci를 건너뛴다(트리 검사는 package.json만 보므로 빠지거나 빈 파일은 실행해 봐야 안다). `--version`은 시험 라이브러리를 읽지
+# 않아 따로 불러 본다. 실제 설정으로 `--list`를 돌리지는 않는다 — 시험 파일의 오류까지 설치 손상으로 보고 매번 다시 설치한다.
 # 설치가 필요하면 nice/ionice(idle)로 낮춘 npm ci가 cache volume을 먼저 본다(--prefer-offline).
 install_stamp=/work/node_modules/.live-e2e-install-key
 node_modules_ok() {
   node scripts/verify-node-modules-lock.mjs /work >/dev/null \
-    && [[ "$(env "${unset_args[@]}" node_modules/.bin/playwright --version 2>/dev/null)" == "Version ${LIVE_E2E_PLAYWRIGHT_VERSION}" ]]
+    && [[ "$(env "${unset_args[@]}" node_modules/.bin/playwright --version 2>/dev/null)" == "Version ${LIVE_E2E_PLAYWRIGHT_VERSION}" ]] \
+    && env "${unset_args[@]}" node -e 'const { test, defineConfig } = require("@playwright/test"); process.exit(typeof test === "function" && typeof defineConfig === "function" ? 0 : 1)' 2>/dev/null
 }
 if [[ "$LIVE_E2E_SKIP_NPM_CI" == 1 ]]; then
   echo "live_e2e_npm=reuse-unchecked"

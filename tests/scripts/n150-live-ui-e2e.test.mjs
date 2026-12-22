@@ -1,6 +1,6 @@
 // scripts/n150-live-ui-e2e.sh의 자격 파일 검사·값 비노출·인자 제한 계약.
 // sudo·stat·docker·gate는 가짜로 바꿔 root 없이 돈다(실제 브라우저·운영 접속 없음).
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
@@ -11,8 +11,13 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('../../scripts/n150-live-ui-e2e.sh', import.meta.url));
 const PASSWORD = 'pw-Zq8!value with space';
 
+// 시험마다 만든 임시 폴더는 결과와 관계없이 그 시험이 끝날 때 지운다.
+const roots = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
 function sandbox() {
   const root = mkdtempSync(join(tmpdir(), 'ktc-live-e2e-'));
+  roots.push(root);
   const bin = join(root, 'bin');
   mkdirSync(bin);
   const exe = (name, body) => {
@@ -211,6 +216,7 @@ const LOCK = {
   packages: {
     '': { name: 'fixture' },
     'node_modules/@playwright/test': { version: '1.65.0', integrity: 'sha512-a' },
+    'node_modules/playwright': { version: '1.65.0', integrity: 'sha512-p' },
     'node_modules/typescript': { version: '5.9.3', integrity: 'sha512-b' },
   },
 };
@@ -241,6 +247,7 @@ function installSandbox() {
       env: { FAKE_VOLUMES: volumes, FAKE_CONTAINER_LOG: log, ...env },
     });
     const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+    assert.deepEqual(lines.filter(line => line.startsWith('network ')), [], '시험이 네트워크를 쓰려 했습니다');
     return {
       status: result.status, output: result.output,
       installs: lines.filter(line => line.startsWith('npm ci ')),
@@ -318,6 +325,8 @@ test('설치 단계: .bin이 없거나 Playwright 파일이 비면 다시 설치
   for (const damage of [
     box => rmSync(join(box.modules, '.bin'), { recursive: true }),
     box => writeFileSync(join(box.modules, '@playwright', 'test', 'cli.js'), ''),
+    // --version은 통과하지만 시험을 읽지 못한다.
+    box => writeFileSync(join(box.modules, 'playwright', 'lib', 'index.js'), ''),
   ]) {
     const box = installSandbox();
     box.expectRun({}, 'install');
