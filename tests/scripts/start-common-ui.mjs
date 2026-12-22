@@ -1,7 +1,7 @@
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { cpSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 사용: node scripts/start-common-ui.mjs [port] [map-key-env]
@@ -18,10 +18,16 @@ mkdirSync(dirname(sessionStateDirectory), { recursive: true, mode: 0o700 });
 
 const salt = randomBytes(16);
 const hash = pbkdf2Sync(process.env.KTC_COMMON_UI_TEST_PASSWORD, salt, 310_000, 32, "sha256");
-const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", port], {
-  cwd: frontend,
+// 배포 이미지와 같은 파일로 띄운다(frontend/Dockerfile의 runner 단계와 같은 배치).
+const app = join(frontend, ".next/standalone");
+cpSync(join(frontend, "public"), join(app, "public"), { recursive: true });
+cpSync(join(frontend, ".next/static"), join(app, ".next/static"), { recursive: true });
+const child = spawn(process.execPath, ["server.js"], {
+  cwd: app,
   env: {
     ...process.env,
+    HOSTNAME: "127.0.0.1",
+    PORT: port,
     BACKEND_ORIGIN: "http://127.0.0.1:1",
     KTC_ADMIN_USERNAME: "test-operator",
     KTC_ADMIN_PASSWORD_HASH: ["pbkdf2_sha256", "310000", salt.toString("base64url"), hash.toString("base64url")].join("$"),
