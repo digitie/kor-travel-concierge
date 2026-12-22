@@ -13,10 +13,11 @@ import {
   DEFAULT_BFF_RESPONSE_HEADERS,
   createBffHandler,
 } from "@kor-travel/ui/admin-bff";
+import { isStateChangingMethod } from "@kor-travel/ui/admin-request";
 import { type NextRequest } from "next/server";
 
 import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
-import { adminUsernameFromEnv, requestSessionStatus } from "@/lib/auth";
+import { adminUsernameFromEnv, requestHasSameOrigin, requestSessionStatus } from "@/lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,10 @@ const proxy = createBffHandler({
     if (status !== "valid") {
       return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "1" } });
     }
+    // 값을 바꾸는 요청은 로그인·비밀번호 route와 같은 출처 규칙을 따른다.
+    if (isStateChangingMethod(request.method) && !requestHasSameOrigin(request)) {
+      return Response.json({ error: "INVALID_ORIGIN" }, { status: 403, headers: NO_STORE });
+    }
     const proxySecret = process.env.KTC_ADMIN_PROXY_SECRET?.trim();
     return {
       headers: {
@@ -55,12 +60,16 @@ const proxy = createBffHandler({
 type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function handle(request: NextRequest, context: RouteContext): Promise<Response> {
-  const { path } = await context.params;
+  const path = (await context.params).path ?? [];
+  // 경로 검증은 weather 중계와 같다. `%`가 남은 segment는 받지 않는다.
+  if (path.some((segment) => segment.includes("%"))) {
+    return Response.json({ error: "INVALID_PATH" }, { status: 400, headers: NO_STORE });
+  }
   // 로그인 기록은 로그인·로그아웃 route가 서버에서만 남긴다. 브라우저는 읽기만 한다.
-  if ((path ?? []).join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
+  if (path.join("/") === "admin/auth-events" && request.method !== "GET" && request.method !== "HEAD") {
     return Response.json({ error: "FORBIDDEN" }, { status: 403, headers: NO_STORE });
   }
-  return proxy(request, ["api", "v1", ...(path ?? [])]);
+  return proxy(request, ["api", "v1", ...path]);
 }
 
 export {

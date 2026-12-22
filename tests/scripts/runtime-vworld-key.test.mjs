@@ -1,5 +1,5 @@
 // 브라우저 지도 키 실행 시 주입(T-212)의 정적 계약과 build 산출물 검사 스크립트. Docker·브라우저 없이 돈다.
-// 실제 주입(실행 env → 지도 타일 요청, JS chunk 미포함)은 tests/e2e/common-ui.spec.ts가 next start로 본다.
+// 실제 주입(실행 env → 지도 타일 요청, JS chunk 미포함)은 tests/e2e/common-ui.spec.ts가 배포와 같은 서버로 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

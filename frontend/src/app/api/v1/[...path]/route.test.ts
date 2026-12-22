@@ -3,11 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({
   requestSessionStatus: vi.fn(async () => "valid"),
+  requestHasSameOrigin: (request: Request) => request.headers.get("origin") === "http://localhost",
   adminUsernameFromEnv: () => "unit-admin",
 }));
 vi.mock("@/lib/auth", () => auth);
 
-import { GET, POST } from "./route";
+import { DELETE, GET, PATCH, POST, PUT } from "./route";
 
 const backend = "http://backend.example.test:8000";
 const context = (path: string[]) => ({ params: Promise.resolve({ path }) });
@@ -61,11 +62,28 @@ it("Dagster 원본 링크(Link)와 생성 응답 Location을 브라우저 경로
     status: 201,
     headers: { link: '<https://dagster.example.test/runs/1>; rel="alternate"', location: `${backend}/api/v1/runs/9`, "set-cookie": "x=1" },
   })));
-  const response = await POST(new NextRequest("http://localhost/api/v1/runs", { method: "POST", body: "{}" }), context(["runs"]));
+  const response = await POST(new NextRequest("http://localhost/api/v1/runs", { method: "POST", body: "{}", headers: { Origin: "http://localhost" } }), context(["runs"]));
   expect(response.status).toBe(201);
   expect(response.headers.get("link")).toBe('<https://dagster.example.test/runs/1>; rel="alternate"');
   expect(response.headers.get("location")).toBe("/api/v1/runs/9");
   expect(response.headers.get("set-cookie")).toBeNull();
+});
+
+it.each([
+  ["POST", POST], ["PUT", PUT], ["PATCH", PATCH], ["DELETE", DELETE],
+] as const)("%s 요청을 확인한 뒤 전달한다", async (method, handler) => {
+  const send = vi.fn(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", send);
+  const call = (headers: Record<string, string>) =>
+    handler(new NextRequest("http://localhost/api/v1/settings", { method, headers }), context(["settings"]));
+  for (const headers of [{}, { Origin: "https://other.example.test" }] as Record<string, string>[]) {
+    const response = await call(headers);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "INVALID_ORIGIN" });
+  }
+  expect(send).not.toHaveBeenCalled();
+  expect((await call({ Origin: "http://localhost" })).status).toBe(200);
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it("경로 탈출 segment는 내부 API로 보내지 않는다", async () => {
@@ -73,6 +91,22 @@ it("경로 탈출 segment는 내부 API로 보내지 않는다", async () => {
   const response = await GET(new NextRequest("http://localhost/api/v1/x"), context(["..", "admin"]));
   expect(response.status).toBe(400);
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["읽기 전용", ["admin", "auth-events"], 403],
+  ["앞 segment의 `%`", ["%76ideos", "a"], 400],
+  ["뒤 segment의 `%`", ["videos", "a%2Db"], 400],
+  ["영상 ID", ["videos", "dQw4w9WgXcQ", "transcript"], 200],
+  ["한글과 콜론", ["videos", "제주:1", "transcript"], 200],
+] as const)("쓰기 요청의 경로를 확인한다: %s", async (_name, path, status) => {
+  const send = vi.fn(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", send);
+  const response = await POST(
+    new NextRequest("http://localhost/api/v1/x", { method: "POST", headers: { Origin: "http://localhost" } }), context([...path]),
+  );
+  expect(response.status).toBe(status);
+  expect(send).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
 });
 
 it("브라우저가 끊은 요청은 499로 흡수한다", async () => {
