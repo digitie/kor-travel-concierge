@@ -428,8 +428,12 @@ function isRelevantConsoleError(message: string) {
   return true;
 }
 
+// `page.request`는 브라우저와 달리 Origin을 붙이지 않아 직접 넣는다.
+const sameOrigin = (page: Page) => ({ Origin: new URL(page.url()).origin });
+
 async function createDisposableTerminalRun(page: Page): Promise<string> {
   const response = await page.request.post('/api/v1/harvest', {
+    headers: sameOrigin(page),
     data: {
       query: `KTC live delete verification ${Date.now()}`,
       max_videos: 1,
@@ -442,6 +446,7 @@ async function createDisposableTerminalRun(page: Page): Promise<string> {
 
   const stopResponse = await page.request.post(
     `/api/v1/runs/${created.job_id}/stop`,
+    { headers: sameOrigin(page) },
   );
   expect([200, 400]).toContain(stopResponse.status());
   await expect
@@ -461,6 +466,6 @@ async function createDisposableTerminalRun(page: Page): Promise<string> {
 }
 
 async function deleteDisposableRun(page: Page, jobId: string) {
-  const response = await page.context().request.delete(`/api/v1/runs/${jobId}`);
+  const response = await page.context().request.delete(`/api/v1/runs/${jobId}`, { headers: sameOrigin(page) });
   expect([200, 404]).toContain(response.status());
 }

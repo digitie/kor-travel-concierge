@@ -61,6 +61,7 @@ it.each([
 });
 
 vi.mock("./auth", () => ({
+  requestHasSameOrigin: () => true,
   requestSessionStatus: vi.fn(),
   adminUsernameFromEnv: () => "fixture-owner",
 }));

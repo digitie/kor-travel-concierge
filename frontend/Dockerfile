@@ -1,4 +1,4 @@
-# Kor Travel Concierge: 기존 full Next build/start 계약을 유지하는 비root 이미지.
+# Kor Travel Concierge 웹 이미지. 실행에 필요한 파일만 담고 root가 아닌 사용자로 실행한다.
 FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -17,23 +17,17 @@ ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL}
 COPY . .
 RUN npm run build
 
-FROM base AS runner
-ENV NODE_ENV=production
-COPY --from=builder /app/package.json /app/package-lock.json /app/.npmrc ./
-COPY --from=builder /app/next.config.mjs /app/postcss.config.mjs /app/tailwind.config.ts /app/tokens.css ./
-COPY --from=builder /app/tsconfig.json /app/next-env.d.ts ./
-# Manager의 기존 command는 build 후 start한다. standalone 전환이나 runtime 의존성
-# pruning 없이 같은 소스·설정·full node_modules를 유지한다.
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/src ./src
-COPY --from=builder /app/scripts ./scripts
-# prebuild가 복사한 MapLibre worker(public/maplibre)를 prebuilt start에서도 서빙한다.
+FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runner
+WORKDIR /app
+# Docker가 HOSTNAME에 컨테이너 ID를 넣으므로 주소를 지정한다.
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    PORT=3000
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+# standalone에는 public과 정적 파일이 없다. public에는 prebuild가 복사한 MapLibre worker가 있다.
 COPY --from=builder --chown=node:node /app/public ./public
-COPY --from=builder /app/vendor ./vendor
-COPY --from=builder --chown=node:node /app/.next ./.next
-# 재빌드/ISR/image cache와 Next가 생성·갱신하는 설정 파일만 이미지 안에서 쓸 수 있다.
-RUN mkdir -p /app/.next/cache \
-    && chown node:node /app /app/.next/cache /app/tsconfig.json /app/next-env.d.ts
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 USER node
 EXPOSE 3000
-CMD ["npm", "run", "start"]
+CMD ["node", "server.js"]

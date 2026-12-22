@@ -145,7 +145,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   frontend:
-    # 이미지 CMD `npm run start`가 next 자식 프로세스를 fork하므로 tini가 신호 전달과 zombie 회수를 맡는다.
+    # tini가 종료 신호 전달과 zombie 회수를 맡는다.
     init: true
     build:
       context: ./frontend

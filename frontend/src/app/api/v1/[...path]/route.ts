@@ -13,10 +13,11 @@ import {
   DEFAULT_BFF_RESPONSE_HEADERS,
   createBffHandler,
 } from "@kor-travel/ui/admin-bff";
+import { isStateChangingMethod } from "@kor-travel/ui/admin-request";
 import { type NextRequest } from "next/server";
 
 import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
-import { adminUsernameFromEnv, requestSessionStatus } from "@/lib/auth";
+import { adminUsernameFromEnv, requestHasSameOrigin, requestSessionStatus } from "@/lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +38,10 @@ const proxy = createBffHandler({
     if (status === "invalid") return Response.json({ error: "AUTH_REQUIRED" }, { status: 401, headers: NO_STORE });
     if (status !== "valid") {
       return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "1" } });
+    }
+    // 값을 바꾸는 요청은 로그인·비밀번호 route와 같은 출처 규칙을 따른다.
+    if (isStateChangingMethod(request.method) && !requestHasSameOrigin(request)) {
+      return Response.json({ error: "INVALID_ORIGIN" }, { status: 403, headers: NO_STORE });
     }
     const proxySecret = process.env.KTC_ADMIN_PROXY_SECRET?.trim();
     return {

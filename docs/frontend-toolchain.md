@@ -47,8 +47,10 @@ f2db107cc4bfb58115b890ea6198a2fe0c321e17 배포·로그인/공통 표·Pretendar
 
 Next의 client 공개 값(`NEXT_PUBLIC_API_BASE_URL`)은 production build에 고정된다. 이미 생성된 .next를 next start할 때 runtime ENV만 바꿔도 client 번들은 바뀌지 않는다. own Compose에서 그 공개 값을 변경하면 해당 공개 build 입력으로 이미지를 다시 빌드해야 한다. APP_ENV_FILE로 별도 파일을 쓰는 개발 경로는 기존 안내대로 --env-file의 보간 소스도 같은 파일로 맞춰야 한다. 기존 runtime env_file·server 인증값은 유지한다.
 
-운영 n150은 (2026-11-25 Manager root `.env` 기준 — Manager 기본값은 `build`) `KOR_TRAVEL_CONCIERGE_UI_START_MODE=prebuilt`로 이미지의 `.next`를 그대로 `npm run start`한다. 지도 키는 실행 env라 두 모드 모두에서 같은 방식으로 들어간다 — Manager가 root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY`를 UI 컨테이너 env `KTC_VWORLD_BROWSER_KEY`로 넘긴다. 아래 `build` 모드 설명은 그 모드를 쓸 때의 계약이다.
+웹 이미지에는 Next standalone이 고른 실행 파일만 담는다. eslint, typescript, 소스, `next` 명령은 없고, 이미지 안에서 다시 빌드할 수 없다. 서버는 `node server.js`로 뜨며 주소와 포트는 `HOSTNAME`과 `PORT`로 정한다. `next.config.mjs`는 빌드할 때 굳는다.
 
-Manager 정본은 이미 빌드된 이미지를 --no-build로 공식 재생성한 뒤, 컨테이너의 기존 command에서 npm run build→npm run start를 실행한다. 이때 공개 runtime ENV `NEXT_PUBLIC_API_BASE_URL`이 client 재컴파일 입력이 된다(지도 키는 build 입력이 아니라 start 뒤 서버가 읽는다). 이 정상 cold rebuild에 필요한 tokens.css는 globals.css의 상대 import 그대로 runner에 포함한다. full Next/node_modules·src·설정과 USER node 및 이미지 안 writable cache/생성 파일이라는 결정도 유지한다. 새 SDK API나 옵션을 발명하거나 start-only로 바꿔 누락을 숨기지 않는다.
+Manager는 이미지에 `server.js`가 있으면 시작 모드(`build`, `prebuilt`)와 관계없이 `node server.js`로 띄우고, 없는 옛 이미지는 전과 같은 npm 명령으로 띄운다. 그래서 이 이미지는 두 명령을 모두 아는 Manager(digitie/kor-travel-docker-manager#760)를 설치한 뒤에 배포한다. 지도 키는 두 경우 모두 실행 env다. Manager가 root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY`를 `KTC_VWORLD_BROWSER_KEY`로 넘긴다. 공개 값 `NEXT_PUBLIC_API_BASE_URL`을 바꾸려면 이미지를 다시 빌드한다.
+
+이미지를 만들 때 코드가 문자열 경로로 읽는 파일은 자동으로 들어가지 않는다. Manager의 `ktdctl ui-password`가 쓰는 비밀번호 모듈은 `next.config.mjs`의 `outputFileTracingIncludes`로 담는다.
 
 원 A의 tokens.css 누락과 원 B의 runtime-only 공개 입력은 최소 CSS resolver/Next static mapping 진단으로 old RED/new GREEN을 확인했다. 이 작은 진단은 기존 설치 모듈·로컬 Node22.22.2를 읽기 전용으로 사용했으며 canonical runtime/full bundle/image 수용을 뜻하지 않는다. 새 exact source의 원2 closure·정확 CI와 실제 nonroot image의 cold build→start/서로 다른 공개 build 값/client map 분기/server secret 비노출 검증은 남아 있다. 기존31997 cloud396/checkout10 및 별도 fresh archive10 원문은 그대로다.
