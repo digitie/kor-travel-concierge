@@ -235,8 +235,9 @@ install_stamp=/work/node_modules/.live-e2e-install-key
 playwright_bin=node_modules/.bin/playwright
 node_modules_ok() {
   node scripts/verify-node-modules-lock.mjs /work >/dev/null || return 1
-  [[ "$("$playwright_bin" test --config scripts/install-probe/playwright.config.ts --list 2>/dev/null)" \
-    == *"Total: 1 test in 1 file"* ]]
+  local out
+  out="$("$playwright_bin" test --config scripts/install-probe/playwright.config.ts --list 2>/dev/null)" || return 1
+  [[ "$out" == *"Total: 1 test in 1 file"* ]]
 }
 if [[ "$LIVE_E2E_SKIP_NPM_CI" == 1 ]]; then
   echo "live_e2e_npm=reuse-unchecked"

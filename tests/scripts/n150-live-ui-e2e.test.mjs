@@ -322,7 +322,7 @@ test('설치 단계: 키가 같아도 트리가 lockfile과 다르면 다시 설
 });
 
 test('설치 단계: 설치가 실패하거나 결과가 lockfile과 다르면 멈추고 키를 남기지 않는다', () => {
-  for (const mode of ['fail', 'fail-early', 'wrong-tree', 'broken-cli']) {
+  for (const mode of ['fail', 'fail-early', 'wrong-tree', 'broken-cli', 'list-exit-1']) {
     const box = installSandbox();
     const seen = box.live({ FAKE_NPM_MODE: mode });
     assert.equal(seen.installs.length, 1, mode);

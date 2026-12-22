@@ -34,6 +34,7 @@ const { test, defineConfig } = require(process.cwd() + '/node_modules/@playwrigh
 if (typeof test !== 'function' || typeof defineConfig !== 'function') process.exit(1);
 if (!existsSync(args[args.indexOf('--config') + 1])) process.exit(1);
 if (args.includes('--list')) console.log('Total: 1 test in 1 file');
+${FAKE_NPM_MODE === 'list-exit-1' ? 'process.exitCode = 1;' : ''}
 `);
 chmodSync(cli, 0o755);
 // 시험 라이브러리. 진짜처럼 @playwright/test가 playwright/lib/index.js를 읽는다(volume이 심볼릭 링크라 상대 경로로 적는다).
