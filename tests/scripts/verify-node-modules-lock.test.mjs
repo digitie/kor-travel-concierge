@@ -52,6 +52,11 @@ test('버전 불일치·누락·extraneous·link 아님은 실패한다', () => 
     [(root) => pkg(root, 'node_modules/typescript', '5.9.2'), /version node_modules\/typescript/],
     [(root) => rmSync(join(root, 'node_modules/playwright'), { recursive: true }), /missing node_modules\/playwright/],
     [(root) => pkg(root, 'node_modules/@evil/x', '1.0.0'), /extraneous node_modules\/@evil\/x/],
+    // lockfile에 중첩 항목이 없는 패키지, 있는 패키지, workspace 원본 밑에 몰래 들어간 패키지.
+    [(root) => pkg(root, 'node_modules/typescript/node_modules/evil', '1.0.0'), /extraneous node_modules\/typescript\/node_modules\/evil/],
+    [(root) => pkg(root, 'node_modules/@playwright/test/node_modules/playwright', '1.0.0'), /extraneous node_modules\/@playwright\/test\/node_modules\/playwright/],
+    [(root) => pkg(root, 'node_modules/playwright/node_modules/@evil/x', '1.0.0'), /extraneous node_modules\/playwright\/node_modules\/@evil\/x/],
+    [(root) => pkg(root, 'packages/a/node_modules/evil', '1.0.0'), /extraneous packages\/a\/node_modules\/evil/],
     [(root) => { rmSync(join(root, 'node_modules/a')); pkg(root, 'node_modules/a', '0.0.0'); }, /not a link node_modules\/a/],
   ]) {
     const root = fixture();

@@ -7,7 +7,8 @@
 //   - lockfile의 모든 설치 항목(`node_modules/...` 경로)이 있고 version이 같다
 //     (optional·devOptional 항목은 플랫폼 조건으로 빠질 수 있어 없으면 넘어간다).
 //   - link 항목(workspace)은 심볼릭 링크다.
-//   - lockfile이 아는 node_modules 디렉터리 안에 lockfile에 없는 패키지가 없다(extraneous).
+//   - 루트와 lockfile이 아는 모든 패키지의 node_modules 안에 lockfile에 없는 패키지가 없다(extraneous).
+//     lockfile에 중첩 항목이 하나도 없는 패키지 밑도 본다 — Node는 그 안의 패키지를 먼저 쓴다.
 // 파일은 package.json 몇천 개를 읽을 뿐이라 IO가 작다. 실패하면 exit 1이고 러너는 `npm ci`로 되돌린다.
 //
 // usage: node scripts/verify-node-modules-lock.mjs [repo-root]
@@ -22,10 +23,9 @@ const known = new Set();
 const containers = new Set(["node_modules"]);
 
 for (const [key, meta] of Object.entries(packages)) {
+  if (key && !meta.link) containers.add(`${key}/node_modules`); // link는 원본(workspace) 항목이 따로 있다.
   if (!key.includes("node_modules/")) continue; // 루트·workspace 원본은 checkout에 있다.
   known.add(key);
-  const cut = key.lastIndexOf("node_modules/");
-  containers.add(key.slice(0, cut + "node_modules".length));
   const dir = join(root, key);
   let stat;
   try {
