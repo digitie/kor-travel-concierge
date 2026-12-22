@@ -18,6 +18,9 @@ COPY . .
 RUN npm run build
 
 FROM base AS runner
+# Compose 상태 점검이 점검마다 Node를 띄우지 않고 curl을 부른다.
+COPY deploy/healthcheck-curl/install.sh /tmp/install-healthcheck-curl.sh
+RUN sh /tmp/install-healthcheck-curl.sh && rm /tmp/install-healthcheck-curl.sh
 # Docker가 HOSTNAME에 컨테이너 ID를 넣으므로 주소를 지정한다.
 ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
