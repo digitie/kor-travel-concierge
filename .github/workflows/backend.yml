@@ -10,6 +10,7 @@ on:
       - "dagster/**"
       - "scripts/check_application_install.py"
       - "Dockerfile.python"
+      - "docker-compose.yml"
       - "alembic.ini"
       - ".github/workflows/backend.yml"
   push:
@@ -21,6 +22,7 @@ on:
       - "dagster/**"
       - "scripts/check_application_install.py"
       - "Dockerfile.python"
+      - "docker-compose.yml"
       - "alembic.ini"
       - ".github/workflows/backend.yml"
 

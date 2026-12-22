@@ -106,12 +106,12 @@ services:
     command: python -m ktc.cli mcp
     env_file: *app-env-file
     ports:
-      - "${MCP_HOST_PORT:-12602}:12402"
+      - "${MCP_HOST_PORT:-12602}:12602"
     environment:
       <<: *python-env
       MCP_TRANSPORT: streamable-http
       MCP_HOST: 0.0.0.0
-      MCP_PORT: "12402"
+      MCP_PORT: "12602"
       MCP_STREAMABLE_HTTP_PATH: /mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"

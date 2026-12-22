@@ -326,7 +326,7 @@ class Settings(BaseSettings):
     MCP_WRITE_ENABLED: bool = False
     MCP_TRANSPORT: str = "stdio"
     MCP_HOST: str = "127.0.0.1"
-    MCP_PORT: int = 12402
+    MCP_PORT: int = 12602
     MCP_STREAMABLE_HTTP_PATH: str = "/mcp"
 
     # --- 4. 스케줄러(Dagster 실행자) 및 동시성 ---

@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ktc.core.config import Settings
+
 ROOT = Path(__file__).resolve().parents[2]
 
 CURL_PROBE = [
@@ -46,6 +48,14 @@ def test_api_health_cadence_is_at_least_thirty_seconds_and_keeps_failure_window(
     assert (hc["interval"], hc["timeout"], hc["retries"], hc["start_period"], hc["start_interval"]) == (
         "30s", "3s", 4, "30s", "5s",
     )
+
+
+def test_mcp_port_is_the_same_in_compose_and_settings_default():
+    mcp = _services()["mcp"]
+    published = [str(port).rsplit(":", 1)[-1] for port in mcp["ports"]]
+    default = str(Settings.model_fields["MCP_PORT"].default)
+    assert published == [default]
+    assert str(mcp["environment"]["MCP_PORT"]) == default
 
 
 def test_no_compose_healthcheck_spawns_python_or_node_or_a_shell():
