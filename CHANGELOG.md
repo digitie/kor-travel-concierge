@@ -9,9 +9,9 @@
 - Changed: 로그인 기록의 사유를 한국어로 보인다. 로그인 기록에 입력한 아이디 원문을 남기지 않는다.
 - Added: 외부에 발급하는 키마다 만료일, 1분과 하루 호출 한도, 쓸 수 있는 사이트를 정하고 설정 화면에서 사용량을 본다(migration 0042). 이미 발급한 키는 조건이 그대로이고 새로 발급할 때 1년, 1분 60회, 하루 10,000회(브라우저 지도는 1분 300회, 하루 20,000회)를 먼저 채워 둔다. 한도를 넘으면 429와 `Retry-After`로 답한다.
 - Changed: 외부 키 저장과 확인을 Common `external_keys`로 바꿨다. 외부 키는 읽기 권한으로만 발급한다. 새 키는 헤더로만 받고, 사이트를 정한 키만 `?key=`로 받는다. 그 사이트의 브라우저에서 부르려면 `CORS_ALLOW_ORIGINS`에도 사이트를 넣는다. 관리 API의 키 번호는 문자열이 됐다. `PUBLIC_API_KEY_CACHE_TTL_SECONDS`는 없앴다.
-- Changed: `API_KEYS`에 32자보다 짧은 값이나 예시 값이 있으면 API가 뜨지 않는다. 배포 전에 `python -m kortravelcommon.service_tokens API_KEYS`로 확인한다.
+- Changed: `API_KEYS`에 32자보다 짧은 값이나 예시 값이 있으면 API가 뜨지 않는다. 배포 전에 새 API 이미지에서 `python -m kortravelcommon.service_tokens API_KEYS`로 확인한다.
 - Fixed: 일반 설정 저장은 감사 기록과 함께 저장되거나 함께 취소된다.
-- Fixed: 작업과 수집 화면에서 목록을 자동으로 새로 읽을 때 열어 둔 확인 창과 도움말이 닫히지 않는다.
+- Fixed: 작업과 수집 화면에서 목록을 자동으로 새로 읽을 때 열어 둔 확인 창과 도움말이 닫히지 않는다. 작업이 끝나면 "중지를 요청했습니다." 안내를 지운다.
 - Changed: API와 MCP의 로그에서 주소에 든 키, 토큰, 검색어를 같은 규칙으로 가린다.
 - Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다.
 - Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.

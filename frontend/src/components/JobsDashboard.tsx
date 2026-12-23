@@ -35,6 +35,7 @@ import {
 import { crawlRunAttention, crawlRunStatus } from "@/lib/crawl-run-status";
 import {
   categoryDisplayLabel,
+  isTerminalRun,
   jobTypeDisplayLabel,
   targetTypeDisplayLabel,
 } from "@/lib/display-labels";
@@ -66,7 +67,6 @@ export function JobsDashboard() {
   const routeFeedback: RunActionFeedback | null = deletedJobId
     ? { kind: "deleted", jobId: deletedJobId }
     : null;
-  const feedback = runActionFeedback ?? routeFeedback;
 
   const queueQuery = useQuery({
     queryKey: RUN_QUEUE_QUERY_KEY,
@@ -98,6 +98,14 @@ export function JobsDashboard() {
   const activeCount = runningCount + pendingCount;
   const jobTypeOptions = queueQuery.data?.user_job_types ?? [];
   const historyRuns = runsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  // 중지한 작업이 끝나면 "중지를 요청했습니다."를 지운다. 결과는 이력의 상태가 보인다.
+  const stopFinished =
+    runActionFeedback?.kind === "stopped" &&
+    historyRuns.some(
+      (run) =>
+        run.job_id === runActionFeedback.jobId && isTerminalRun(run.state),
+    );
+  const feedback = stopFinished ? null : (runActionFeedback ?? routeFeedback);
   const historyTotal = runsQuery.data?.pages[0]?.total ?? historyRuns.length;
 
   function refresh() {

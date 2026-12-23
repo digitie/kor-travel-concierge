@@ -10,6 +10,7 @@ import JobDetailPage from "@/app/(admin)/jobs/[jobId]/page";
 import { CollectWorkspace } from "@/components/CollectWorkspace";
 import { JobsDashboard } from "@/components/JobsDashboard";
 import { RUN_QUEUE_QUERY_KEY } from "@/lib/api";
+import { JOB_HISTORY_STATE_ALL, JOB_HISTORY_TYPE_ALL } from "@/lib/jobs-history";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ jobId: "7" }),
@@ -96,4 +97,21 @@ test.each([
   await reread(key, after);
   expect(host.textContent).toContain("새로 읽은 값");
   expect(help.isConnected && help.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("중지를 요청한 작업이 끝나면 요청했다는 안내를 지운다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+    String(input).endsWith("/stop") ? Response.json({ job_id: "7", state: "running" }) : new Promise<Response>(() => undefined)));
+  const history = (state: string) => ({
+    pages: [{ items: [run(state, "작업")], total: 1, has_more: false, next_cursor: null }], pageParams: [null],
+  });
+  const historyKey = ["runs", "jobs", false, JOB_HISTORY_STATE_ALL, JOB_HISTORY_TYPE_ALL];
+  client.setQueryData(historyKey, history("running"));
+  client.setQueryData(RUN_QUEUE_QUERY_KEY, queue("작업"));
+  await show(JobsDashboard);
+  await act(async () => button("중지").click());
+  await act(async () => [...dialog()!.querySelectorAll("button")].find((node) => node.textContent === "중지")!.click());
+  await vi.waitFor(() => expect(host.textContent).toContain("중지를 요청했습니다."));
+  await reread(historyKey, history("cancelled"));
+  expect(host.textContent).not.toContain("중지를 요청했습니다.");
 });

@@ -103,7 +103,7 @@ export function RunActionButtons({
         showFeedback={!onFeedback}
         restartBehavior={restartBehavior}
         restartResult={restartResult}
-        stopSucceeded={stopMutation.isSuccess}
+        stopRequested={stopMutation.isSuccess && state === "running"}
       />
     </div>
   );
@@ -114,13 +114,13 @@ function RunActionStatus({
   showFeedback,
   restartBehavior,
   restartResult,
-  stopSucceeded,
+  stopRequested,
 }: {
   error: Error | null;
   showFeedback: boolean;
   restartBehavior: "navigate" | "refresh";
   restartResult: RestartRunResult | undefined;
-  stopSucceeded: boolean;
+  stopRequested: boolean;
 }) {
   return (
     <>
@@ -148,7 +148,7 @@ function RunActionStatus({
             작업 보기
           </Link>
         </p>
-      ) : stopSucceeded && showFeedback ? (
+      ) : stopRequested && showFeedback ? (
         <p
           role="status"
           className="max-w-64 text-right text-[11px] text-text-secondary"
