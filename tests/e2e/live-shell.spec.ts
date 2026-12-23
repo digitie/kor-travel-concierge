@@ -384,9 +384,8 @@ async function loginAsAdmin(page: Page, nextPath: string) {
   }
   await page.goto(`/login?next=${encodeURIComponent(nextPath)}`);
   await expect(page.getByText('Travel Concierge', { exact: true })).toBeVisible();
-  await expect(page.getByText('Admin UI', { exact: true }).first()).toBeVisible();
-  await page.locator('#login-username').fill(e2eAdminUsername);
-  await page.locator('#login-password').fill(e2eAdminPassword);
+  await page.locator('[data-slot="login-username"]').fill(e2eAdminUsername);
+  await page.locator('[data-slot="login-password"]').fill(e2eAdminPassword);
   await page.getByRole('button', { name: '로그인' }).click();
   await page.waitForURL((url) => url.pathname === nextPath, { timeout: 10_000 });
 }

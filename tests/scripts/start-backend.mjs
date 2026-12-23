@@ -50,6 +50,10 @@ const child = spawn(
       // 검증한다. frontend 런처와 같은 E2E 전용 값을 주입해 하니스를 hermetic하게
       // 유지하고, 호스트의 운영용 KTC_ADMIN_PROXY_SECRET 상속에 의존하지 않는다.
       KTC_ADMIN_PROXY_SECRET: e2eAdminProxySecret,
+      // 운영 콘솔 역할이 없으면 권한 조회가 403이고 화면이 세션을 폐기해 설정 화면을 열 수 없다.
+      KTC_OPS_USER_ROLES: JSON.stringify({
+        admin: ["viewer", "log_reader", "failure_operator", "destructive_admin"],
+      }),
       NEXT_PUBLIC_API_BASE_URL: `http://127.0.0.1:${backendPort}`,
       CORS_ALLOW_ORIGINS: [
         frontendOrigin,

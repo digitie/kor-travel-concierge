@@ -338,7 +338,8 @@ for (const width of [1280, 390]) {
       expect(box.y).toBe(0);
       await expectAdminShellWidth(page, { tolerance: 1 });
     }
-    // 로그인 화면에는 셸이 없다.
+    // 로그인 화면에는 셸이 없다. 로그인한 채로 열면 첫 화면으로 보내므로 쿠키를 지우고 연다.
+    await context.clearCookies();
     await page.goto("/login");
     await expect(page.locator('[data-slot="admin-shell"]')).toHaveCount(0);
     await context.close();
