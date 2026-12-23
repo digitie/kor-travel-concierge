@@ -3667,7 +3667,8 @@ async def update_settings_endpoint(
             continue
         values[key] = str_value
     try:
-        await settings_service.set_many(session, values)
+        # 설정과 감사 기록은 한 트랜잭션이다. commit은 아래 record가 한다.
+        await settings_service.set_many(session, values, commit=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # 암호화 key가 없어 provider 키를 쓸 수 없으면 `SecretKeyMissing` → 앱 처리기가 503 `SECRET_KEY_MISSING`.

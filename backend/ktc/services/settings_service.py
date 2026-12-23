@@ -42,6 +42,7 @@ from ktc.core.config import (
 from ktc.etl.llm_client import LlmRuntime
 from ktc.models import SystemSetting
 from ktc.models.system_setting import PROVIDER_SECRET_KEYS
+from ktc.services import audit_service
 
 logger = logging.getLogger(__name__)
 
@@ -158,8 +159,12 @@ async def set_setting(
     return row
 
 
-async def set_many(session: AsyncSession, values: dict[str, str]) -> list[str]:
+async def set_many(
+    session: AsyncSession, values: dict[str, str], *, commit: bool = True
+) -> list[str]:
     """여러 설정을 검증 후 하나의 트랜잭션으로 저장하고 바꾼 키 목록을 돌려준다(값은 돌려주지 않는다).
+
+    감사 기록처럼 함께 저장할 것이 있으면 `commit=False`로 부르고 호출자가 commit한다.
 
     provider 키가 섞였는데 암호화 key가 없으면 아무것도 쓰기 전에 `SecretKeyMissing`이다.
     """
@@ -170,13 +175,27 @@ async def set_many(session: AsyncSession, values: dict[str, str]) -> list[str]:
     rows: list[SystemSetting] = []
     for key, value in values.items():
         rows.append(await set_setting(session, key, value, commit=False))
-    await session.commit()
+    if commit:
+        await session.commit()
     return [row.key for row in rows]
+
+
+async def _record_key_change(session: AsyncSession, action: str, names: list[str]) -> None:
+    """`ktcctl`로 바꾼 provider 키의 감사 기록. 이름만 싣고 값·암호문·힌트는 싣지 않는다. commit은 호출자가 한다."""
+    await audit_service.record(
+        session,
+        actor_type="cli",
+        action=action,
+        target_type="system_settings",
+        payload={"keys": names},
+        commit=False,
+    )
 
 
 async def clear_secret(session: AsyncSession, name: str) -> bool:
     """저장한 provider 키 하나를 지운다(빈 값·힌트 없음). key가 없어도 된다 — 읽을 수 없게 된 값(key 분실·다른 key)을
     지워 `.env` 값이나 새 입력으로 돌아가는 복구 경로다. 지운 행이 있었으면 True. 값은 다루지 않는다.
+    지운 사실은 같은 트랜잭션에 감사 기록으로 남긴다.
     """
     if name not in SECRET_ENV_ATTRS:
         raise ValueError(f"알 수 없는 시크릿 키: {name}")
@@ -185,6 +204,7 @@ async def clear_secret(session: AsyncSession, name: str) -> bool:
         return False
     row.value = ""
     row.hint = None
+    await _record_key_change(session, "settings.secret_clear", [name])
     await session.commit()
     return True
 
@@ -193,6 +213,7 @@ async def rotate_secrets(session: AsyncSession) -> list[str]:
     """저장한 provider 키를 첫 key로 다시 암호화하고 바꾼 키 이름을 돌려준다(AC-16 key 교체 3단계).
 
     한 트랜잭션이다. 하나라도 지금 key 목록으로 풀리지 않으면 `SecretDecryptError`로 아무것도 바꾸지 않는다.
+    바꾼 키 이름은 같은 트랜잭션에 감사 기록으로 남긴다.
     """
     cipher = _require_cipher()
     rows = (
@@ -205,8 +226,11 @@ async def rotate_secrets(session: AsyncSession) -> list[str]:
     ).scalars().all()
     for row in rows:
         row.value = cipher.rotate(row.value)
+    names = [row.key for row in rows]
+    if names:
+        await _record_key_change(session, "settings.secret_rotate", names)
     await session.commit()
-    return [row.key for row in rows]
+    return names
 
 
 async def _load_db_settings(session: AsyncSession) -> dict[str, str]:

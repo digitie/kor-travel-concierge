@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -25,7 +26,7 @@ from ktc.core import config as config_module
 from ktc.core.config import get_settings
 from ktc.models import SystemSetting
 from ktc.models.system_setting import PROVIDER_SECRET_KEYS
-from ktc.services import settings_service
+from ktc.services import audit_service, settings_service
 
 MIGRATION = (
     Path(__file__).resolve().parents[1]
@@ -307,12 +308,23 @@ async def test_migration_grants_runtime_role_when_roles_are_split(engine):
             migration.context = original
 
 
+async def _key_changes(session) -> list[tuple[str, dict]]:
+    """`ktcctl`로 바꾼 키의 감사 기록. 다른 세션에서도 보이는 commit된 행만 읽는다."""
+    await session.rollback()
+    return [
+        (log.action, json.loads(log.payload_json))
+        for log in await audit_service.list_recent(session)
+        if log.actor_type == "cli"
+    ]
+
+
 async def test_rotate_secrets_reencrypts_with_first_key(session, monkeypatch):
     await settings_service.set_setting(session, "kakao_rest_api_key", PLAIN)
     old_key = get_settings().KTC_CREDENTIAL_ENCRYPTION_KEY.get_secret_value()
     before = (await _raw(session, "kakao_rest_api_key")).value
     _with_key(monkeypatch, f"{OTHER_KEY},{old_key}")
     assert await settings_service.rotate_secrets(session) == ["kakao_rest_api_key"]
+    assert await _key_changes(session) == [("settings.secret_rotate", {"keys": ["kakao_rest_api_key"]})]
     after = (await _raw(session, "kakao_rest_api_key")).value
     assert after != before
     assert SecretCipher.from_value(OTHER_KEY, required=True).decrypt(after) == PLAIN
@@ -341,6 +353,7 @@ async def test_rotate_secrets_changes_nothing_when_one_row_is_unreadable(session
         await settings_service.rotate_secrets(session)
     await session.rollback()
     assert (await _raw(session, "kakao_rest_api_key")).value == before
+    assert await _key_changes(session) == []
 
 
 async def test_clear_secret_recovers_unreadable_value_without_key(session, monkeypatch):
@@ -354,6 +367,8 @@ async def test_clear_secret_recovers_unreadable_value_without_key(session, monke
         getattr(get_settings(), "KAKAO_REST_API_KEY", "") or ""
     )
     assert await settings_service.clear_secret(session, "kakao_rest_api_key") is False
+    # 지운 적이 없는 두 번째 호출은 기록하지 않는다.
+    assert await _key_changes(session) == [("settings.secret_clear", {"keys": ["kakao_rest_api_key"]})]
     with pytest.raises(ValueError):
         await settings_service.clear_secret(session, "gemini_engine_version")
 
