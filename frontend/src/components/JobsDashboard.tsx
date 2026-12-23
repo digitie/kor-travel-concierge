@@ -55,6 +55,19 @@ function progressPercent(run: CrawlRunSummary): string {
   return `${Math.round(run.progress * 100)}%`;
 }
 
+/** 중지한 작업이 끝나면 "중지를 요청했습니다."를 지운다. 결과는 이력의 상태가 보인다. */
+function currentFeedback(
+  feedback: RunActionFeedback | null,
+  runs: CrawlRunSummary[],
+) {
+  const finished =
+    feedback?.kind === "stopped" &&
+    runs.some(
+      (run) => run.job_id === feedback.jobId && isTerminalRun(run.state),
+    );
+  return finished ? null : feedback;
+}
+
 export function JobsDashboard() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -98,14 +111,10 @@ export function JobsDashboard() {
   const activeCount = runningCount + pendingCount;
   const jobTypeOptions = queueQuery.data?.user_job_types ?? [];
   const historyRuns = runsQuery.data?.pages.flatMap((page) => page.items) ?? [];
-  // 중지한 작업이 끝나면 "중지를 요청했습니다."를 지운다. 결과는 이력의 상태가 보인다.
-  const stopFinished =
-    runActionFeedback?.kind === "stopped" &&
-    historyRuns.some(
-      (run) =>
-        run.job_id === runActionFeedback.jobId && isTerminalRun(run.state),
-    );
-  const feedback = stopFinished ? null : (runActionFeedback ?? routeFeedback);
+  const feedback = currentFeedback(
+    runActionFeedback ?? routeFeedback,
+    historyRuns,
+  );
   const historyTotal = runsQuery.data?.pages[0]?.total ?? historyRuns.length;
 
   function refresh() {
