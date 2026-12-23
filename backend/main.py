@@ -30,7 +30,6 @@ from kortravelcommon.secrets import (
     SecretKeyMissing,
 )
 from kortravelcommon.validation import safe_validation_errors
-from kortravelcommon.web.access_log import install_access_log_redaction
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
@@ -39,6 +38,7 @@ from ktc.api import ops as ops_api
 from ktc.api import router
 from ktc.api.routes import SELECTED_HIT_ERRORS
 from ktc.core import database, ops_console
+from ktc.core.access_log import install_log_redaction
 from ktc.core.config import get_settings
 from ktc.core.database import init_db
 from ktc.core.security import (
@@ -105,8 +105,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     """애플리케이션 팩토리."""
     settings = get_settings()
-    # `?key=`로 받은 키가 접근 로그와 오류 로그에 남지 않게 한다.
-    install_access_log_redaction()
+    install_log_redaction()
 
     app = FastAPI(
         title="Travel Concierge Admin UI API",

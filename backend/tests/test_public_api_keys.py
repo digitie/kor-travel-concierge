@@ -30,6 +30,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import is_read_scope_path, require_api_key
+from ktc.mcp_server.server import build_server
 from ktc.models import PUBLIC_API_KEY_TABLES, Base, PublicApiKey
 from ktc.services import audit_service, public_api_key_service
 from main import app, create_app
@@ -330,25 +331,31 @@ async def test_lifespan_reads_keys_and_writes_the_remaining_usage(engine, sessio
     assert [(row.operation, row.requests) for row in rows] == [("/fake", 1)]
 
 
-def test_access_log_hides_the_key_in_the_address():
-    create_app()
+@pytest.mark.parametrize("build", (create_app, build_server), ids=("api", "mcp"))
+@pytest.mark.parametrize("name", ("uvicorn.access", "httpx"))
+def test_logs_hide_keys_and_search_words_in_addresses(build, name):
     lines: list[str] = []
 
     class Keep(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
             lines.append(record.getMessage())
 
-    logger, handler = logging.getLogger("uvicorn.access"), Keep()
+    logger, handler = logging.getLogger(name), Keep()
+    for item in list(logger.filters):
+        logger.removeFilter(item)
+    build()
     logger.addHandler(handler)
     previous, logger.disabled = logger.level, False
     logger.setLevel(logging.INFO)
+    address = f"{READ}?key=FakeKeyValue0123456789&q=%EC%A0%9C%EC%A3%BC%20cafe&keyword=searchword&limit=1"
     try:
-        logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", f"{READ}?key=FakeKeyValue0123456789&limit=1", "1.1", 200)
+        logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", address, "1.1", 200)
     finally:
         logger.removeHandler(handler)
         logger.setLevel(previous)
     assert len(lines) == 1
-    assert "FakeKeyValue" not in lines[0] and "limit=1" in lines[0]
+    assert not [word for word in ("FakeKeyValue", "%EC%A0%9C", "cafe", "searchword") if word in lines[0]]
+    assert "limit=1" in lines[0]
 
 
 # ── migration 0042 ──

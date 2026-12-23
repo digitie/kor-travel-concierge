@@ -11,6 +11,8 @@
 - Changed: 외부 키 저장과 확인을 Common `external_keys`로 바꿨다. 관리 권한이 있는 외부 키는 더 발급하지 않는다. 새 키는 헤더로만 받고, 사이트를 정한 키만 `?key=`로 받는다. 관리 API의 키 번호는 문자열이 됐다. `PUBLIC_API_KEY_CACHE_TTL_SECONDS`는 없앴다.
 - Changed: `API_KEYS`에 32자보다 짧은 값이나 예시 값이 있으면 API가 뜨지 않는다. 배포 전에 `python -m kortravelcommon.service_tokens API_KEYS`로 확인한다.
 - Fixed: 일반 설정 저장은 감사 기록과 함께 저장되거나 함께 취소된다.
+- Fixed: 작업과 수집 화면에서 목록을 자동으로 새로 읽을 때 열어 둔 확인 창과 도움말이 닫히지 않는다.
+- Changed: API와 MCP의 로그에서 주소에 든 키, 토큰, 검색어를 같은 규칙으로 가린다.
 - Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다.
 - Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.
 - Removed: 옛 APScheduler 실행기(`ktcctl scheduler`, compose `scheduler` 서비스, `scheduler/`)를 지웠다. 작업 실행은 Dagster 하나다.
