@@ -52,6 +52,7 @@ _JOB_LABELS = {
     "concierge_feature_exports": "결과 내보내기",
     "concierge_admin_region_refresh": "행정구역 갱신",
 }
+# SUSPENDED는 넣지 않는다. 1.13.24 host는 모르는 상태가 든 조회를 통째로 거절한다.
 _GROUPS = {
     "active": ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"],
     "finished": ["SUCCESS", "FAILURE", "CANCELED"],

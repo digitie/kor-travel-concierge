@@ -21,8 +21,8 @@ jobs:
   # 조각 형식(check)과 PR diff 규칙(policy)은 Common `tools/fragments.py`(재사용 workflow)가 본다.
   # 설정은 docs/fragments.toml(Common templates/fragments/concierge.toml 사본).
   journal:
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@8e98114307f909668340200973a3b80cead90969
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@f3b9e53da14be41145b34eaf7c8bf2f93b0ea8e1
     with:
       name: journal
-      common-ref: 8e98114307f909668340200973a3b80cead90969
+      common-ref: f3b9e53da14be41145b34eaf7c8bf2f93b0ea8e1
       config: docs/fragments.toml

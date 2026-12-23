@@ -19,8 +19,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -43,6 +43,11 @@ jobs:
       - run: node scripts/assert-no-baked-map-key.mjs .next
         env:
           KTC_VWORLD_BROWSER_KEY: ktc-ci-build-time-sentinel-7d41c0de
+      # 실제 이미지에 실행 파일만 들어갔는지 본다.
+      - name: 웹 이미지 검사
+        run: |
+          docker build --quiet --tag web .
+          docker run --rm -i --network none --workdir /app --entrypoint node web - --require public/maplibre < node_modules/@kor-travel/ui/check-web-image.cjs
       - run: npm ci --prefix ../tests --engine-strict --strict-peer-deps --no-audit --no-fund
       - run: npx --prefix ../tests playwright install --with-deps --only-shell chromium
       - run: npm --prefix ../tests run test:common-ui

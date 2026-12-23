@@ -237,7 +237,7 @@ claim해 실행합니다(ADR-48). 옛 APScheduler 실행자(`python -m ktc.cli s
 
 ```bash
 # backend 가상환경에서. webserver는 개발 전용이라 requirements에 넣지 않는다.
-pip install -c backend/application-constraints.txt -r dagster/requirements.txt dagster-webserver==1.13.24
+pip install -c backend/application-constraints.txt -r dagster/requirements.txt dagster-webserver==1.13.35
 export PYTHONPATH="$PWD:$PWD/backend" APP_ENV=local
 export DAGSTER_HOME="$(mktemp -d)"   # 버리는 sqlite instance. 공용 instance를 가리키지 않는다.
 alembic upgrade head                  # scheduler_control 행(legacy/0)을 만든다

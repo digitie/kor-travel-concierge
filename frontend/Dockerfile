@@ -1,10 +1,10 @@
 # Kor Travel Concierge 웹 이미지. 실행에 필요한 파일만 담고 root가 아닌 사용자로 실행한다.
-FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS base
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
 FROM base AS dependencies
-RUN npm install --global npm@12.0.1
+RUN npm install --global npm@12.2.3
 COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 RUN npm ci --engine-strict

@@ -175,7 +175,7 @@ statement 30초, lock 2초 상한을 적용한다. 기존 cgroup high-water admi
 Manager `config/docker-targets.yml`의 conc target을 shared로 선언하고, code-server command
 `-m ktc.dagster.definitions -p 12603`에서 workspace를 유도한다. shared instance의
 dagster/code_location 상한 2, concierge JOB_TAG 각 job 1, monitoring/resume=0을 실제
-정본에 결박한다. Dagster family는 Map/PinVi/Geo와 동일한 1.13.24/postgres 0.29.24다.
+정본에 결박한다. Dagster family는 Map/PinVi/Geo와 동일한 1.13.35/postgres 0.29.35다.
 Gemini 호환 protobuf 계열은 별도 dependency resolution과 실제 positive/negative gRPC health로 검증한다.
 API/MCP image에는 Dagster dependency를 설치하지 않고 API는 공용 bounded HTTP만 import한다.
 

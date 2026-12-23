@@ -66,7 +66,7 @@ jobs:
         run: |
           psql -h 127.0.0.1 -U postgres -d ktc_test -v ON_ERROR_STOP=1 -q             -c "ALTER SYSTEM SET fsync = off"             -c "ALTER SYSTEM SET synchronous_commit = off"             -c "ALTER SYSTEM SET full_page_writes = off"             -c "SELECT pg_reload_conf()"
           psql -h 127.0.0.1 -U postgres -d ktc_test -Atc "SHOW fsync" | grep -qx off
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip

@@ -53,7 +53,6 @@ export async function expectCallJson(page, button, expected, forbidden) {
     await expect(dialog).not.toBeVisible();
     await expect(button).toBeFocused();
 }
-/** 한 요청 행의 링크와 JSON이 작은 화면에서도 같은 공개 요청을 가리키는지 확인한다. */
 export async function expectInboundCall(page, options) {
     const table = (options.root ?? page).getByRole("table", { name: "인바운드 요청", exact: true });
     const link = table.getByRole("link", { name: options.requestId, exact: true });
