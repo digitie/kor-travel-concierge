@@ -114,7 +114,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     });
     await expect(originalRow).toBeVisible();
 
-    await originalRow.getByRole('button', { name: '수정' }).click();
+    await originalRow.getByRole('button', { name: '수정', exact: true }).click();
     const editDialog = page.getByRole('dialog');
     const queryInput = editDialog.locator('#recurring-edit-query');
     await expect(queryInput).toHaveValue('E2E 검색어 수정 전');
@@ -785,7 +785,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
 
     await loginAsAdmin(page, '/review?mode=table');
     await page.getByRole('row', { name: /성산 일출봉 카페/ }).click();
-    const googleHit = page.getByRole('button', { name: /^Google 저장 장소/ });
+    const googleHit = page.getByRole('button', { name: /^\d+ Google 저장 장소/ });
     await expect(googleHit).toBeEnabled();
     const googleMarker = page
       .getByRole('region', { name: 'VWorld 지도' })
@@ -814,11 +814,12 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     expect((await retryResponse).ok()).toBeTruthy();
 
     await expect.poll(() => resolveBodies.length).toBe(2);
+    // 값이 없으면 필드를 빼고 보낸다. 서버의 기본값이 null이다.
+    expect(resolveBodies[0].road_address ?? null).toBeNull();
     expect(resolveBodies[0]).toMatchObject({
       action: 'create_place',
       corrected_name: 'Google 저장 장소',
       official_address: '제주 Google 주소',
-      road_address: null,
       api_source: 'google',
       selected_hit: {
         provider: 'google',
@@ -1187,7 +1188,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await firstRow.click();
     await expect.poll(() => requests.searchQueries).toContain('자동 후보 1');
     await page
-      .getByRole('button', { name: /^검색 결과 자동 후보 1/ })
+      .getByRole('button', { name: /^\d+ 검색 결과 자동 후보 1/ })
       .click();
     await page.getByRole('button', { name: '저장', exact: true }).click();
 
@@ -3095,7 +3096,8 @@ async function loginAsAdmin(page: Page, nextPath: string) {
   await page.locator('[data-slot="login-username"]').fill(e2eAdminUsername);
   await page.locator('[data-slot="login-password"]').fill(e2eAdminPassword);
   await page.getByRole('button', { name: '로그인' }).click();
-  await page.waitForURL((url) => url.pathname === nextPath, { timeout: 10_000 });
+  const { pathname } = new URL(nextPath, 'http://e2e.local');
+  await page.waitForURL((url) => url.pathname === pathname, { timeout: 10_000 });
 }
 
 async function loginAsAdminWithQuery(page: Page, nextPath: string) {

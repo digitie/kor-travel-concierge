@@ -42,6 +42,13 @@ try {
   );
 }
 
+// next를 직접 띄우면 package.json의 predev가 돌지 않는다. 지도 worker를 여기서 복사한다.
+spawnSync(
+  process.execPath,
+  ["node_modules/@kor-travel/ui/copy-maplibre-worker.mjs"],
+  { cwd: frontendDir, stdio: "inherit" },
+);
+
 const child = spawn(
   command,
   args,
