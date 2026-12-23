@@ -45,6 +45,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
     }
     // 저장 성공 뒤 무효화된 설정을 다시 읽는다.
     if (url.endsWith("/api/v1/settings")) return Response.json(settings);
+    if (url.endsWith("/api/v1/settings/provider-keys")) return Response.json({ writable: true, provider_keys: [] });
     if (url.endsWith("/api/v1/admin/public-api-keys")) return Response.json([]);
     if (url.endsWith("/api/v1/admin/me")) return Response.json({ actor: "admin", roles: ["viewer", "operator", "admin"] });
     if (url.includes("/api/v1/audit-logs")) return Response.json([]);
@@ -104,7 +105,7 @@ it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", 
   const headings = (section: Element) =>
     [...section.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading]")].map(node => node.textContent?.trim());
   expect(headings(groups[1])).toContain("제공기관 API 키");
-  expect(headings(groups[2])).toContain("공개 API 키");
+  expect(headings(groups[2])).toContain("외부에 발급한 키");
   const status = () => aiSection()?.querySelector('[data-slot="settings-notice"][role="status"]');
   expect(status()?.textContent).toBe("");
   await save();
@@ -182,4 +183,61 @@ it.each(["switch", "failure"])("복원 중 이전 기록과 저장 동작을 폐
   });
   await expect(saveBefore()).rejects.toThrow("세션이 만료");
   expect(fetchMock.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(false);
+});
+
+const providerKeySection = () => [...document.querySelectorAll<HTMLElement>('[data-slot="settings-section"]')]
+  .find(section => [...section.querySelectorAll("[role=heading]")].some(h => h.textContent === "제공기관 API 키"));
+
+function providerKeys(writable = true) {
+  return {
+    writable,
+    provider_keys: [{
+      key: "kakao_rest_api_key", label: "Kakao REST API", env_var: "KAKAO_REST_API_KEY", env_visible: true,
+      source: "db", status: { configured: true, hint: "9f3a", error: null },
+      updated_at: "2026-12-20T03:00:00Z", updated_by: "admin",
+    }],
+  };
+}
+
+async function renderProviderKeys(answer: (body: unknown) => Response, writable = true) {
+  await render(200);
+  const others = vi.mocked(fetch).getMockImplementation()!;
+  const sent: unknown[] = [];
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (!String(url).endsWith("/api/v1/settings/provider-keys")) return others(url, init);
+    if (init?.method !== "PATCH") return Response.json(providerKeys(writable));
+    sent.push(JSON.parse(String(init.body)));
+    return answer(sent.at(-1));
+  });
+  // 창에 돌아온 것처럼 다시 확인하게 해 위의 응답으로 새로 그린다.
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(providerKeySection()?.textContent).toContain("Kakao REST API");
+  });
+  return sent;
+}
+
+it("입력한 외부 API 키만 보내고 거절한 이유를 아는 코드로만 보인다", async () => {
+  const sent = await renderProviderKeys(() =>
+    Response.json({ code: "INVALID_PROVIDER_KEY", detail: "서버 원문 fake-typed-value" }, { status: 422 }));
+  const input = providerKeySection()!.querySelector<HTMLInputElement>("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "fake-typed-value");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    providerKeySection()!.querySelector<HTMLButtonElement>('[data-slot="settings-save-bar"] button')!.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(sent).toEqual([{ provider_keys: { kakao_rest_api_key: "fake-typed-value" } }]);
+  expect(document.body.textContent).toContain("8~1,024자로 입력해 주세요");
+  expect(document.body.textContent).not.toContain("서버 원문");
+});
+
+it("암호화 키가 없으면 입력을 막고 지우기만 남긴다", async () => {
+  await renderProviderKeys(() => Response.json(providerKeys(false)), false);
+  expect(providerKeySection()!.querySelector("input")).toBeNull();
+  expect(providerKeySection()!.textContent).toContain("암호화 키가 없어");
+  expect([...providerKeySection()!.querySelectorAll("button")].map(b => b.textContent)).toContain("저장한 값 지우기");
 });

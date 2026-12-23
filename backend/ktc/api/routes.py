@@ -17,7 +17,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from kortravelcommon.admin_checks import CheckRegistry, CheckResult
-from kortravelcommon.settings import redact_secrets
+from kortravelcommon.external_keys import store as external_keys
+from kortravelcommon.external_keys.api import (
+    PublicApiKeyIssue,
+    PublicApiKeyIssued,
+    PublicApiKeyItem,
+    PublicApiKeyUpdate,
+    PublicApiKeyUsageItem,
+    issued_item,
+    key_item,
+    usage_items,
+)
+from kortravelcommon.provider_keys.api import (
+    ProviderKeySettings,
+    ProviderKeyUpdate,
+    provider_key_settings,
+)
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import func, select, text
@@ -45,6 +60,7 @@ from ktc.etl import (
 )
 from ktc.etl.youtube_client import YouTubeClient
 from ktc.models import (
+    PUBLIC_API_KEY_TABLES,
     LANE_BATCH,
     LANE_INTERACTIVE,
     AssetType,
@@ -77,6 +93,7 @@ from ktc.services import (
     login_event_service,
     place_export_service,
     place_service,
+    provider_key_service,
     public_api_key_service,
     settings_service,
     source_scan_service,
@@ -395,28 +412,6 @@ class AdminIdentity(BaseModel):
 
     actor: str
     roles: list[AdminRole]
-
-
-class PublicApiKeySummary(BaseModel):
-    id: int
-    label: str | None
-    key_hint: str
-    scope: Literal["read", "admin"]
-    state: str
-    created_at: datetime
-    created_by: str | None
-    revoked_at: datetime | None
-    revoked_by: str | None
-
-
-class PublicApiKeyCreateRequest(BaseModel):
-    label: str | None = Field(default=None, max_length=120)
-    scope: Literal["read", "admin"] = "read"
-
-
-class PublicApiKeyCreateResponse(BaseModel):
-    key: str
-    item: PublicApiKeySummary
 
 
 # --- 수집 작업 (crawl_runs) ---
@@ -1089,7 +1084,7 @@ async def place_search_endpoint(
 
         async def google() -> list[dict[str, Any]]:
             if google_error is not None:
-                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(google_error)})")
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({google_error.code})")
             if not google_key:
                 raise RuntimeError("GOOGLE_PLACES_API_KEY 미설정")
             return await place_search.search_google_places(
@@ -1098,7 +1093,7 @@ async def place_search_endpoint(
 
         async def kakao() -> list[dict[str, Any]]:
             if kakao_error is not None:
-                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(kakao_error)})")
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({kakao_error.code})")
             if not kakao_key:
                 raise RuntimeError("KAKAO_REST_API_KEY 미설정")
             return await place_search.search_kakao(
@@ -1107,7 +1102,7 @@ async def place_search_endpoint(
 
         async def naver() -> list[dict[str, Any]]:
             if naver_error is not None:
-                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(naver_error)})")
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({naver_error.code})")
             if not (naver_id and naver_secret):
                 raise RuntimeError("NAVER_SEARCH_CLIENT_ID/SECRET 미설정")
             return await place_search.search_naver_local(
@@ -3546,73 +3541,104 @@ async def list_login_events(
     return [_login_event_payload(event) for event in events]
 
 
-@router.get("/admin/public-api-keys", response_model=list[PublicApiKeySummary])
+# 발급, 바꾸기, 폐기는 감사 기록과 한 트랜잭션이다. commit은 audit_service.record가 하고, 그 뒤 refresh()로 이 프로세스에
+# 바로 반영한다. 다른 프로세스에는 5초 안에 닿는다.
+async def _record_public_api_key(
+    session: AsyncSession, action: str, key_id: str, payload: dict[str, Any]
+) -> None:
+    await audit_service.record(
+        session,
+        actor_type="web",
+        action=f"public_api_key.{action}",
+        target_type="public_api_key",
+        target_id=key_id,
+        payload=payload,
+    )
+    await public_api_key_service.session_public_api_keys(session).refresh()
+
+
+@router.get("/admin/public-api-keys", dependencies=[Depends(require_admin_proxy)])
 async def list_public_api_keys(
     limit: int = Query(default=100, ge=1, le=500),
-    _actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
-) -> list[PublicApiKeySummary]:
-    keys = await public_api_key_service.list_keys(session, limit=limit)
-    return [_public_api_key_payload(item) for item in keys]
+) -> list[PublicApiKeyItem]:
+    keys = await external_keys.list_public_api_keys(session, PUBLIC_API_KEY_TABLES, limit=limit)
+    return [key_item(key) for key in keys]
 
 
-@router.post(
-    "/admin/public-api-keys",
-    response_model=PublicApiKeyCreateResponse,
-    dependencies=[Depends(require_admin_role)],
-)
+@router.get("/admin/public-api-keys/{key_id}/usage", dependencies=[Depends(require_admin_proxy)])
+async def get_public_api_key_usage(
+    key_id: str = Path(max_length=20),
+    days: int = Query(default=30, ge=1, le=public_api_key_service.USAGE_KEEP_DAYS),
+    session: AsyncSession = Depends(get_session),
+) -> list[PublicApiKeyUsageItem]:
+    """키 하나의 날짜(KST)와 경로별 호출 수. 몇 초 늦을 수 있다."""
+    return usage_items(await external_keys.public_api_key_usage(
+        session, PUBLIC_API_KEY_TABLES, key_id=key_id, since=public_api_key_service.usage_since(days)
+    ))
+
+
+@router.post("/admin/public-api-keys", dependencies=[Depends(require_admin_role)])
 async def create_public_api_key(
-    payload: PublicApiKeyCreateRequest,
+    payload: PublicApiKeyIssue,
+    response: Response,
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
-) -> PublicApiKeyCreateResponse:
-    api_key, item = await public_api_key_service.create_key(
-        session,
-        label=payload.label,
-        created_by=actor,
-        scope=payload.scope,
-        commit=False,
-    )
-    await audit_service.record(
-        session,
-        actor_type="web",
-        action="public_api_key.create",
-        target_type="public_api_key",
-        target_id=str(item.id),
-        payload={"label": item.label, "key_hint": item.key_hint, "scope": item.scope},
-    )
-    public_api_key_service.invalidate_public_api_key_cache()
-    return PublicApiKeyCreateResponse(key=api_key, item=_public_api_key_payload(item))
+) -> PublicApiKeyIssued:
+    """키를 발급한다. 원문은 이 응답에 한 번만 나온다."""
+    try:
+        issued = await external_keys.issue_public_api_key(
+            session, PUBLIC_API_KEY_TABLES, created_by=actor, **payload.model_dump()
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result = issued_item(issued)
+    await _record_public_api_key(session, "create", result.item.id, result.item.model_dump(
+        mode="json", include={"label", "key_hint", "scopes", "expires_at", "per_minute", "per_day", "sites"}
+    ))
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
-@router.delete(
-    "/admin/public-api-keys/{key_id}",
-    response_model=PublicApiKeySummary,
-    dependencies=[Depends(require_admin_role)],
-)
+@router.patch("/admin/public-api-keys/{key_id}", dependencies=[Depends(require_admin_role)])
+async def update_public_api_key(
+    payload: PublicApiKeyUpdate,
+    key_id: str = Path(max_length=20),
+    session: AsyncSession = Depends(get_session),
+) -> PublicApiKeyItem:
+    """한도, 만료일, 허용한 사이트를 바꾼다. 보낸 항목만 바뀐다."""
+    try:
+        change = await external_keys.update_public_api_key(
+            session, PUBLIC_API_KEY_TABLES, key_id, payload.changes
+        )
+    except external_keys.PublicApiKeyNotEditable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if change is None:
+        raise HTTPException(status_code=404, detail="public API key not found")
+    if change.changed:
+        await _record_public_api_key(
+            session, "update", change.after.id, {"key_hint": change.after.key_hint, "changed": change.changed}
+        )
+    return key_item(change.after)
+
+
+@router.delete("/admin/public-api-keys/{key_id}", dependencies=[Depends(require_admin_role)])
 async def revoke_public_api_key(
-    key_id: int,
+    key_id: str = Path(max_length=20),
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
-) -> PublicApiKeySummary:
-    item = await public_api_key_service.revoke_key(
-        session,
-        key_id,
-        revoked_by=actor,
-        commit=False,
+) -> PublicApiKeyItem:
+    revoked = await external_keys.revoke_public_api_key(
+        session, PUBLIC_API_KEY_TABLES, key_id, revoked_by=actor
     )
-    if item is None:
+    if revoked is None:
         raise HTTPException(status_code=404, detail="active public API key not found")
-    await audit_service.record(
-        session,
-        actor_type="web",
-        action="public_api_key.revoke",
-        target_type="public_api_key",
-        target_id=str(item.id),
-        payload={"key_hint": item.key_hint, "scope": item.scope},
+    await _record_public_api_key(
+        session, "revoke", revoked.id, {"key_hint": revoked.key_hint, "scopes": list(revoked.scopes)}
     )
-    public_api_key_service.invalidate_public_api_key_cache()
-    return _public_api_key_payload(item)
+    return key_item(revoked)
 
 
 # --- 설정 ---
@@ -3659,28 +3685,37 @@ async def get_settings_endpoint(
 async def update_settings_endpoint(
     settings: dict[str, Any], session: AsyncSession = Depends(get_session)
 ) -> dict[str, Any]:
-    values: dict[str, str] = {}
-    for key, value in settings.items():
-        str_value = str(value)
-        # 비밀 키는 빈 값으로 덮어쓰지 않는다(미입력=변경 없음).
-        if key in settings_service.SECRET_ENV_ATTRS and not str_value:
-            continue
-        values[key] = str_value
+    values = {key: str(value) for key, value in settings.items()}
     try:
-        await settings_service.set_many(session, values)
+        # 설정과 감사 기록은 한 트랜잭션이다. commit은 아래 record가 한다.
+        await settings_service.set_many(session, values, commit=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # 암호화 key가 없어 provider 키를 쓸 수 없으면 `SecretKeyMissing` → 앱 처리기가 503 `SECRET_KEY_MISSING`.
-    # 비밀 값(API 키 등)은 감사 로그에 평문으로 남기지 않는다(공용 가림 규칙, `[REDACTED]`).
-    audit_payload = redact_secrets(settings, settings_service.SECRET_ENV_ATTRS)
     await audit_service.record(
         session,
         actor_type="web",
         action="settings.update",
         target_type="system_settings",
-        payload=audit_payload,
+        payload=settings,
     )
     return {"status": "updated", "settings": await settings_service.get_all(session)}
+
+
+# 저장, 지우기, 감사 기록은 공용 저장소가 한 트랜잭션으로 한다. 오류는 앱의 예외 처리기가 응답으로 바꾼다.
+@router.get("/settings/provider-keys", dependencies=[Depends(require_viewer_role)])
+async def get_provider_keys(session: AsyncSession = Depends(get_session)) -> ProviderKeySettings:
+    keys = provider_key_service.session_provider_keys(session)
+    return provider_key_settings(keys, await keys.statuses())
+
+
+@router.patch("/settings/provider-keys", dependencies=[Depends(require_admin_role)])
+async def update_provider_keys(
+    payload: ProviderKeyUpdate,
+    actor: str = Depends(require_admin_proxy),
+    session: AsyncSession = Depends(get_session),
+) -> ProviderKeySettings:
+    keys = provider_key_service.session_provider_keys(session)
+    return provider_key_settings(keys, await keys.save(payload.provider_keys, actor=actor))
 
 
 def _login_event_payload(event) -> LoginEventSummary:
@@ -3694,20 +3729,6 @@ def _login_event_payload(event) -> LoginEventSummary:
         user_agent=event.user_agent,
         next_path=event.next_path,
         created_at=event.created_at,
-    )
-
-
-def _public_api_key_payload(item) -> PublicApiKeySummary:
-    return PublicApiKeySummary(
-        id=item.id,
-        label=item.label,
-        key_hint=item.key_hint,
-        scope=item.scope,
-        state=item.state,
-        created_at=item.created_at,
-        created_by=item.created_by,
-        revoked_at=item.revoked_at,
-        revoked_by=item.revoked_by,
     )
 
 

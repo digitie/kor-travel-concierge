@@ -10,11 +10,9 @@ from typing import Any
 
 from kortravelcommon.prometheus_http import (
     gauge_refresh_loop,
-    initialize_closed_labels,
     metric_method,
     metric_route,
 )
-from kortravelcommon.secrets import SECRET_DECRYPT_FAILED, SECRET_KEY_MISSING
 from prometheus_client import (
     GC_COLLECTOR,
     PLATFORM_COLLECTOR,
@@ -27,7 +25,7 @@ from prometheus_client import (
 )
 from sqlalchemy import func, select
 
-from ktc.models import CrawlRun, RunState, SystemSetting
+from ktc.models import CrawlRun, RunState
 
 # prometheus_client의 기본 수집기(process/platform/gc)는 접두어가 없어 kor-travel
 # 계열의 서비스별 네임스페이스 규약(concierge=ktc_, docker-manager=ktdm_)을 벗어난다.
@@ -70,14 +68,6 @@ GEOCODE_PROVIDER_ERRORS = Counter(
     "지오코딩 보조 provider(Kakao·NCP) 호출 실패 수 — 파이프라인은 빈 후보로 계속한다",
     ("provider", "kind"),
 )
-SECRET_CODES = (SECRET_KEY_MISSING, SECRET_DECRYPT_FAILED)
-SECRET_UNREADABLE = Gauge(
-    "ktc_secret_unreadable",
-    "저장한 공급자 키 중 해당 오류로 읽지 못하는 값이 있으면 1",
-    ("code",),
-)
-initialize_closed_labels(SECRET_UNREADABLE, SECRET_CODES)
-
 RUN_METRICS_REFRESH_SUCCESS = Gauge(
     "ktc_crawl_run_metrics_refresh_success",
     "작업 DB 지표의 마지막 갱신 성공 여부(1=성공, 0=실패)",
@@ -143,13 +133,12 @@ def classify_error(error: str | None) -> str:
 
 
 _Counts = dict[tuple[str, str], int]
-_Snapshot = tuple[_Counts, _Counts, set[str]]
+_Snapshot = tuple[_Counts, _Counts]
 
 
 async def _load_run_metrics() -> _Snapshot:
     """수집 요청은 DB를 열지 않는다. 세션을 반환한 뒤 완전한 집계만 게시한다."""
     from ktc.core.database import async_session_factory
-    from ktc.services import settings_service
 
     async with async_session_factory() as session:
         state_rows = (
@@ -167,20 +156,6 @@ async def _load_run_metrics() -> _Snapshot:
             )
         ).all()
 
-        # 설정 화면과 같은 판정만 공유한다. 이름·값·힌트는 스냅샷에 넣지 않는다.
-        rows = await session.scalars(
-            select(SystemSetting).where(
-                SystemSetting.key.in_(tuple(settings_service.SECRET_ENV_ATTRS)),
-                SystemSetting.value != "",
-            )
-        )
-        cipher = settings_service.credential_cipher()
-        unreadable = {
-            error
-            for row in rows
-            if (error := settings_service.secret_status(row, "", cipher).error) is not None
-        }
-
     state_counts: dict[tuple[str, str], int] = defaultdict(int)
     for job_type, state, count in state_rows:
         state_counts[(label_value(job_type), label_value(state))] += int(count)
@@ -189,13 +164,11 @@ async def _load_run_metrics() -> _Snapshot:
     for job_type, last_error in failed_rows:
         error_counts[(label_value(job_type), classify_error(last_error))] += 1
 
-    return state_counts, error_counts, unreadable
+    return state_counts, error_counts
 
 
 def _publish_run_metrics(snapshot: _Snapshot) -> None:
-    state_counts, error_counts, unreadable = snapshot
-    for code in SECRET_CODES:
-        SECRET_UNREADABLE.labels(code).set(int(code in unreadable))
+    state_counts, error_counts = snapshot
     RUNS_BY_STATE.clear()
     for (job_type, state), count in state_counts.items():
         RUNS_BY_STATE.labels(job_type, state).set(count)

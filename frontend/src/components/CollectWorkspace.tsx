@@ -1,7 +1,6 @@
 "use client";
 
 import { OpsToneBadge } from "@kor-travel/ui/ops";
-import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ListChecksIcon, PencilIcon, Trash2Icon, ZapIcon } from "lucide-react";
@@ -10,8 +9,8 @@ import { useState } from "react";
 
 import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { HarvestConsole } from "@/components/HarvestConsole";
-import { HelpTip } from "@/components/HelpTip";
 import { JobDetailDialog } from "@/components/JobDetailDialog";
+import { DefaultCategoryHeader, LiveTable } from "@/components/LiveTable";
 import { EmptyState, PanelHeader } from "@/components/panels";
 import { RecurringEditDialog } from "@/components/RecurringEditDialog";
 import {
@@ -295,7 +294,7 @@ function OneTimeJobsPanel({
       ) : null}
       {runs.length > 0 ? (
         <div className="overflow-x-auto">
-          <VirtualTable
+          <LiveTable
             data={runs}
             getRowId={(run) => String(run.job_id)}
             columns={[
@@ -420,7 +419,7 @@ function JobsPanel({
       ) : null}
       {targets.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <VirtualTable
+          <LiveTable
             data={targets}
             getRowId={(target) => String(target.id)}
             columns={[
@@ -468,19 +467,7 @@ function JobsPanel({
               },
               {
                 id: "column-2",
-                header: () => (
-                  <>
-                    <span className="inline-flex items-center gap-1">
-                      기본 카테고리
-                      <HelpTip>
-                        새 장소의 카테고리를 자동으로 정하지 못했을 때 대신
-                        저장할 값입니다. &ldquo;미분류&rdquo;는 이 값을 지정하지
-                        않아, 자동 분류에 실패한 장소가 카테고리 없이 검수 큐에
-                        남는다는 뜻입니다.
-                      </HelpTip>
-                    </span>
-                  </>
-                ),
+                header: DefaultCategoryHeader,
                 enableSorting: false,
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from ktc.core.access_log import install_log_redaction
 from ktc.core.config import get_settings
 from ktc.core.database import async_session_factory, init_db
 from ktc.mcp_server.tools import ToolRuntime, register_mcp_tools, tool_metadata
@@ -15,6 +16,7 @@ def build_server(*, session_factory: Any = async_session_factory):
     from mcp.server import MCPServer
 
     settings = get_settings()
+    install_log_redaction()
     server = MCPServer(
         "kor-travel-concierge",
         instructions=(

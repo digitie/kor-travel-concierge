@@ -1,8 +1,8 @@
 # 공용 plane과 정확히 같은 Dagster family. API/MCP에는 설치하지 않는다.
-dagster==1.13.24
-dagster-postgres==0.29.24
-dagster-pipes==1.13.24
-dagster-shared==1.13.24
+dagster==1.13.35
+dagster-postgres==0.29.35
+dagster-pipes==1.13.35
+dagster-shared==1.13.35
 # 현재 Dagster/Common gRPC health 교집합. 실제 health positive/negative는 native에서 유지한다.
-protobuf==6.33.6
-kor-travel-common[dagster,http,ops,pg,secrets] @ git+https://github.com/digitie/kor-travel-common.git@dae61aeb842829ba0107a42c097574122fa2cfeb#subdirectory=packages/py/kor-travel-common
+protobuf==7.37.1
+kor-travel-common[dagster,http,ops,pg,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@921bb02bf8ca8affde867f4aa4f0e4ead1f6c512#subdirectory=packages/py/kor-travel-common

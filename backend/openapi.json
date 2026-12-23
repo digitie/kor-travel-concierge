@@ -2175,6 +2175,18 @@
       "OpsHost": {
         "additionalProperties": false,
         "properties": {
+          "cpu_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Count"
+          },
           "cpu_pct": {
             "anyOf": [
               {
@@ -3383,51 +3395,264 @@
         "title": "PlaceOpinionRequest",
         "type": "object"
       },
-      "PublicApiKeyCreateRequest": {
+      "ProviderKeyItem": {
+        "additionalProperties": false,
+        "description": "외부 API 키 하나의 상태.",
         "properties": {
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "env_visible": {
+            "description": "API가 이 환경 변수를 볼 수 있는가. 거짓이면 `none`은 저장하지 않았다는 뜻이다.",
+            "title": "Env Visible",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
           "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "description": "쓰는 값의 출처. `db`는 관리 화면에서 저장한 값, `env`는 환경 설정이다.",
+            "enum": [
+              "db",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProviderKeySecretStatus"
+          },
+          "updated_at": {
             "anyOf": [
               {
-                "maxLength": 120,
+                "format": "date-time",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Label"
+            "title": "Updated At"
           },
-          "scope": {
-            "default": "read",
-            "enum": [
-              "read",
-              "admin"
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Scope",
-            "type": "string"
-          }
-        },
-        "title": "PublicApiKeyCreateRequest",
-        "type": "object"
-      },
-      "PublicApiKeyCreateResponse": {
-        "properties": {
-          "item": {
-            "$ref": "#/components/schemas/PublicApiKeySummary"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
+            "title": "Updated By"
           }
         },
         "required": [
           "key",
-          "item"
+          "label",
+          "env_var",
+          "env_visible",
+          "source",
+          "status"
         ],
-        "title": "PublicApiKeyCreateResponse",
+        "title": "ProviderKeyItem",
         "type": "object"
       },
-      "PublicApiKeySummary": {
+      "ProviderKeySecretStatus": {
+        "additionalProperties": false,
+        "description": "저장한 값의 상태. 값은 담지 않는다.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "SECRET_KEY_MISSING",
+                  "SECRET_DECRYPT_FAILED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "저장한 값을 풀 수 없는 까닭. 이때 환경 설정의 값으로 대신하지 않는다.",
+            "title": "Error"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "끝 네 글자",
+            "title": "Hint"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "ProviderKeySecretStatus",
+        "type": "object"
+      },
+      "ProviderKeySettings": {
+        "additionalProperties": false,
+        "description": "관리 화면의 응답. 순서는 앱이 정한 허용 목록의 순서다.",
+        "properties": {
+          "provider_keys": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderKeyItem"
+            },
+            "title": "Provider Keys",
+            "type": "array"
+          },
+          "writable": {
+            "description": "암호화 키가 있어 새 값을 저장할 수 있는가. 지우기는 거짓이어도 된다.",
+            "title": "Writable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "writable",
+          "provider_keys"
+        ],
+        "title": "ProviderKeySettings",
+        "type": "object"
+      },
+      "ProviderKeyUpdate": {
+        "additionalProperties": false,
+        "description": "이름별 값. 빠진 이름과 빈 값은 그대로 두고 ``null``은 저장한 값을 지운다.\n\n형식이 틀리면 받은 값을 뺀 오류를 낸다. FastAPI의 기본 422 응답은 오류의 ``input``을 그대로\n싣기 때문에, 이름을 잘못 적은 요청의 키가 응답과 로그에 남을 수 있다.",
+        "properties": {
+          "provider_keys": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "이름 → 값. 빈 값은 그대로 두고 `null`은 저장한 값을 지운다.",
+            "maxProperties": 64,
+            "title": "Provider Keys",
+            "type": "object"
+          }
+        },
+        "required": [
+          "provider_keys"
+        ],
+        "title": "ProviderKeyUpdate",
+        "type": "object"
+      },
+      "PublicApiKeyIssue": {
+        "additionalProperties": false,
+        "description": "발급 요청. 한도는 반드시 보내며 ``null``은 제한 없음이다.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          },
+          "per_minute": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Minute"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Scopes",
+            "type": "array"
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "per_minute",
+          "per_day"
+        ],
+        "title": "PublicApiKeyIssue",
+        "type": "object"
+      },
+      "PublicApiKeyIssued": {
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PublicApiKeyItem"
+          }
+        },
+        "required": [
+          "api_key",
+          "item"
+        ],
+        "title": "PublicApiKeyIssued",
+        "type": "object"
+      },
+      "PublicApiKeyItem": {
+        "description": "목록의 한 줄. ``sites``가 ``null``이면 받는 방법에 제한이 없는 예전 키다.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -3445,9 +3670,21 @@
             ],
             "title": "Created By"
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "id": {
             "title": "Id",
-            "type": "integer"
+            "type": "string"
           },
           "key_hint": {
             "title": "Key Hint",
@@ -3463,6 +3700,40 @@
               }
             ],
             "title": "Label"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          },
+          "per_minute": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Minute"
           },
           "revoked_at": {
             "anyOf": [
@@ -3487,31 +3758,160 @@
             ],
             "title": "Revoked By"
           },
-          "scope": {
-            "enum": [
-              "read",
-              "admin"
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Scope",
+            "title": "Sites"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "expired",
+              "revoked"
+            ],
+            "title": "Status",
             "type": "string"
           },
-          "state": {
-            "title": "State",
-            "type": "string"
+          "today_limited": {
+            "title": "Today Limited",
+            "type": "integer"
+          },
+          "today_requests": {
+            "title": "Today Requests",
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "label",
           "key_hint",
-          "scope",
-          "state",
+          "status",
+          "scopes",
           "created_at",
           "created_by",
+          "expires_at",
           "revoked_at",
-          "revoked_by"
+          "revoked_by",
+          "per_minute",
+          "per_day",
+          "sites",
+          "last_used_at",
+          "today_requests",
+          "today_limited"
         ],
-        "title": "PublicApiKeySummary",
+        "title": "PublicApiKeyItem",
+        "type": "object"
+      },
+      "PublicApiKeyUpdate": {
+        "additionalProperties": false,
+        "description": "발급한 뒤 바꾸는 요청. 보낸 항목만 바꾼다. ``null``은 제한 없음이나 만료 없음이다.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          },
+          "per_minute": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Minute"
+          },
+          "sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sites"
+          }
+        },
+        "title": "PublicApiKeyUpdate",
+        "type": "object"
+      },
+      "PublicApiKeyUsageItem": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "integer"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key_id",
+          "day",
+          "operation",
+          "requests",
+          "limited"
+        ],
+        "title": "PublicApiKeyUsageItem",
         "type": "object"
       },
       "QueueReason": {
@@ -6027,7 +6427,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/PublicApiKeySummary"
+                    "$ref": "#/components/schemas/PublicApiKeyItem"
                   },
                   "title": "Response List Public Api Keys Api V1 Admin Public Api Keys Get",
                   "type": "array"
@@ -6055,6 +6455,7 @@
         "summary": "List Public Api Keys"
       },
       "post": {
+        "description": "키를 발급한다. 원문은 이 응답에 한 번만 나온다.",
         "operationId": "create_public_api_key_api_v1_admin_public_api_keys_post",
         "parameters": [
           {
@@ -6078,7 +6479,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PublicApiKeyCreateRequest"
+                "$ref": "#/components/schemas/PublicApiKeyIssue"
               }
             }
           },
@@ -6089,7 +6490,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicApiKeyCreateResponse"
+                  "$ref": "#/components/schemas/PublicApiKeyIssued"
                 }
               }
             },
@@ -6123,7 +6524,152 @@
             "name": "key_id",
             "required": true,
             "schema": {
+              "maxLength": 20,
               "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicApiKeyItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Revoke Public Api Key"
+      },
+      "patch": {
+        "description": "한도, 만료일, 허용한 사이트를 바꾼다. 보낸 항목만 바뀐다.",
+        "operationId": "update_public_api_key_api_v1_admin_public_api_keys__key_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "maxLength": 20,
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicApiKeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicApiKeyItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Update Public Api Key"
+      }
+    },
+    "/api/v1/admin/public-api-keys/{key_id}/usage": {
+      "get": {
+        "description": "키 하나의 날짜(KST)와 경로별 호출 수. 몇 초 늦을 수 있다.",
+        "operationId": "get_public_api_key_usage_api_v1_admin_public_api_keys__key_id__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "maxLength": 20,
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
               "type": "integer"
             }
           },
@@ -6149,7 +6695,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicApiKeySummary"
+                  "items": {
+                    "$ref": "#/components/schemas/PublicApiKeyUsageItem"
+                  },
+                  "title": "Response Get Public Api Key Usage Api V1 Admin Public Api Keys  Key Id  Usage Get",
+                  "type": "array"
                 }
               }
             },
@@ -6171,7 +6721,7 @@
             "APIKeyHeader": []
           }
         ],
-        "summary": "Revoke Public Api Key"
+        "summary": "Get Public Api Key Usage"
       }
     },
     "/api/v1/audit-logs": {
@@ -10034,6 +10584,116 @@
           }
         ],
         "summary": "Update Ai Search Settings"
+      }
+    },
+    "/api/v1/settings/provider-keys": {
+      "get": {
+        "operationId": "get_provider_keys_api_v1_settings_provider_keys_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeySettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Get Provider Keys"
+      },
+      "patch": {
+        "operationId": "update_provider_keys_api_v1_settings_provider_keys_patch",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeySettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Update Provider Keys"
       }
     },
     "/api/v1/source-targets": {

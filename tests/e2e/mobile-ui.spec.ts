@@ -53,11 +53,21 @@ const aiSearch = {
   can_edit: false,
 };
 
+const providerKeys = {
+  writable: true,
+  provider_keys: [
+    { key: "youtube_api_key", label: "YouTube Data API", env_var: "YOUTUBE_API_KEY", env_visible: true, source: "db", status: { configured: true, hint: "9f3a", error: null }, updated_at: "2026-12-20T03:00:00Z", updated_by: "admin" },
+    { key: "gemini_api_key", label: "Gemini API", env_var: "GEMINI_API_KEY", env_visible: true, source: "env", status: { configured: true, hint: null, error: null }, updated_at: null, updated_by: null },
+    { key: "deepseek_api_key", label: "DeepSeek API", env_var: "DEEPSEEK_API_KEY", env_visible: true, source: "none", status: { configured: false, hint: null, error: null }, updated_at: null, updated_by: null },
+  ],
+};
+
 async function mockDetailAndStatus(page: Page) {
   await page.route("**/api/v1/settings/ai-search", route => route.fulfill({ json: aiSearch }));
   await page.route(/\/api\/v1\/destinations\/candidates\/1\/detail$/, route => route.fulfill({ json: candidateDetail }));
   await page.route(/\/api\/v1\/runs\/queue$/, route => route.fulfill({ json: { items: [], running_count: 12_345, pending_count: 67_890, open_attention_count: 4_321, has_more: false, user_job_types: ["harvest"] } }));
-  await page.route(/\/api\/v1\/settings$/, route => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: { gemini_engine_version: "gemini-x", gemini_engine_default: "gemini-x", gemini_engine_options: ["gemini-x", "deepseek-y"], ai_preprompt: "", ai_preprompt_default: "", deepseek_api_key_set: false, api_keys: {} } }));
+  await page.route(/\/api\/v1\/settings$/, route => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: { gemini_engine_version: "gemini-x", gemini_engine_default: "gemini-x", gemini_engine_options: ["gemini-x", "deepseek-y"], ai_preprompt: "", ai_preprompt_default: "" } }));
+  await page.route(/\/api\/v1\/settings\/provider-keys$/, route => route.fulfill({ json: providerKeys }));
   await page.route(/\/api\/v1\/metrics$/, route => route.fulfill({ json: metrics }));
   await page.route(/\/api\/v1\/storage\/rustfs$/, route => route.fulfill({ json: { enabled: true, endpoint: "x", console_url: "x", retention_policy: "x", health: { ok: true, url: "x", status_code: 200, error: null }, assets: [] } }));
 }

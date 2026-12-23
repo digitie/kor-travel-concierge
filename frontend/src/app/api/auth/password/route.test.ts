@@ -44,9 +44,11 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
   try {
     const session = await signIn(current);
     expect(session.status).toBe(200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
+    let cookie = session.headers.get("set-cookie")!.split(";")[0];
     const read = () => GET(request("password", cookie));
-    expect((await read()).status).toBe(503);
+    const off = await read();
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ state: "unconfigured" });
     vi.stubEnv("KTC_UI_PASSWORD_DB", path);
     expect((await signIn(current)).status).toBe(503);
     initializePasswordStore(path, actor);
@@ -67,7 +69,11 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
     cross.headers.set("origin", "https://other.test");
     expect((await POST(cross)).status).toBe(403);
     expect(await (await read()).json()).toEqual({ version: 0 });
-    expect(await (await POST(change())).json()).toEqual({ version: 1 });
+    const changed = await POST(change());
+    expect(await changed.json()).toEqual({ version: 1 });
+    // 바꾸기 전의 쿠키는 끝나고, 바꾼 기기는 응답으로 받은 새 쿠키를 쓴다.
+    expect((await read()).status).toBe(401);
+    cookie = changed.headers.get("set-cookie")!.split(";")[0];
     expect((await POST(change())).status).toBe(409);
     expect((await signIn(current)).status).toBe(401);
     vi.stubEnv("KTC_ADMIN_PASSWORD_HASH", undefined);

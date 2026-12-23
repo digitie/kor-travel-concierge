@@ -1,42 +1,16 @@
+import { createAdminPageGate } from "@kor-travel/ui/admin-auth";
 import { NextRequest, NextResponse } from "next/server";
 
-import { requestSessionStatus, sanitizeLocalPath } from "@/lib/auth";
+import { adminAuth, sanitizeLocalPath } from "@/lib/auth";
 import { isPublicPath } from "@/lib/public-paths";
 
+// 쿠키의 유무가 아니라 세션을 검증한다. 상태 저장소 장애는 로그인으로 보내지 않고 503이라 쿠키가 남고, 설정 누락은 화면이면
+// 로그인 화면의 안내를 보게 한다. `/login`도 여기로 온다. 이미 로그인했으면 가려던 화면으로 보낸다.
+const gate = createAdminPageGate({ ...adminAuth, sanitizeNext: sanitizeLocalPath });
+
 export async function proxy(request: NextRequest) {
-  const pathname = request.nextUrl.pathname;
-  if (isPublicPath(pathname)) {
-    return NextResponse.next();
-  }
-
-  // 세션 판정은 `@kor-travel/ui/admin-session`(lib/auth.ts 설정)이 한다. 상태 저장소 장애(unavailable)는 로그인 이동
-  // 없이 503으로 재시도하게 한다(쿠키를 지우지 않는다). 설정 누락(misconfigured)은 재시도로 풀리지 않으므로 화면 요청은
-  // 로그인 화면으로 보내 `AUTH_MISCONFIGURED` 안내를 보게 하고, API 요청만 503이다.
-  const session = await requestSessionStatus(request);
-  if (session === "misconfigured" && !pathname.startsWith("/api/") && pathname !== "/login") {
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
-    return NextResponse.redirect(loginUrl);
-  }
-  if (session === "unavailable" || session === "misconfigured") {
-    return NextResponse.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { "Retry-After": "1" } });
-  }
-  if (session === "valid") {
-    if (pathname === "/login") {
-      const redirectPath = sanitizeLocalPath(request.nextUrl.searchParams.get("next"));
-      return NextResponse.redirect(new URL(redirectPath, request.url));
-    }
-    return NextResponse.next();
-  }
-
-  if (pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "AUTH_REQUIRED" }, { status: 401 });
-  }
-
-  const nextPath = `${pathname}${request.nextUrl.search}`;
-  const loginUrl = new URL("/login", request.url);
-  loginUrl.searchParams.set("next", nextPath);
-  return NextResponse.redirect(loginUrl);
+  if (isPublicPath(request.nextUrl.pathname)) return NextResponse.next();
+  return (await gate(request)) ?? NextResponse.next();
 }
 
 // 인증을 건너뛰는 것은 경로 prefix로만 정한다(public-paths.ts의 정적 prefix와 같은 집합). 예전 matcher는

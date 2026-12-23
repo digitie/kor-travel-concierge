@@ -126,9 +126,9 @@ origin을 포함한다. REST API는 `/api/v1` 프리픽스 아래에 노출되�
 주입한다(키는 브라우저에 노출되지 않음). 직접/외부(비-브라우저) 호출자는
 `X-API-Key`를 직접 보내며, 로컬(`APP_ENV=local/test/e2e`)은 무인증 우회, 외부 노출
 배포는 `APP_ENV=production`+`API_KEYS`로 인증을 강제한다(ADR-24). 정적 `API_KEYS`와
-`BACKEND_API_KEY`는 admin header credential로 취급하고, 외부 소비자는 DB에서 발급한
-`read` 키를 사용한다. `read`는 명시된 장소·feature·theme·category 공급 GET만
-허용하며 다른 모든 경로·method는 deny-by-default로 admin을 요구한다(ADR-36). 실제 무거운 작업
+`BACKEND_API_KEY`는 admin header credential로 취급하고, 외부 소비자는 설정 화면에서 발급한
+키를 사용한다. 발급한 키는 명시된 장소·feature·theme·category 공급 GET만
+부를 수 있고 다른 모든 경로·method는 정적 키나 관리자 proxy만 부른다(ADR-36). 실제 무거운 작업
 실행은 `scheduler`가 claim 방식으로 담당하여 API 서버와 MCP 서버가 직접 장시간
 작업을 수행하지 않게 한다.
 
@@ -143,11 +143,13 @@ GET 200·write/내부 GET 403, 구 admin key 401을 n150에서 검증했다.
 Next BFF만 호출한다. BFF는 세션을 검증한 뒤 서버 전용 `KTC_ADMIN_PROXY_SECRET`과
 actor header를 주입하고, FastAPI는 trusted proxy peer CIDR과 shared secret이 모두
 맞는 요청만 `/api/v1/admin/*`에 허용한다. 공개 REST API는 `X-API-Key` 헤더 또는
-VWorld 호환 `?key=` query parameter를 검증한다. query credential은 DB `read` 키만
-허용하고 admin·정적 키는 거부한다. Web UI에서 발급한 key는 DB에 hash·hint·`read|admin`
-scope만 저장하며, 활성 `key_hash → scope` mapping을 짧은 TTL로 메모리 캐시한다. 생성·폐기
-직후 cache를 무효화하고, scope 변경은 폐기 후 재발급으로만 수행한다. 무키 신뢰 CIDR 우회도
-`read` 공급 경로로 제한한다.
+VWorld 호환 `?key=` query parameter를 검증한다. 외부 키의 저장, 확인, 한도, 사용량은 Common
+`external_keys`가 맡는다. 원문은 저장하지 않고 SHA-256과 끝 6자리만 둔다. 키마다 만료일, 1분과
+하루 호출 한도, 쓸 수 있는 사이트를 정한다. 사이트를 정한 키는 그 사이트의 브라우저에서만 받고(`CORS_ALLOW_ORIGINS`에도 그 사이트가 있어야 한다),
+그 밖에 새로 발급하는 키는 헤더로만 받는다. 0042 전에 발급한 키는 전처럼 헤더와 `?key=`로 모두 통한다.
+API는 활성 키 목록을 메모리에 두고 5초마다 다시 읽으며, 발급·바꾸기·폐기 직후에도 읽는다. 한도는
+서버 보호용이며 정확한 계산에 쓰지 않는다. 사용량은 90일 동안 둔다. 정적 키는 `?key=`로 받지 않고,
+무키 신뢰 CIDR 우회는 공급 경로로 제한한다. 거부 사유는 `ktc_public_api_key_checks_total`로 센다.
 
 ---
 
@@ -169,8 +171,8 @@ scope만 저장하며, 활성 `key_hash → scope` mapping을 짧은 TTL로 메�
 - 사용자는 매칭되지 않은 장소의 원문, Gemini 추출명, 위치 단서, 후보 주소, 영상 타임스탬프를 보고 장소명·주소·좌표·카테고리를 직접 수정하거나 제외 처리할 수 있다.
 - 수동 보정 결과는 감사 로그와 함께 저장하며, 이후 같은 원문 또는 유사 장소가 등장하면 보정 근거로 재사용한다.
 - 실패 작업, 쿼터 사용량, 최근 MCP 쓰기 로그를 운영 패널에서 확인한다.
-- 설정 모달에서 공개 API key의 `read|admin` scope를 선택해 생성하고 목록에서 scope를
-  확인·폐기한다. 기본값은 `read`이며 생성된 key는 한 번만 평문으로 표시한다. 로그인
+- 설정 화면에서 외부에 발급한 키를 만들고, 한도와 만료를 바꾸고, 사용량을 보고, 폐기한다.
+  발급한 키의 원문은 한 번만 보인다. 로그인
   시도·성공·실패·로그아웃 기록도 같은 화면에서 확인한다.
 
 검수·작업·장소·테마 목록은 공통 `{items,next_cursor,has_more,total,newest_id,newer_than}`
@@ -597,6 +599,24 @@ claim은 `runtime.claim`이 `scheduler_control` admission 아래 lane·retry·at
 - `key` (String, PK)
 - `value` (String)
 - `updated_at` (DateTime)
+
+비밀이 아닌 설정만 읽고 쓴다. 외부 API 키의 옛 행은 이전 이미지로 되돌릴 때를 위해 남아 있고 앱은 읽지 않는다.
+
+### 6.9.1 `provider_api_keys`
+
+설정 화면에서 저장한 외부 API 키다. 모양과 규칙은 Common `provider_keys`를 따른다.
+
+- `key` (String, PK), `ciphertext` (Text, 암호문만), `hint` (끝 네 글자), `updated_at`, `updated_by`
+- 행이 있으면 그 값을 쓰고, 풀 수 없으면 환경 설정으로 대신하지 않고 그 키를 쓰는 작업만 막는다. 행이 없으면 환경 설정을 쓴다.
+
+### 6.9.2 `public_api_keys`, `public_api_keys_counters`, `public_api_keys_usage`
+
+외부에 발급한 키와 그 사용량이다. 모양과 규칙은 Common `external_keys`를 따른다.
+
+- `public_api_keys`: `label`, `key_hash`(고유), `key_hint`, `state`, `scopes`, `expires_at`, `per_minute`, `per_day`,
+  `sites`, 만든 때·폐기한 때와 사람. `scope`는 이전 이미지가 읽는 열이라 남겨 둔다.
+- `public_api_keys_counters`: 키마다 한 행. 마지막 사용 시각과 지금 분·날의 호출 수
+- `public_api_keys_usage`: 키·날짜·API마다 호출 수와 한도에 걸린 수
 
 ### 6.10 `audit_logs`
 

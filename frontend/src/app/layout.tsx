@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { QueryProvider } from "@/components/QueryProvider";
+import { BackDismissRoot } from "@kor-travel/ui/back-dismiss";
 import "@kor-travel/tokens/font.css";
 import "./globals.css";
 
@@ -20,6 +21,7 @@ export default function RootLayout({
   return (
     <html lang="ko" className="font-sans">
       <body>
+        <BackDismissRoot />
         <QueryProvider>{children}</QueryProvider>
       </body>
     </html>

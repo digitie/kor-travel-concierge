@@ -337,7 +337,7 @@ test('설치 단계: KTC_LIVE_E2E_FORCE_NPM_CI=1은 재사용할 수 있어도 �
   const box = installSandbox();
   box.expectRun({}, 'install');
   // npm이 버전만 답하고 설치는 못 하게 망가져도, 볼륨을 지우지 않고 강제 옵션으로 풀린다.
-  writeFileSync(join(box.nodeBin(), 'npm'), '#!/bin/bash\n[[ "$1" == --version ]] && { echo 12.0.1; exit 0; }\nexit 95\n');
+  writeFileSync(join(box.nodeBin(), 'npm'), '#!/bin/bash\n[[ "$1" == --version ]] && { echo 12.2.3; exit 0; }\nexit 95\n');
   assert.equal(box.expectRun({ KTC_LIVE_E2E_FORCE_NPM_CI: '1' }, 'install').nodeBuilds, 1);
   assert.equal(box.expectRun({}, 'reuse').nodeBuilds, 0);
 });
@@ -404,8 +404,8 @@ test('설치 단계: Node·npm 버전, npm ci 옵션, 아키텍처가 바뀌면 
   uname('aarch64');
   keys.push(keyOf());
   for (const [from, to] of [
-    ['node_version="26.13.1"', 'node_version="26.13.2"'],
-    ['npm_version="12.0.1"', 'npm_version="12.0.2"'],
+    ['node_version="26.15.1"', 'node_version="26.15.2"'],
+    ['npm_version="12.2.3"', 'npm_version="12.2.4"'],
     [' --ignore-scripts --prefer-offline"', ' --prefer-offline"'],
   ]) {
     box.editRunner(from, to);

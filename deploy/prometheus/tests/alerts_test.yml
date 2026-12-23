@@ -213,14 +213,14 @@ tests:
           - exp_labels: {severity: critical, code: SECRET_KEY_MISSING}
             exp_annotations:
               summary: "Concierge cannot read a stored provider secret"
-              description: "Stored secrets are unreadable with code SECRET_KEY_MISSING (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+              description: "Stored secrets are unreadable with code SECRET_KEY_MISSING (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value; PROVIDER_KEYS_NOT_LOADED: the key table has not been read since start). Provider calls that need the key fail until this is fixed."
       - eval_time: 25m
         alertname: KorTravelConciergeSecretUnreadable
         exp_alerts:
           - exp_labels: {severity: critical, code: SECRET_KEY_MISSING}
             exp_annotations:
               summary: "Concierge cannot read a stored provider secret"
-              description: "Stored secrets are unreadable with code SECRET_KEY_MISSING (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+              description: "Stored secrets are unreadable with code SECRET_KEY_MISSING (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value; PROVIDER_KEYS_NOT_LOADED: the key table has not been read since start). Provider calls that need the key fail until this is fixed."
       - eval_time: 26m
         alertname: KorTravelConciergeSecretUnreadable
         exp_alerts: []
@@ -240,14 +240,14 @@ tests:
           - exp_labels: {severity: critical, code: SECRET_DECRYPT_FAILED}
             exp_annotations:
               summary: "Concierge cannot read a stored provider secret"
-              description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+              description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value; PROVIDER_KEYS_NOT_LOADED: the key table has not been read since start). Provider calls that need the key fail until this is fixed."
       - eval_time: 25m
         alertname: KorTravelConciergeSecretUnreadable
         exp_alerts:
           - exp_labels: {severity: critical, code: SECRET_DECRYPT_FAILED}
             exp_annotations:
               summary: "Concierge cannot read a stored provider secret"
-              description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."
+              description: "Stored secrets are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value; PROVIDER_KEYS_NOT_LOADED: the key table has not been read since start). Provider calls that need the key fail until this is fixed."
       - eval_time: 26m
         alertname: KorTravelConciergeSecretUnreadable
         exp_alerts: []

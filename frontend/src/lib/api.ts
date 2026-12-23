@@ -1,5 +1,12 @@
 import { readAdminIdentityResponse } from "@kor-travel/ui/admin-identity";
-import type { SecretStatus } from "@kor-travel/ui/settings";
+import type {
+  ExternalKey,
+  ExternalKeyChanges,
+  ExternalKeyIssue,
+  ExternalKeyIssued,
+  ExternalKeyUsage,
+} from "@kor-travel/ui/public-api-keys";
+import type { ProviderKeyItem } from "@kor-travel/ui/settings";
 import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
 import {
   parseAiSearchSettings,
@@ -345,60 +352,18 @@ export type RuntimeSettings = {
   // 모든 AI 프롬프트 앞에 붙는 사전 프롬프트(미설정 시 기본 예제).
   ai_preprompt: string;
   ai_preprompt_default: string;
-  // DeepSeek 키는 평문으로 내려주지 않고 설정 여부만 노출한다.
-  deepseek_api_key_set: boolean;
-  // 각 API 키의 설정 여부(값은 내려주지 않는다). DB→.env 순으로 판정.
-  // configured·hint·error는 공용 SecretStatus 형식이다(hint는 끝 4자, 짧은 값이면 null).
-  // error는 저장한 값을 읽지 못할 때(암호화 key 없음·복호화 실패)만 온다 — 그 키는 읽기 전용이다.
-  api_keys?: Record<string, { set: boolean } & Partial<SecretStatus>>;
-  // provider 키 저장 가능 여부. 암호화 key(KTC_CREDENTIAL_ENCRYPTION_KEY)가 없으면 쓰기가 503이다.
-  secret_storage?: { writable: boolean; error: string | null; key_env: string };
 };
 
-// UI에서 관리하는 API 키 이름(라벨은 컴포넌트에서 매핑).
-export const API_KEY_NAMES = [
-  "youtube_api_key",
-  "gemini_api_key",
-  "google_places_api_key",
-  "naver_search_client_id",
-  "naver_search_client_secret",
-  "kakao_rest_api_key",
-  "vworld_service_key",
-  "kor_travel_geo_v2_api_key",
-  "deepseek_api_key",
-] as const;
-export type ApiKeyName = (typeof API_KEY_NAMES)[number];
-
-// 변경된 필드만 보낸다. 키는 새 값을 입력했을 때만 포함한다(빈 값은 미변경).
 export type RuntimeSettingsUpdate = {
   gemini_engine_version?: string;
   ai_preprompt?: string;
-  deepseek_api_key?: string;
-  youtube_api_key?: string;
-  gemini_api_key?: string;
-  google_places_api_key?: string;
-  naver_search_client_id?: string;
-  naver_search_client_secret?: string;
-  kakao_rest_api_key?: string;
-  vworld_service_key?: string;
-  kor_travel_geo_v2_api_key?: string;
 };
 
-export type PublicApiKeySummary = {
-  id: number;
-  label: string | null;
-  key_hint: string;
-  scope: "read" | "admin";
-  state: "active" | "revoked" | string;
-  created_at: string;
-  created_by: string | null;
-  revoked_at: string | null;
-  revoked_by: string | null;
-};
-
-export type PublicApiKeyCreateResponse = {
-  key: string;
-  item: PublicApiKeySummary;
+/** 외부 API 키의 상태(Common `provider_keys.api`). 값은 오지 않는다. */
+export type ProviderKeySettings = {
+  /** 암호화 키가 있어 새 값을 저장할 수 있는가. 지우기는 거짓이어도 된다. */
+  writable: boolean;
+  provider_keys: ProviderKeyItem[];
 };
 
 export type LoginEventSummary = {
@@ -1240,24 +1205,44 @@ export async function updateRuntimeSettings(
   });
 }
 
-export async function listPublicApiKeys(): Promise<PublicApiKeySummary[]> {
-  return requestJson<PublicApiKeySummary[]>("/api/v1/admin/public-api-keys");
+export function getProviderKeys(): Promise<ProviderKeySettings> {
+  return requestJson<ProviderKeySettings>("/api/v1/settings/provider-keys");
 }
 
-export async function createPublicApiKey(
-  label?: string,
-  scope: PublicApiKeySummary["scope"] = "read",
-): Promise<PublicApiKeyCreateResponse> {
-  return requestJson<PublicApiKeyCreateResponse>("/api/v1/admin/public-api-keys", {
-    method: "POST",
-    body: JSON.stringify({ label: label?.trim() || null, scope }),
+/** 빠진 이름은 그대로 두고 `null`은 저장한 값을 지운다. */
+export function updateProviderKeys(values: Record<string, string | null>): Promise<ProviderKeySettings> {
+  return requestJson<ProviderKeySettings>("/api/v1/settings/provider-keys", {
+    method: "PATCH",
+    body: JSON.stringify({ provider_keys: values }),
   });
 }
 
-export async function revokePublicApiKey(id: number): Promise<PublicApiKeySummary> {
-  return requestJson<PublicApiKeySummary>(`/api/v1/admin/public-api-keys/${id}`, {
-    method: "DELETE",
+const PUBLIC_API_KEYS = "/api/v1/admin/public-api-keys";
+
+export function listPublicApiKeys(): Promise<ExternalKey[]> {
+  return requestJson<ExternalKey[]>(PUBLIC_API_KEYS);
+}
+
+/** 원문은 이 응답에 한 번만 나온다. 캐시나 로그에 남기지 않는다. */
+export function createPublicApiKey(input: ExternalKeyIssue): Promise<ExternalKeyIssued> {
+  return requestJson<ExternalKeyIssued>(PUBLIC_API_KEYS, { method: "POST", body: JSON.stringify(input) });
+}
+
+/** 보낸 항목만 바뀐다. */
+export function updatePublicApiKey(id: string, changes: ExternalKeyChanges): Promise<ExternalKey> {
+  return requestJson<ExternalKey>(`${PUBLIC_API_KEYS}/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
   });
+}
+
+export function revokePublicApiKey(id: string): Promise<ExternalKey> {
+  return requestJson<ExternalKey>(`${PUBLIC_API_KEYS}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** 한국 날짜로 30일 치. */
+export function getPublicApiKeyUsage(id: string, signal: AbortSignal): Promise<ExternalKeyUsage[]> {
+  return requestJson<ExternalKeyUsage[]>(`${PUBLIC_API_KEYS}/${encodeURIComponent(id)}/usage`, { signal });
 }
 
 export async function listLoginEvents(): Promise<LoginEventSummary[]> {

@@ -1,17 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  clientIpForSecurity,
   createConciergeSession,
-  loginBucket,
   requestHasSameOrigin,
   requestSessionStatus,
   sanitizeLocalPath,
-  verifyAdminLogin,
+  trustedProxyHops,
 } from "@/lib/auth";
 
 const STRONG_SECRET = "0123456789abcdef0123456789abcdef01234567"; // >= 32 chars
@@ -22,15 +20,6 @@ beforeEach(async () => {
   baseEnv = { KTC_UI_SESSION_SECRET: STRONG_SECRET, KTC_ADMIN_USERNAME: "admin", KTC_UI_SESSION_STATE_DIR: directory };
 });
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
-
-// 기존 발급기(`pbkdf2_sha256$반복$salt$hash`, 패딩 없는 base64url)와 같은 형식의 시험용 해시.
-async function hashPassword(password: string, iterations = 310_000): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
-  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
-  return ["pbkdf2_sha256", String(iterations), b64(salt), b64(bits)].join("$");
-}
 
 function headers(values: Record<string, string | null>) {
   return { get: (name: string) => values[name.toLowerCase()] ?? null };
@@ -52,39 +41,6 @@ describe("sanitizeLocalPath", () => {
   });
 });
 
-describe("verifyAdminLogin", () => {
-  it("올바른 자격은 ok, 틀린 비밀번호·다른 계정은 invalid", async () => {
-    const env = { ...baseEnv, KTC_ADMIN_PASSWORD_HASH: await hashPassword("correct-horse") };
-    expect(await verifyAdminLogin({ username: "admin", password: "correct-horse" }, env)).toBe("ok");
-    expect(await verifyAdminLogin({ username: "admin", password: "wrong" }, env)).toBe("invalid");
-    expect(await verifyAdminLogin({ username: "intruder", password: "correct-horse" }, env)).toBe("invalid");
-  });
-  it("기존 발급기의 최소 반복 횟수와 200만 회 초과 설정을 모두 지원한다", async () => {
-    const input = { username: "admin", password: "테스트 공백 유지 " };
-    for (const iterations of [100_000, 2_000_001]) {
-      const env = { ...baseEnv, KTC_ADMIN_PASSWORD_HASH: await hashPassword(input.password, iterations) };
-      expect(await verifyAdminLogin(input, env)).toBe("ok");
-    }
-  });
-  it("반복 횟수가 부족하거나 세션 서명 설정이 약하면 로그인을 허용하지 않는다", async () => {
-    const input = { username: "admin", password: "테스트" };
-    const env = { ...baseEnv, KTC_ADMIN_PASSWORD_HASH: await hashPassword(input.password, 99_999) };
-    expect(await verifyAdminLogin(input, env)).toBe("invalid");
-    expect(await verifyAdminLogin(input, { ...env, KTC_UI_SESSION_SECRET: "short" })).toBe("misconfigured");
-    // 길이만 넘는 예시 값도 약한 비밀로 본다(공용 isStrongSessionSecret).
-    expect(await verifyAdminLogin(input, { ...env, KTC_UI_SESSION_SECRET: "a".repeat(40) })).toBe("misconfigured");
-  });
-  it("잘못 인코딩된 해시는 오류를 노출하지 않고 거부한다", async () => {
-    const input = { username: "admin", password: "테스트" };
-    const parts = (await hashPassword(input.password)).split("$");
-    parts[2] = "!";
-    expect(await verifyAdminLogin(input, { ...baseEnv, KTC_ADMIN_PASSWORD_HASH: parts.join("$") })).toBe("invalid");
-  });
-  it("해시/세션시크릿 미설정 시 misconfigured", async () => {
-    expect(await verifyAdminLogin({ username: "admin", password: "x" }, baseEnv)).toBe("misconfigured");
-  });
-});
-
 describe("session cookie sign/verify", () => {
   const at = (ms: number) => () => ms;
   it("정상 발급 토큰은 검증을 통과하고 기존 쿠키 형식(aud·v)을 유지한다", async () => {
@@ -93,6 +49,17 @@ describe("session cookie sign/verify", () => {
     expect((await session.verify(value)).status).toBe("valid");
     const payload = JSON.parse(Buffer.from(value.split(".")[0]!, "base64url").toString());
     expect(payload).toMatchObject({ aud: "kor-travel-concierge-ui", v: 2, sub: "admin" });
+  });
+  it("공용 UI 1.9.0이 발급한 쿠키가 그대로 통한다", async () => {
+    await writeFile(join(directory, "nonce"), "0123456789abcdef".repeat(4), { mode: 0o600 });
+    const issued = JSON.stringify({
+      aud: "kor-travel-concierge-ui", exp: 1800028800, fp: "NU8jjemea-44nNuOxIVRtl6LE3oaCK_vGaXtJlbGxrQ",
+      iat: 1800000000, sid: "CdtHCtm5uwNvF8v_SNXmHPIhe3gJReVybWDKxagdUP8", sub: "admin", v: 2,
+    });
+    const cookie = [Buffer.from(issued).toString("base64url"), "uJNI0IvAKcM-xzW3OzQng51_0gja-UR8DdFKM_6MK9o"].join(".");
+    const env = { ...baseEnv, KTC_UI_SESSION_SECRET: "fixture-only-0123456789abcdef0123456789ab" };
+    const request = { headers: headers({ "user-agent": "Mozilla/5.0 fixture" }) };
+    expect((await createConciergeSession(env, at(1_800_000_060_000)).verify(cookie, request)).status).toBe("valid");
   });
   it("서명 변조 토큰은 거부한다", async () => {
     const session = createConciergeSession(baseEnv, at(1_000_000));
@@ -143,21 +110,11 @@ describe("requestHasSameOrigin (CSRF origin check)", () => {
   });
 });
 
-describe("신뢰 프록시 IP와 로그인 버킷", () => {
-  const forwarded = { headers: headers({ "x-forwarded-for": "198.51.100.7, 203.0.113.9" }) };
-  it("신뢰 설정이 없으면 전달 헤더를 믿지 않는다", () => {
-    expect(clientIpForSecurity(forwarded, {})).toBeNull();
-  });
-  it("기존 참 플래그는 1단으로 보고 XFF 오른쪽 값을 쓴다(왼쪽 위조 값은 무시)", () => {
-    expect(clientIpForSecurity(forwarded, { KTC_UI_TRUST_FORWARDED_IPS: "true" })).toBe("203.0.113.9");
-    expect(clientIpForSecurity(forwarded, { KTC_UI_TRUST_FORWARDED_IPS: "2" })).toBe("198.51.100.7");
-  });
-  it("버킷은 IP·계정 해시이며 계정 대소문자를 구분하지 않는다", async () => {
-    const env = { KTC_UI_TRUST_FORWARDED_IPS: "1" };
-    const bucket = await loginBucket(forwarded, "Admin", env);
-    expect(bucket).toMatch(/^[0-9a-f]{64}$/);
-    expect(await loginBucket(forwarded, "admin ", env)).toBe(bucket);
-    expect(await loginBucket(forwarded, "victim", env)).not.toBe(bucket);
-    expect(await loginBucket(forwarded, "Admin", {})).not.toBe(bucket);
+describe("신뢰하는 프록시의 단 수", () => {
+  it("새 이름이 비었을 때만 옛 이름을 읽고 0도 값으로 본다", () => {
+    expect(trustedProxyHops({})).toBeUndefined();
+    expect(trustedProxyHops({ KTC_UI_TRUST_FORWARDED_IPS: "true" })).toBe("true");
+    expect(trustedProxyHops({ KTC_UI_TRUSTED_PROXY_HOPS: " ", KTC_UI_TRUST_FORWARDED_IPS: "1" })).toBe("1");
+    expect(trustedProxyHops({ KTC_UI_TRUSTED_PROXY_HOPS: "0", KTC_UI_TRUST_FORWARDED_IPS: "true" })).toBe("0");
   });
 });

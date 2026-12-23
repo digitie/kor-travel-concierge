@@ -27,7 +27,8 @@ from tests.crawl_harness import run_pending
 PATH = "/api/v1/settings/ai-search"
 OWNER = {"X-KTC-Actor": "operator-A", "X-KTC-Admin-Proxy-Secret": "test-proxy", "X-KTC-Roles": "admin"}
 OTHER = {**OWNER, "X-KTC-Actor": "admin"}
-KEY = {"X-API-Key": "test-admin"}
+STATIC_KEY = "fake-operator-key-0Qw8Zr2Lm5Tb7Xc4"
+KEY = {"X-API-Key": STATIC_KEY}
 GPT = "gpt-6-luna"
 CLAUDE = "claude-haiku-5-5"
 
@@ -40,7 +41,7 @@ async def client(session_factory, monkeypatch):
         API_AUTH_ENABLED=True,
         KTC_ADMIN_USERNAME="operator-A",
         KTC_ADMIN_PROXY_SECRET="test-proxy",
-        API_KEYS="test-admin",
+        API_KEYS=STATIC_KEY,
         KTC_OPENAI_API_KEY="fixture-openai",
         KTC_ANTHROPIC_API_KEY="",
         GEMINI_RATE_RPM=1,

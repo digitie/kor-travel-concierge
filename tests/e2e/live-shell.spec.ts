@@ -133,7 +133,7 @@ test.describe('n150 live UI 셸 검증', () => {
     await expect(page.getByRole('heading', { name: 'AI 엔진', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '제공기관 API 키', exact: true })).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: '공개 API 키', exact: true }),
+      page.getByRole('heading', { name: '외부에 발급한 키', exact: true }),
     ).toBeVisible();
     await expect(page.locator('#ai-engine-select')).toBeVisible();
 
@@ -384,9 +384,8 @@ async function loginAsAdmin(page: Page, nextPath: string) {
   }
   await page.goto(`/login?next=${encodeURIComponent(nextPath)}`);
   await expect(page.getByText('Travel Concierge', { exact: true })).toBeVisible();
-  await expect(page.getByText('Admin UI', { exact: true }).first()).toBeVisible();
-  await page.locator('#login-username').fill(e2eAdminUsername);
-  await page.locator('#login-password').fill(e2eAdminPassword);
+  await page.locator('[data-slot="login-username"]').fill(e2eAdminUsername);
+  await page.locator('[data-slot="login-password"]').fill(e2eAdminPassword);
   await page.getByRole('button', { name: '로그인' }).click();
   await page.waitForURL((url) => url.pathname === nextPath, { timeout: 10_000 });
 }

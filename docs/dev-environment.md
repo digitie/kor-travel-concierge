@@ -237,7 +237,7 @@ claim해 실행합니다(ADR-48). 옛 APScheduler 실행자(`python -m ktc.cli s
 
 ```bash
 # backend 가상환경에서. webserver는 개발 전용이라 requirements에 넣지 않는다.
-pip install -c backend/application-constraints.txt -r dagster/requirements.txt dagster-webserver==1.13.24
+pip install -c backend/application-constraints.txt -r dagster/requirements.txt dagster-webserver==1.13.35
 export PYTHONPATH="$PWD:$PWD/backend" APP_ENV=local
 export DAGSTER_HOME="$(mktemp -d)"   # 버리는 sqlite instance. 공용 instance를 가리키지 않는다.
 alembic upgrade head                  # scheduler_control 행(legacy/0)을 만든다
@@ -422,7 +422,7 @@ RustFS 매핑: `s3-api.<...>`=S3 API/공개 객체 URL(`RUSTFS_PUBLIC_BASE_URL`)
 ```bash
 APP_ENV=production
 API_AUTH_ENABLED=true
-API_KEYS=<강한 무작위 키>           # BFF/operator용 static admin 키
+API_KEYS=<32자 이상 무작위 키>       # BFF/operator용 static admin 키. 짧거나 예시 값이면 API가 뜨지 않음
 BACKEND_API_KEY=<위 API_KEYS 중 하나>  # BFF가 백엔드에 주입; API_KEYS와 동일해야 함
 CORS_ALLOW_ORIGINS=https://<web>
 NEXT_PUBLIC_API_BASE_URL=            # 비워 둠(same-origin BFF)

@@ -27,6 +27,7 @@ async def change(backend, expected_generation):
                         DagsterRunStatus.STARTING,
                         DagsterRunStatus.STARTED,
                         DagsterRunStatus.CANCELING,
+                        DagsterRunStatus.SUSPENDED,
                     ],
                 ),
                 limit=1,

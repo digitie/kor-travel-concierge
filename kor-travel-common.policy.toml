@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
+# kor-travel-concierge의 공통 정책 검사.
+schema = "kor-travel-common.policy.v1"
+repo = "kor-travel-concierge"
+
+[gate]
+workflow = ".github/workflows/ci.yml"
+
+[adoption]
+app = "frontend"
+lock = [
+  ["npm", "frontend/package-lock.json", "root"],
+  ["npm", "tests/package-lock.json", "root"],
+  ["requirements", "backend/requirements.txt", "backend"],
+  ["requirements", "dagster/requirements.txt", "dagster"],
+  ["requirements", "etl/requirements.txt", "etl"],
+  ["requirements", "mcp/requirements.txt", "mcp"],
+  ["requirements", "backend/application-constraints.txt", "backend"],
+]
+palette = [
+  ["frontend/tokens.css", "both", "ktc-text-primary", "ktc-text-secondary", "ktc-surface-page"],
+]
+ux = ["frontend"]
+tools-only = ["tests"]
+
+[[python]]
+root = "."
+constraints = ["backend/application-constraints.txt"]
+build-tools = true
+python-version = "3.12"
+
+[[frontend]]
+package = "frontend/package.json"
+lock = "frontend/package-lock.json"
+toolchain-manifests = ["tests/package.json"]
+node-dockerfiles = ["frontend/Dockerfile"]
+
+[migrations]
+config = "alembic-lint.toml"
+
+[fragments]
+config = "docs/fragments.toml"
+
+[ledger]
+config = ".github/task-ledger.toml"
+
+[redaction]
+scope = "docs"
+
+[alerts]
+config = "deploy/prometheus/lint.toml"
+
+[[own]]
+name = "설치 계약"
+run = ["python3", "-B", "-m", "unittest", "discover", "-s", "backend/tests", "-p", "test_application_build_contract.py"]

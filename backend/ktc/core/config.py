@@ -106,8 +106,6 @@ class Settings(BaseSettings):
     API_AUTH_ENABLED: bool = False
     # 허용 API 키 목록(쉼표 구분). 외부 노출 배포에서 반드시 설정한다.
     API_KEYS: str = ""
-    # Web UI에서 생성한 공개 API 키를 public request hot path에서 캐시하는 시간(초).
-    PUBLIC_API_KEY_CACHE_TTL_SECONDS: int = 60
     # 신뢰 CIDR에서 들어온 외부 클라이언트는 공개 API key 검증을 생략할 수 있다.
     # 기본은 비어 있어 명시 설정 없이는 우회하지 않는다.
     API_TRUSTED_CLIENT_CIDRS: str = ""

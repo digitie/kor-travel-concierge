@@ -52,6 +52,7 @@ _JOB_LABELS = {
     "concierge_feature_exports": "결과 내보내기",
     "concierge_admin_region_refresh": "행정구역 갱신",
 }
+# SUSPENDED는 넣지 않는다. Common의 RunStatus에 없어 그런 실행이 목록에 오르면 응답 전체가 실패한다.
 _GROUPS = {
     "active": ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"],
     "finished": ["SUCCESS", "FAILURE", "CANCELED"],

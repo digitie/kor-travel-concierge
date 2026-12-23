@@ -84,7 +84,7 @@ RUSTFS_CONSOLE_HOST_PORT=12105
 # 실행 환경 및 API 인증 (ADR-24)
 APP_ENV=local              # local/test/e2e는 무인증 우회, production은 X-API-Key 요구
 API_AUTH_ENABLED=false     # true이면 환경과 무관하게 인증 강제
-API_KEYS=                  # 외부 노출 배포의 BFF/operator용 static admin 키 목록
+API_KEYS=                  # 외부 노출 배포의 BFF/operator용 static admin 키 목록(항목마다 32자 이상)
 
 # PostgreSQL + PostGIS 목표(ADR-25, T-061)
 # Compose 컨테이너는 host.docker.internal:5432, 컨테이너 밖 로컬 venv는 localhost:5432 사용
@@ -208,4 +208,4 @@ Windows fallback이 필요한 경우에는 Windows 호스트의 `tests` 디렉�
 
 공용 Dagster 이관 설계와 drain/복구/rollback 절차: [적용 가이드](docs/dagster-adoption.md).
 
-선택 Node/npm, 두 private anchor와 현재 C11 수용 경계는 [도구 계약](docs/frontend-toolchain.md)을 따른다.
+Node와 npm 버전, 공용 화면 묶음, CI 순서는 [도구 계약](docs/frontend-toolchain.md)에 있다.

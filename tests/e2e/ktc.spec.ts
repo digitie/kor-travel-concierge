@@ -114,7 +114,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     });
     await expect(originalRow).toBeVisible();
 
-    await originalRow.getByRole('button', { name: '수정' }).click();
+    await originalRow.getByRole('button', { name: '수정', exact: true }).click();
     const editDialog = page.getByRole('dialog');
     const queryInput = editDialog.locator('#recurring-edit-query');
     await expect(queryInput).toHaveValue('E2E 검색어 수정 전');
@@ -785,7 +785,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
 
     await loginAsAdmin(page, '/review?mode=table');
     await page.getByRole('row', { name: /성산 일출봉 카페/ }).click();
-    const googleHit = page.getByRole('button', { name: /^Google 저장 장소/ });
+    const googleHit = page.getByRole('button', { name: /^\d+ Google 저장 장소/ });
     await expect(googleHit).toBeEnabled();
     const googleMarker = page
       .getByRole('region', { name: 'VWorld 지도' })
@@ -814,11 +814,12 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     expect((await retryResponse).ok()).toBeTruthy();
 
     await expect.poll(() => resolveBodies.length).toBe(2);
+    // 값이 없으면 필드를 빼고 보낸다. 서버의 기본값이 null이다.
+    expect(resolveBodies[0].road_address ?? null).toBeNull();
     expect(resolveBodies[0]).toMatchObject({
       action: 'create_place',
       corrected_name: 'Google 저장 장소',
       official_address: '제주 Google 주소',
-      road_address: null,
       api_source: 'google',
       selected_hit: {
         provider: 'google',
@@ -859,49 +860,57 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
       })
       .toBe('gemini-2.0-flash');
 
-    const panel = page.locator('[data-slot="public-api-key-panel"]');
-    const scopeSelect = panel.getByLabel('권한 범위');
-    await expect(scopeSelect).toHaveValue('read');
-    await panel.getByLabel('라벨', { exact: true }).fill('E2E 외부 소비자');
-    const createReadKeyResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/api/v1/admin/public-api-keys') &&
-        response.request().method() === 'POST',
-    );
-    await panel.getByRole('button', { name: '랜덤 생성', exact: true }).click();
-    const createdReadKey = await createReadKeyResponse;
-    expect(createdReadKey.ok()).toBeTruthy();
-    expect(createdReadKey.request().postDataJSON()).toMatchObject({
-      label: 'E2E 외부 소비자',
-      scope: 'read',
-    });
-    expect((await createdReadKey.json()).item.scope).toBe('read');
-    await expect(
-      panel.locator('[data-slot="public-api-key-row"][data-state="active"]', { hasText: 'E2E 외부 소비자' }),
-    ).toContainText('읽기 전용');
-
-    await panel.getByLabel('라벨', { exact: true }).fill('E2E 운영 자동화');
-    await scopeSelect.selectOption('admin');
-    const createKeyResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/api/v1/admin/public-api-keys') &&
-        response.request().method() === 'POST',
-    );
-    await panel.getByRole('button', { name: '랜덤 생성', exact: true }).click();
-    const createdKey = await createKeyResponse;
-    expect(createdKey.ok()).toBeTruthy();
-    expect((await createdKey.json()).item).toMatchObject({
-      label: 'E2E 운영 자동화',
-      scope: 'admin',
-      state: 'active',
-    });
-    await expect(panel.locator('[data-slot="public-api-key-value"]')).toBeVisible();
-    await expect(
-      panel.locator('[data-slot="public-api-key-row"][data-state="active"]', { hasText: 'E2E 운영 자동화' }),
-    ).toContainText('관리자');
-
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
+
+  for (const width of [1280, 390]) {
+    test(`외부 키를 발급하고 한도를 바꾸고 폐기한다 (${width}px)`, async ({ page }) => {
+      const errors = collectConsoleErrors(page);
+      await page.setViewportSize({ width, height: 900 });
+      await loginAsAdmin(page, '/settings');
+      const label = `E2E 외부 소비자 ${width}`;
+      const panel = page.locator('[data-slot="external-keys"]');
+      const list = panel.getByLabel('외부에 발급한 키', { exact: true }).filter({ visible: true });
+      const status = panel.getByRole('status').first();
+      const dialog = page.getByRole('dialog');
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      await panel.getByRole('button', { name: '키 발급', exact: true }).click();
+      await dialog.getByLabel('이름', { exact: true }).fill(label);
+      const issuing = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/v1/admin/public-api-keys') && response.request().method() === 'POST',
+      );
+      await dialog.getByRole('button', { name: '발급', exact: true }).click();
+      const issued = await issuing;
+      expect(issued.request().postDataJSON()).toMatchObject({
+        label, scopes: ['public:read'], per_minute: 60, per_day: 10_000, sites: [],
+      });
+      expect(issued.headers()['cache-control']).toContain('no-store');
+      const value = (await issued.json()).api_key as string;
+      await expect(page.locator('[data-slot="external-key-value"]')).toHaveText(value);
+      await fits();
+      await dialog.getByRole('button', { name: '닫기' }).first().click();
+      await expect(status).toHaveText(`‘${label}’ 키를 발급했습니다.`);
+      await expect(page.getByText(value)).toHaveCount(0);
+
+      await panel.getByRole('button', { name: `${label} 키 바꾸기` }).click();
+      await dialog.getByLabel('하루 한도(회)').fill('500');
+      await dialog.getByRole('button', { name: '저장', exact: true }).click();
+      await expect(status).toContainText('바꿨습니다');
+      await expect(list).toContainText('/ 500회');
+      await fits();
+
+      await panel.getByRole('button', { name: `${label} 키 사용량` }).click();
+      await panel.getByRole('button', { name: '목록으로' }).click();
+      await panel.getByRole('button', { name: `${label} 키 폐기` }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: '폐기' }).click();
+      await expect(status).toHaveText(`‘${label}’ 키를 폐기했습니다.`);
+      await expect(list).toContainText('폐기됨');
+      expectRelevantConsoleErrors(errors).toEqual([]);
+    });
+  }
 });
 
 test.describe('장소 cursor 페이지네이션 E2E 검증', () => {
@@ -1107,12 +1116,14 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await expect(page.getByText('처리 진행')).toBeVisible();
   });
 
-  test('저장·제외·page 끝 개별 삭제 뒤 다음 page 후보를 자동 선택한다', async ({
+  // 저장·제외의 자동 진행은 목록 길이와 상관없으므로 후보를 적게 둔다. 300건 page 경계는 다음 시험이 본다.
+  test('필터를 건 목록에서 저장·제외 뒤 다음 후보를 자동 선택한다', async ({
     page,
   }) => {
-    test.setTimeout(45_000);
     const errors = collectConsoleErrors(page);
-    const requests = await installReviewQueueMock(page);
+    const requests = await installReviewQueueMock(page, {
+      standardDomesticCandidateCount: 5,
+    });
 
     await loginAsAdmin(page, '/review?mode=table');
 
@@ -1165,7 +1176,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
         ),
       )
       .toBe(true);
-    await expect(page.getByText('300/301개 불러옴')).toBeVisible();
+    await expect(page.getByText('5/5개 불러옴')).toBeVisible();
     await expect(searchInput).toHaveValue('자동 후보 1');
 
     const firstRow = page.getByRole('row', { name: /자동 후보 1(?!\d)/ });
@@ -1179,7 +1190,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await firstRow.click();
     await expect.poll(() => requests.searchQueries).toContain('자동 후보 1');
     await page
-      .getByRole('button', { name: /^검색 결과 자동 후보 1/ })
+      .getByRole('button', { name: /^\d+ 검색 결과 자동 후보 1/ })
       .click();
     await page.getByRole('button', { name: '저장', exact: true }).click();
 
@@ -1199,6 +1210,49 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
       page.getByRole('row', { name: /자동 후보 3(?!\d)/ }),
     ).toHaveAttribute('aria-selected', 'true');
     await expect.poll(() => requests.searchQueries).toContain('자동 후보 3');
+
+    expect(requests.resolveBodies.map((body) => body.action)).toEqual([
+      'create_place',
+      'ignore',
+    ]);
+    expect(
+      new Set(requests.resolveBodies.map((body) => body.client_operation_id)).size,
+    ).toBe(2);
+    expect(requests.resolveCandidateIds).toEqual([1, 2]);
+    expect(
+      [...requests.processedCandidateIds].sort((left, right) => left - right),
+    ).toEqual([1, 2]);
+    await expect(page.getByText('3/3개 불러옴')).toBeVisible();
+
+    await expect(
+      page.getByRole('row', { name: /해외 숨김 후보/ }),
+    ).toHaveCount(0);
+
+    expectRelevantConsoleErrors(errors).toEqual([]);
+  });
+
+  test('page 끝 후보를 개별 삭제하면 같은 필터로 다음 page 후보를 자동 선택한다', async ({
+    page,
+  }) => {
+    test.setTimeout(45_000);
+    const errors = collectConsoleErrors(page);
+    const requests = await installReviewQueueMock(page);
+
+    await loginAsAdmin(
+      page,
+      '/review?sort=oldest&is_domestic=true&grounding=verified_raw&mode=table',
+    );
+
+    const searchInput = page.getByPlaceholder(
+      '장소명으로 검색 (Google·Kakao·Naver·Gemini)',
+    );
+    await expect(searchInput).toHaveValue('자동 후보 1');
+    await expect(page.getByText('300/301개 불러옴')).toBeVisible();
+
+    // 앞에서 처리한 후보가 있어도 다음 page는 처음 snapshot 기준으로 이어 읽어야 한다.
+    await page.getByRole('button', { name: '제외', exact: true }).click();
+    await expect.poll(() => requests.resolveCandidateIds).toEqual([1]);
+    await expect(searchInput).toHaveValue('자동 후보 2');
 
     const pageTailRow = page.getByRole('row', { name: /자동 후보 300/ });
     await pageTailRow.click();
@@ -1230,18 +1284,10 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
       page.getByRole('row', { name: /해외 숨김 후보/ }),
     ).toHaveCount(0);
 
-    expect(requests.resolveBodies.map((body) => body.action)).toEqual([
-      'create_place',
-      'ignore',
-    ]);
-    expect(
-      new Set(requests.resolveBodies.map((body) => body.client_operation_id)).size,
-    ).toBe(2);
-    expect(requests.resolveCandidateIds).toEqual([1, 2]);
     expect(
       [...requests.processedCandidateIds].sort((left, right) => left - right),
-    ).toEqual([1, 2, 300]);
-    await expect(page.getByText('298/298개 불러옴')).toBeVisible();
+    ).toEqual([1, 300]);
+    await expect(page.getByText('299/299개 불러옴')).toBeVisible();
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
@@ -3084,20 +3130,19 @@ async function expectSeedReady(page: Page) {
 async function loginAsAdmin(page: Page, nextPath: string) {
   await page.goto(`/login?next=${encodeURIComponent(nextPath)}`);
   await expect(page.getByText('Travel Concierge', { exact: true })).toBeVisible();
-  await expect(page.getByText('Admin UI', { exact: true }).first()).toBeVisible();
-  await page.locator('#login-username').fill(e2eAdminUsername);
-  await page.locator('#login-password').fill(e2eAdminPassword);
+  await page.locator('[data-slot="login-username"]').fill(e2eAdminUsername);
+  await page.locator('[data-slot="login-password"]').fill(e2eAdminPassword);
   await page.getByRole('button', { name: '로그인' }).click();
-  await page.waitForURL((url) => url.pathname === nextPath, { timeout: 10_000 });
+  const { pathname } = new URL(nextPath, 'http://e2e.local');
+  await page.waitForURL((url) => url.pathname === pathname, { timeout: 10_000 });
 }
 
 async function loginAsAdminWithQuery(page: Page, nextPath: string) {
   const expectedURL = new URL(nextPath, 'http://e2e.local');
   await page.goto(`/login?next=${encodeURIComponent(nextPath)}`);
   await expect(page.getByText('Travel Concierge', { exact: true })).toBeVisible();
-  await expect(page.getByText('Admin UI', { exact: true }).first()).toBeVisible();
-  await page.locator('#login-username').fill(e2eAdminUsername);
-  await page.locator('#login-password').fill(e2eAdminPassword);
+  await page.locator('[data-slot="login-username"]').fill(e2eAdminUsername);
+  await page.locator('[data-slot="login-password"]').fill(e2eAdminPassword);
   await page.getByRole('button', { name: '로그인' }).click();
   await page.waitForURL(
     (url) =>
