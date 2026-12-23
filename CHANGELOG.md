@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Changed: 공용 UI 1.9.0·Common Python 1.11.0·Dagster 1.13.35·`cryptography` 51.0.1·Node 26.15.1로 올렸다. Dagster 코드 서버는 공용 Dagster가 1.13.35 이상이어야 한다. 관리 화면에서 뒤로 가기로 열린 창을 닫을 수 있다.
+- Changed: 공용 UI 1.10.0·Common Python 1.12.0·Dagster 1.13.35·`cryptography` 51.0.1·Node 26.15.1로 올렸다. Dagster 코드 서버는 공용 Dagster가 1.13.35 이상이어야 한다. 관리 화면에서 뒤로 가기로 열린 창을 닫을 수 있다.
 - Fixed: `ktcctl rotate-provider-keys`와 `clear-provider-key`가 바꾼 키 이름을 감사 기록에 남긴다. 설정 저장은 감사 기록과 함께 저장되거나 함께 취소된다.
 - Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다. `ktcctl rotate-provider-keys`로 key를 교체한다. 읽을 수 없게 된 키는 `ktcctl clear-provider-key <이름>`으로 지운다.
 - Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.
