@@ -1,7 +1,6 @@
 "use client";
 
 import { AdminPageTitle } from "@kor-travel/ui/admin-shell";
-import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 
@@ -21,6 +20,7 @@ import {
 import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { DataLoadError, JobDetailView } from "@/components/JobDetailView";
 import { JobLogView } from "@/components/JobLogView";
+import { LiveTable } from "@/components/LiveTable";
 import { RunActionButtons } from "@/components/RunActionButtons";
 import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
@@ -218,7 +218,7 @@ function VideoStatsSection({
           <EmptyState>수집된 영상이 없습니다.</EmptyState>
         ) : (
           <div className="max-h-[34rem] overflow-auto rounded-panel border border-border">
-            <VirtualTable
+            <LiveTable
               data={stats}
               columns={[
                 {

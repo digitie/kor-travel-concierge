@@ -8,7 +8,6 @@ import type {
 
 import { CursorPager, FilterBar, OpsMeter, OpsToneBadge, redactText } from "@kor-travel/ui/ops";
 import { RefreshButton } from "@kor-travel/ui/refresh-button";
-import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ListChecksIcon } from "lucide-react";
@@ -16,8 +15,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-import { HelpTip } from "@/components/HelpTip";
 import { DataLoadError } from "@/components/JobDetailView";
+import { DefaultCategoryHeader, LiveTable } from "@/components/LiveTable";
 import { EmptyState, Panel } from "@/components/panels";
 import {
   ACTION_BUTTON_WIDTH_CLASS,
@@ -192,7 +191,7 @@ function RunStatusTable({
 
   return (
     <div className="max-h-[28rem] overflow-auto rounded-panel border border-border">
-      <VirtualTable
+      <LiveTable
         data={runs}
         getRowId={(run) => String(run.job_id)}
         columns={[
@@ -252,19 +251,7 @@ function RunStatusTable({
           },
           {
             id: "column-2",
-            header: () => (
-              <>
-                <span className="inline-flex items-center gap-1">
-                  기본 카테고리
-                  <HelpTip>
-                    새 장소의 카테고리를 자동으로 정하지 못했을 때 대신 저장할
-                    값입니다. &ldquo;미분류&rdquo;는 이 값을 지정하지 않아, 자동
-                    분류에 실패한 장소가 카테고리 없이 검수 큐에 남는다는
-                    뜻입니다.
-                  </HelpTip>
-                </span>
-              </>
-            ),
+            header: DefaultCategoryHeader,
             enableSorting: false,
             meta: {
               cellClassName: "px-3 py-3 align-top",

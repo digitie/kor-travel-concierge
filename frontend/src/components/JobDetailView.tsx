@@ -3,7 +3,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { OpsFacts, OpsMeter, OpsToneBadge, redactText } from "@kor-travel/ui/ops";
-import { VirtualTable } from "@kor-travel/ui/virtual-table";
 
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLinkIcon } from "lucide-react";
@@ -12,6 +11,7 @@ import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { JobLogView } from "@/components/JobLogView";
+import { LiveTable } from "@/components/LiveTable";
 import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
 import { Badge } from "@/components/ui/badge";
@@ -382,7 +382,7 @@ function RunPlacesTable({
 
   return (
     <div className="max-h-72 overflow-auto rounded-panel border border-border">
-      <VirtualTable
+      <LiveTable
         data={places}
         getRowId={(place) =>
           String(`${place.kind}-${place.place_id ?? place.candidate_id}`)
@@ -488,7 +488,7 @@ function CollectedVideosTable({
 
   return (
     <div className="max-h-80 overflow-auto rounded-panel border border-border">
-      <VirtualTable
+      <LiveTable
         data={videos}
         getRowId={(video) => String(video.video_id)}
         columns={[
