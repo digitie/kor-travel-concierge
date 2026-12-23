@@ -598,6 +598,15 @@ claim은 `runtime.claim`이 `scheduler_control` admission 아래 lane·retry·at
 - `value` (String)
 - `updated_at` (DateTime)
 
+비밀이 아닌 설정만 읽고 쓴다. 외부 API 키의 옛 행은 이전 이미지로 되돌릴 때를 위해 남아 있고 앱은 읽지 않는다.
+
+### 6.9.1 `provider_api_keys`
+
+설정 화면에서 저장한 외부 API 키다. 모양과 규칙은 Common `provider_keys`를 따른다.
+
+- `key` (String, PK), `ciphertext` (Text, 암호문만), `hint` (끝 네 글자), `updated_at`, `updated_by`
+- 행이 있으면 그 값을 쓰고, 풀 수 없으면 환경 설정으로 대신하지 않고 그 키를 쓰는 작업만 막는다. 행이 없으면 환경 설정을 쓴다.
+
 ### 6.10 `audit_logs`
 
 - `id` (Integer, PK)

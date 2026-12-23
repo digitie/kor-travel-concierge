@@ -23,15 +23,11 @@ def main(argv: list[str] | None = None) -> int:
 
     subparsers.add_parser("mcp", help="MCP 서버를 실행합니다.")
     subparsers.add_parser("ops-purge", help="운영 콘솔 관측 자료의 보존 정책을 한 번 적용합니다.")
-    subparsers.add_parser(
-        "rotate-provider-keys",
-        help="저장한 provider 키를 KTC_CREDENTIAL_ENCRYPTION_KEY의 첫 key로 다시 암호화합니다(AC-16 key 교체 3단계).",
+    provider_keys = subparsers.add_parser(
+        "provider-keys",
+        help="저장한 외부 API 키의 상태를 보고, 다시 암호화하고, 지웁니다(status, rotate [--check], clear <이름>).",
     )
-    clear = subparsers.add_parser(
-        "clear-provider-key",
-        help="저장한 provider 키 하나를 지웁니다(key 분실 등으로 읽을 수 없게 된 값의 복구용, key 불필요).",
-    )
-    clear.add_argument("name", help="provider 키 이름(예: kakao_rest_api_key)")
+    provider_keys.add_argument("action", nargs=argparse.REMAINDER)
     control = subparsers.add_parser(
         "scheduler-backend",
         help="drain 후 claim 허용 실행 방식/세대를 전환합니다(legacy=실행자 없음, 사실상 일시정지).",
@@ -52,10 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         return control_main(args.activate, args.expected_generation)
     if args.command == "ops-purge":
         return _run_ops_purge()
-    if args.command == "rotate-provider-keys":
-        return _run_rotate_provider_keys()
-    if args.command == "clear-provider-key":
-        return _run_clear_provider_key(args.name)
+    if args.command == "provider-keys":
+        return _run_provider_keys(args.action)
     if args.command == "etl":
         return _run_etl()
     _unreachable(args.command)
@@ -92,39 +86,13 @@ def _run_ops_purge() -> int:
     return asyncio.run(purge())
 
 
-def _run_rotate_provider_keys() -> int:
-    import asyncio
+def _run_provider_keys(argv: list[str]) -> int:
+    from kortravelcommon.provider_keys.cli import main as provider_keys_main
 
-    from ktc.core.database import async_session_factory
-    from ktc.services.settings_service import rotate_secrets
+    from ktc.core.database import engine
+    from ktc.services.provider_key_service import CLI_ACTOR, provider_keys
 
-    async def rotate() -> int:
-        async with async_session_factory() as session:
-            names = await rotate_secrets(session)
-        # 행 키 이름만 출력한다(값·암호문은 출력하지 않는다).
-        print(f"provider 키 {len(names)}개를 다시 암호화했습니다: {', '.join(names) or '-'}")
-        return 0
-
-    return asyncio.run(rotate())
-
-
-def _run_clear_provider_key(name: str) -> int:
-    import asyncio
-
-    from ktc.core.database import async_session_factory
-    from ktc.services.settings_service import SECRET_ENV_ATTRS, clear_secret
-
-    if name not in SECRET_ENV_ATTRS:
-        print(f"알 수 없는 provider 키 이름입니다. 가능한 값: {', '.join(SECRET_ENV_ATTRS)}")
-        return 2
-
-    async def clear() -> int:
-        async with async_session_factory() as session:
-            cleared = await clear_secret(session, name)
-        print(f"{name}: {'지웠습니다' if cleared else '저장한 값이 없습니다'}")
-        return 0
-
-    return asyncio.run(clear())
+    return provider_keys_main(provider_keys(engine), argv, actor=CLI_ACTOR)
 
 
 def _run_etl() -> int:

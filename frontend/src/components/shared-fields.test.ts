@@ -26,6 +26,7 @@ async function render(Component: ComponentType, coarse = false) {
       gemini_engine_version: "demo", gemini_engine_options: ["demo"],
       gemini_engine_default: "demo", ai_preprompt: "a".repeat(4001),
     });
+    if (url.endsWith("/api/v1/settings/provider-keys")) return Response.json({ writable: true, provider_keys: [] });
     if (url.endsWith("/api/v1/admin/public-api-keys")) return Response.json([]);
     return Response.json({
       model: "default", can_edit: false,

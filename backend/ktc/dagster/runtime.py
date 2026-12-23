@@ -36,6 +36,7 @@ from ktc.models import (
     utcnow,
 )
 from ktc.services import crawl_run_service
+from ktc.services.provider_key_service import is_not_loaded
 from ktc.services.scheduler_control import admitted, read_control
 
 PROJECT = "concierge"
@@ -103,8 +104,10 @@ def is_transient_error(exc):
     """다시 시도하면 나아질 수 있는 오류만 True. 그 밖은 결정적 오류로 반복하지 않는다.
 
     HTTP·전송 계층은 Common `classify`(408·425·429·500·502·503·504, httpx 전송 예외, timeout),
-    DB는 `pg_verdict`(+claim 전 전용 SQLSTATE)가 판정한다.
+    DB는 `pg_verdict`(+claim 전 전용 SQLSTATE)가 판정한다. 외부 API 키를 아직 읽지 못한 것도 DB 상태라 일시 오류다.
     """
+    if is_not_loaded(exc):
+        return True
     return classify(exc) is Verdict.TRANSIENT or (
         pg_verdict(exc, also_transient=PRE_CLAIM_TRANSIENT_SQLSTATES) is Verdict.TRANSIENT
     )

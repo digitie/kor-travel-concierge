@@ -18,7 +18,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from ktc.core.database import get_repeatable_read_session, get_session
-from ktc.services import audit_service, settings_service
+from ktc.services import audit_service
 from main import app
 
 
@@ -2869,46 +2869,6 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
         assert resolution["final"]["name"] == "기존 관광지"
         assert resolution["nearby"]["decision"] == "merge_existing"
         assert resolution["nearby"]["selected_place_id"] == existing_id
-
-
-async def test_settings_post_saves_api_key_and_exposes_set_flag(settings_client, session):
-    resp = await settings_client.post(
-        "/api/v1/settings", json={"google_places_api_key": "g-secret-123"}
-    )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["settings"]["api_keys"]["google_places_api_key"]["set"] is True
-    # 값은 system_settings에 암호문으로 저장되고 GET 응답에는 노출되지 않는다.
-    assert (
-        await settings_service.get_secret(session, "google_places_api_key")
-        == "g-secret-123"
-    )
-    got = await settings_client.get("/api/v1/settings")
-    assert got.json()["api_keys"]["google_places_api_key"]["set"] is True
-    assert "g-secret-123" not in got.text
-
-
-async def test_settings_post_empty_key_does_not_overwrite(settings_client, session):
-    await settings_client.post("/api/v1/settings", json={"google_places_api_key": "kept-value"})
-    resp = await settings_client.post("/api/v1/settings", json={"google_places_api_key": ""})
-    assert resp.status_code == 200
-    # 빈 값으로 덮어쓰지 않는다(미입력=변경 없음).
-    assert (
-        await settings_service.get_secret(session, "google_places_api_key")
-        == "kept-value"
-    )
-
-
-async def test_settings_post_masks_secret_in_audit(settings_client, session):
-    resp = await settings_client.post(
-        "/api/v1/settings", json={"deepseek_api_key": "ds-secret-xyz"}
-    )
-    assert resp.status_code == 200
-    logs = await audit_service.list_recent(session)
-    settings_logs = [log for log in logs if log.action == "settings.update"]
-    assert settings_logs
-    assert "ds-secret-xyz" not in settings_logs[0].payload_json
-    assert "[REDACTED]" in settings_logs[0].payload_json
 
 
 async def test_run_labels_human_readable(client, session):

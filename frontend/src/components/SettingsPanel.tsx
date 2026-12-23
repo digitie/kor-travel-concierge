@@ -1,7 +1,6 @@
 "use client";
 
 import type {
-  ApiKeyName,
   LoginEventSummary,
   PublicApiKeySummary,
   RuntimeSettings,
@@ -17,10 +16,9 @@ import {
   AdminPasswordSection,
   SettingsWorkspace,
   SettingsSection,
-  secretStatusSchema,
+  providerKeyField,
   type AuthEventRow,
   type PublicApiKeyRow,
-  type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,27 +38,18 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import {
+  ApiRequestError,
   createPublicApiKey,
   getAiSearchSettings,
+  getProviderKeys,
   getRuntimeSettings,
   listLoginEvents,
   listPublicApiKeys,
   revokePublicApiKey,
   updateAiSearchSettings,
+  updateProviderKeys,
   updateRuntimeSettings,
 } from "@/lib/api";
-
-const API_KEY_LABELS: { name: ApiKeyName; label: string }[] = [
-  { name: "youtube_api_key", label: "YouTube Data API" },
-  { name: "gemini_api_key", label: "Gemini API" },
-  { name: "deepseek_api_key", label: "DeepSeek API" },
-  { name: "google_places_api_key", label: "Google Places API" },
-  { name: "kakao_rest_api_key", label: "Kakao REST API" },
-  { name: "naver_search_client_id", label: "Naver 검색 Client ID" },
-  { name: "naver_search_client_secret", label: "Naver 검색 Client Secret" },
-  { name: "vworld_service_key", label: "VWorld 서비스 키" },
-  { name: "kor_travel_geo_v2_api_key", label: "kor travel geo v2 API" },
-];
 
 const PUBLIC_KEY_SCOPES = [
   { value: "read", label: "읽기 전용" },
@@ -70,6 +59,7 @@ const PUBLIC_KEY_SCOPES = [
 // backend `settings_service.AI_PREPROMPT_MAX_LEN`과 동일 상한.
 const PREPROMPT_MAX_LEN = 4000;
 const RUNTIME_SETTINGS_KEY = ["runtime-settings"] as const;
+const PROVIDER_KEYS_KEY = ["provider-keys"] as const;
 const PUBLIC_KEYS_KEY = ["public-api-keys"] as const;
 const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 
@@ -139,7 +129,7 @@ function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { session
           {settings && <PlaceResearchSettings sessionKey={sessionKey} />}
         </SettingsBoundary>
       ),
-      providers: settings && <ProviderKeySettings settings={settings} canEdit={canEdit} />,
+      providers: showSettings && <ProviderKeySettings sessionKey={sessionKey} canEdit={canEdit} />,
       credentials: showSettings && (canEdit || settings) && (
         <>
           {canEdit ? <AdminPasswordSection sessionKey={sessionKey} /> : null}
@@ -288,39 +278,46 @@ function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; ca
   );
 }
 
-// 응답의 SecretStatus를 공용 검사로 읽는다. 모르는 모양이면 "미설정"으로 두지 않고 읽을 수 없음으로 본다.
-function providerKeyStatus(raw: ({ set: boolean } & Partial<SecretStatus>) | undefined): SecretStatus {
-  if (!raw) return { configured: false, hint: null };
-  const parsed = secretStatusSchema.safeParse({ configured: raw.configured ?? raw.set, hint: raw.hint ?? null, error: raw.error });
-  return parsed.success ? parsed.data : { configured: true, hint: null, error: "SECRET_DECRYPT_FAILED" };
+// 서버가 거절한 이유 가운데 아는 것만 옮긴다. 응답 원문은 보이지 않는다.
+const PROVIDER_KEY_MESSAGES: Record<string, string> = {
+  INVALID_PROVIDER_KEY: "키는 공백 없는 영문·숫자·기호 8~1,024자로 입력해 주세요.",
+  SECRET_KEY_MISSING: "서버에 암호화 키가 없어 저장할 수 없습니다. 운영자에게 알려 주세요.",
+  PROVIDER_KEYS_BUSY: "다른 곳에서 키를 바꾸는 중입니다. 잠시 후 다시 시도해 주세요.",
+  PROVIDER_KEYS_UNAVAILABLE: "DB에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
+function providerKeyMessage(error: unknown): string | null {
+  const code = error instanceof ApiRequestError && (error.body as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? (PROVIDER_KEY_MESSAGES[code] ?? null) : null;
 }
 
-function ProviderKeySettings({ settings, canEdit }: { settings: RuntimeSettings; canEdit: boolean }) {
+function ProviderKeySettings({ sessionKey, canEdit }: { sessionKey: string; canEdit: boolean }) {
   const requireSession = useRequireSession();
   const queryClient = useQueryClient();
-  // 암호화 key가 없으면 서버가 키 쓰기를 503(SECRET_KEY_MISSING)으로 거절한다 — 입력을 미리 막고 이유를 보인다.
-  const writable = settings.secret_storage?.writable !== false;
+  const { data, isError, refetch } = useQuery({ queryKey: PROVIDER_KEYS_KEY, queryFn: getProviderKeys });
+  if (!data) {
+    return (
+      <SettingsBoundary sessionKey={sessionKey} state={isError ? "error" : "loading"}
+        loadingMessage="제공기관 API 키를 불러오는 중입니다."
+        errorMessage="제공기관 API 키를 불러오지 못했습니다." onRetry={() => void refetch()} />
+    );
+  }
+  const change = async (values: Record<string, string | null>) => {
+    requireSession(canEdit);
+    const saved = await updateProviderKeys(values);
+    await queryClient.cancelQueries({ queryKey: PROVIDER_KEYS_KEY });
+    queryClient.setQueryData(PROVIDER_KEYS_KEY, saved);
+  };
   return (
     <SecretSettingsForm
       title="제공기관 API 키"
-      description="값은 암호화해 저장하고 저장 후 화면에 표시되지 않습니다. 비워 두면 기존 값을 유지합니다."
-      canEdit={canEdit && writable}
-      readOnlyNotice={
-        canEdit && !writable
-          ? `암호화 key(${settings.secret_storage?.key_env ?? "KTC_CREDENTIAL_ENCRYPTION_KEY"})가 설정되지 않아 API 키를 저장할 수 없습니다. 운영자에게 key 설정을 요청하세요.`
-          : undefined
-      }
-      fields={API_KEY_LABELS.map(({ name, label }) => ({
-        key: name,
-        label,
-        status: providerKeyStatus(settings.api_keys?.[name]),
-      }))}
-      onSave={async (changed) => {
-        // 입력한 키만 보낸다. 엔진·프롬프트는 AI 엔진 구역이 따로 저장한다.
-        requireSession(canEdit && writable);
-        await updateRuntimeSettings(changed);
-        await queryClient.invalidateQueries({ queryKey: RUNTIME_SETTINGS_KEY });
-      }}
+      description="값은 암호화해 저장하고 저장 후 화면에 표시되지 않습니다. 비워 두면 기존 값을 유지합니다. 바꾼 값은 30초 안에 모든 작업에 적용됩니다."
+      canEdit={canEdit && data.writable}
+      readOnlyNotice={canEdit ? "서버에 암호화 키가 없어 API 키를 저장할 수 없습니다. 운영자에게 알려 주세요." : undefined}
+      fields={data.provider_keys.map(providerKeyField)}
+      onSave={change}
+      onClear={canEdit ? (key) => change({ [key]: null }) : undefined}
+      errorMessage={providerKeyMessage}
     />
   );
 }

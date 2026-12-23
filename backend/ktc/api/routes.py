@@ -17,7 +17,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from kortravelcommon.admin_checks import CheckRegistry, CheckResult
-from kortravelcommon.settings import redact_secrets
+from kortravelcommon.provider_keys.api import (
+    ProviderKeySettings,
+    ProviderKeyUpdate,
+    provider_key_settings,
+)
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import func, select, text
@@ -77,6 +81,7 @@ from ktc.services import (
     login_event_service,
     place_export_service,
     place_service,
+    provider_key_service,
     public_api_key_service,
     settings_service,
     source_scan_service,
@@ -1089,7 +1094,7 @@ async def place_search_endpoint(
 
         async def google() -> list[dict[str, Any]]:
             if google_error is not None:
-                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(google_error)})")
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({google_error.code})")
             if not google_key:
                 raise RuntimeError("GOOGLE_PLACES_API_KEY 미설정")
             return await place_search.search_google_places(
@@ -1098,7 +1103,7 @@ async def place_search_endpoint(
 
         async def kakao() -> list[dict[str, Any]]:
             if kakao_error is not None:
-                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(kakao_error)})")
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({kakao_error.code})")
             if not kakao_key:
                 raise RuntimeError("KAKAO_REST_API_KEY 미설정")
             return await place_search.search_kakao(
@@ -1107,7 +1112,7 @@ async def place_search_endpoint(
 
         async def naver() -> list[dict[str, Any]]:
             if naver_error is not None:
-                raise RuntimeError(f"저장한 키를 읽지 못했습니다({settings_service.secret_error_code(naver_error)})")
+                raise RuntimeError(f"저장한 키를 읽지 못했습니다({naver_error.code})")
             if not (naver_id and naver_secret):
                 raise RuntimeError("NAVER_SEARCH_CLIENT_ID/SECRET 미설정")
             return await place_search.search_naver_local(
@@ -3659,29 +3664,37 @@ async def get_settings_endpoint(
 async def update_settings_endpoint(
     settings: dict[str, Any], session: AsyncSession = Depends(get_session)
 ) -> dict[str, Any]:
-    values: dict[str, str] = {}
-    for key, value in settings.items():
-        str_value = str(value)
-        # 비밀 키는 빈 값으로 덮어쓰지 않는다(미입력=변경 없음).
-        if key in settings_service.SECRET_ENV_ATTRS and not str_value:
-            continue
-        values[key] = str_value
+    values = {key: str(value) for key, value in settings.items()}
     try:
         # 설정과 감사 기록은 한 트랜잭션이다. commit은 아래 record가 한다.
         await settings_service.set_many(session, values, commit=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # 암호화 key가 없어 provider 키를 쓸 수 없으면 `SecretKeyMissing` → 앱 처리기가 503 `SECRET_KEY_MISSING`.
-    # 비밀 값(API 키 등)은 감사 로그에 평문으로 남기지 않는다(공용 가림 규칙, `[REDACTED]`).
-    audit_payload = redact_secrets(settings, settings_service.SECRET_ENV_ATTRS)
     await audit_service.record(
         session,
         actor_type="web",
         action="settings.update",
         target_type="system_settings",
-        payload=audit_payload,
+        payload=settings,
     )
     return {"status": "updated", "settings": await settings_service.get_all(session)}
+
+
+# 저장, 지우기, 감사 기록은 공용 저장소가 한 트랜잭션으로 한다. 오류는 앱의 예외 처리기가 응답으로 바꾼다.
+@router.get("/settings/provider-keys", dependencies=[Depends(require_viewer_role)])
+async def get_provider_keys(session: AsyncSession = Depends(get_session)) -> ProviderKeySettings:
+    keys = provider_key_service.session_provider_keys(session)
+    return provider_key_settings(keys, await keys.statuses())
+
+
+@router.patch("/settings/provider-keys", dependencies=[Depends(require_admin_role)])
+async def update_provider_keys(
+    payload: ProviderKeyUpdate,
+    actor: str = Depends(require_admin_proxy),
+    session: AsyncSession = Depends(get_session),
+) -> ProviderKeySettings:
+    keys = provider_key_service.session_provider_keys(session)
+    return provider_key_settings(keys, await keys.save(payload.provider_keys, actor=actor))
 
 
 def _login_event_payload(event) -> LoginEventSummary:

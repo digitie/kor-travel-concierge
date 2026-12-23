@@ -27,7 +27,7 @@ from ktc.core.config import get_settings
 from ktc.dagster import runtime as rt
 from ktc.dagster.runtime import active
 from ktc.dagster.terminal_monitor import observe_terminal_runs
-from ktc.services import settings_service
+from ktc.services import provider_key_service
 from ktc.services.scheduler_control import admitted
 
 
@@ -539,7 +539,7 @@ def concierge_maintenance(context):
 
 # provider 키 암호화 key 형식을 code server 기동(정의 적재) 때 검사한다 — API(main.py)와 같이, 틀린 key는 run마다
 # 늦게 실패하지 않고 여기서 `SecretKeyInvalid`로 바로 드러난다. key가 없는 것은 허용한다(저장 키를 읽는 run만 실패).
-settings_service.credential_cipher()
+provider_key_service.credential_cipher()
 
 defs = Definitions(
     jobs=JOBS, sensors=[concierge_dispatch, concierge_recovery, concierge_maintenance]

@@ -2175,6 +2175,18 @@
       "OpsHost": {
         "additionalProperties": false,
         "properties": {
+          "cpu_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Count"
+          },
           "cpu_pct": {
             "anyOf": [
               {
@@ -3381,6 +3393,172 @@
           "query"
         ],
         "title": "PlaceOpinionRequest",
+        "type": "object"
+      },
+      "ProviderKeyItem": {
+        "additionalProperties": false,
+        "description": "외부 API 키 하나의 상태.",
+        "properties": {
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "env_visible": {
+            "description": "API가 이 환경 변수를 볼 수 있는가. 거짓이면 `none`은 저장하지 않았다는 뜻이다.",
+            "title": "Env Visible",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "description": "쓰는 값의 출처. `db`는 관리 화면에서 저장한 값, `env`는 환경 설정이다.",
+            "enum": [
+              "db",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProviderKeySecretStatus"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "env_var",
+          "env_visible",
+          "source",
+          "status"
+        ],
+        "title": "ProviderKeyItem",
+        "type": "object"
+      },
+      "ProviderKeySecretStatus": {
+        "additionalProperties": false,
+        "description": "저장한 값의 상태. 값은 담지 않는다.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "SECRET_KEY_MISSING",
+                  "SECRET_DECRYPT_FAILED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "저장한 값을 풀 수 없는 까닭. 이때 환경 설정의 값으로 대신하지 않는다.",
+            "title": "Error"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "끝 네 글자",
+            "title": "Hint"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "ProviderKeySecretStatus",
+        "type": "object"
+      },
+      "ProviderKeySettings": {
+        "additionalProperties": false,
+        "description": "관리 화면의 응답. 순서는 앱이 정한 허용 목록의 순서다.",
+        "properties": {
+          "provider_keys": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderKeyItem"
+            },
+            "title": "Provider Keys",
+            "type": "array"
+          },
+          "writable": {
+            "description": "암호화 키가 있어 새 값을 저장할 수 있는가. 지우기는 거짓이어도 된다.",
+            "title": "Writable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "writable",
+          "provider_keys"
+        ],
+        "title": "ProviderKeySettings",
+        "type": "object"
+      },
+      "ProviderKeyUpdate": {
+        "additionalProperties": false,
+        "description": "이름별 값. 빠진 이름과 빈 값은 그대로 두고 ``null``은 저장한 값을 지운다.\n\n형식이 틀리면 받은 값을 뺀 오류를 낸다. FastAPI의 기본 422 응답은 오류의 ``input``을 그대로\n싣기 때문에, 이름을 잘못 적은 요청의 키가 응답과 로그에 남을 수 있다.",
+        "properties": {
+          "provider_keys": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "이름 → 값. 빈 값은 그대로 두고 `null`은 저장한 값을 지운다.",
+            "maxProperties": 64,
+            "title": "Provider Keys",
+            "type": "object"
+          }
+        },
+        "required": [
+          "provider_keys"
+        ],
+        "title": "ProviderKeyUpdate",
         "type": "object"
       },
       "PublicApiKeyCreateRequest": {
@@ -10034,6 +10212,116 @@
           }
         ],
         "summary": "Update Ai Search Settings"
+      }
+    },
+    "/api/v1/settings/provider-keys": {
+      "get": {
+        "operationId": "get_provider_keys_api_v1_settings_provider_keys_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeySettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Get Provider Keys"
+      },
+      "patch": {
+        "operationId": "update_provider_keys_api_v1_settings_provider_keys_patch",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeySettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Update Provider Keys"
       }
     },
     "/api/v1/source-targets": {

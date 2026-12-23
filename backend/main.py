@@ -4,8 +4,9 @@
 작업은 직접 수행하지 않고, 라우터가 `crawl_runs` 작업만 생성한다.
 """
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
@@ -21,15 +22,15 @@ from kortravelcommon.health import (
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import RequestLogMiddleware
 from kortravelcommon.prometheus_http import HttpObservation, instrument_http
+from kortravelcommon.provider_keys import ProviderKeyError
+from kortravelcommon.provider_keys.metrics import provider_keys_exposition
 from kortravelcommon.secrets import (
-    SECRET_DECRYPT_FAILED,
     SECRET_KEY_MISSING,
     SECRET_KEY_MISSING_STATUS,
-    SecretDecryptError,
     SecretKeyMissing,
 )
 from kortravelcommon.validation import safe_validation_errors
-from kortravelcommon.web.metrics_response import metrics_response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
 from ktc import telemetry
@@ -44,7 +45,7 @@ from ktc.core.security import (
     ADMIN_PROXY_SECRET_HEADER_NAME,
     require_prometheus_access,
 )
-from ktc.services import settings_service
+from ktc.services import provider_key_service
 
 
 def _warn_on_risky_auth_config() -> None:
@@ -62,13 +63,25 @@ def _warn_on_risky_auth_config() -> None:
             "auth_required 환경이지만 KTC_ADMIN_PROXY_SECRET이 비어 있어 관리자 API가 "
             "모두 403으로 차단된다(fail-closed). 관리자 기능을 쓰려면 비밀을 설정하라."
         )
-    # 형식이 틀린 key는 여기서 SecretKeyInvalid로 기동을 멈춘다(조용히 "key 없음"으로 넘기지 않는다).
-    if settings_service.credential_cipher(settings) is None:
+    # 형식이 틀린 암호화 키는 여기서 SecretKeyInvalid로 기동을 멈춘다(조용히 "없음"으로 넘기지 않는다).
+    if provider_key_service.credential_cipher(settings) is None:
         logger.warning(
-            "%s가 없어 설정 화면의 provider 키 쓰기가 503(SECRET_KEY_MISSING)이고, "
-            "이미 암호화해 저장한 키는 읽지 못한다.",
-            settings_service.CREDENTIAL_KEY_ENV,
+            "%s가 없어 설정 화면에서 외부 API 키를 저장할 수 없고(503 SECRET_KEY_MISSING), "
+            "이미 저장한 키는 읽지 못한다.",
+            provider_key_service.CREDENTIAL_KEY_ENV,
         )
+
+
+@asynccontextmanager
+async def _watch_provider_keys():
+    """다른 프로세스에서 바꾼 외부 API 키를 30초 안에 쓰고, 지표가 읽을 상태를 갱신한다."""
+    task = asyncio.create_task(provider_key_service.provider_keys(database.engine).watch())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 @asynccontextmanager
@@ -77,6 +90,7 @@ async def lifespan(app: FastAPI):
     _warn_on_risky_auth_config()
     await init_db()
     async with (
+        _watch_provider_keys(),
         ops_console.api_lifespan(),
         ops_api.ops_lifespan(app.state.ops_runtime),
         telemetry.run_metrics_lifespan(enabled=get_settings().PROMETHEUS_METRICS_ENABLED),
@@ -139,7 +153,7 @@ def create_app() -> FastAPI:
         )
         return JSONResponse(status_code=422, content={"detail": detail})
 
-    # provider 키 저장·복호화 실패(AC-16). 메시지에는 변수 이름만 있고 값·암호문은 없다.
+    # 외부 API 키의 저장과 읽기 실패(AC-16). 문구에는 이름만 있고 값과 암호문은 없다.
     @app.exception_handler(SecretKeyMissing)
     async def secret_key_missing(request: Request, exc: SecretKeyMissing) -> JSONResponse:
         return JSONResponse(
@@ -148,12 +162,15 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "no-store"},
         )
 
-    @app.exception_handler(SecretDecryptError)
-    async def secret_decrypt_failed(request: Request, exc: SecretDecryptError) -> JSONResponse:
+    @app.exception_handler(ProviderKeyError)
+    async def provider_key_error(request: Request, exc: ProviderKeyError) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"}
+        if exc.retry_after is not None:
+            headers["Retry-After"] = str(exc.retry_after)
         return JSONResponse(
-            status_code=503,
-            content={"detail": str(exc), "code": SECRET_DECRYPT_FAILED},
-            headers={"Cache-Control": "no-store"},
+            status_code=exc.status,
+            content={"detail": str(exc), "code": exc.code},
+            headers=headers,
         )
 
     @app.get("/")
@@ -197,7 +214,10 @@ def create_app() -> FastAPI:
         dependencies=[Depends(require_prometheus_access)],
     )
     async def prometheus_metrics() -> Response:
-        return metrics_response()
+        keys = provider_key_service.provider_keys(database.engine)
+        return Response(
+            generate_latest() + provider_keys_exposition("ktc", keys), media_type=CONTENT_TYPE_LATEST
+        )
 
     app.include_router(router)
     # 운영 콘솔 `{ops}`(T-221): 실시간 채널·브리지·capabilities. 수명은 lifespan이 쥔다.

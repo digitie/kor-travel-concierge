@@ -393,7 +393,7 @@ async def test_place_search_endpoint_returns_partial_results_after_provider_dead
     api_client, monkeypatch
 ):
     async def fake_secret(_session, _key):
-        return "test-key"
+        return "test-key", None
 
     async def slow_google(*_args, **_kwargs):
         await asyncio.sleep(routes.PLACE_SEARCH_PROVIDER_TIMEOUT_SECONDS + 1)
@@ -405,7 +405,7 @@ async def test_place_search_endpoint_returns_partial_results_after_provider_dead
     async def fast_naver(*_args, **_kwargs):
         return []
 
-    monkeypatch.setattr(routes.settings_service, "get_secret", fake_secret)
+    monkeypatch.setattr(routes.settings_service, "try_get_secret", fake_secret)
     monkeypatch.setattr(place_search, "search_google_places", slow_google)
     monkeypatch.setattr(place_search, "search_kakao", fast_kakao)
     monkeypatch.setattr(place_search, "search_naver_local", fast_naver)

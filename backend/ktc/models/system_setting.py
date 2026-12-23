@@ -2,9 +2,8 @@
 
 Gemini 엔진 버전 등 런타임 설정을 DB에 보관한다. (`docs/architecture.md` 6.9)
 
-provider 키(`settings_service.SECRET_ENV_ATTRS`) 행의 `value`는 평문이 아니라 Fernet 암호문이다
-(`kortravelcommon.secrets.SecretCipher`, migration 0040이 기존 평문 행을 암호화하고 CHECK로 막는다).
-`hint`는 저장할 때 따로 남긴 끝 4자 힌트다 — key가 없어 값을 읽지 못해도 상태 화면에 쓴다.
+외부 API 키는 migration 0041부터 `provider_api_keys`에 저장한다. 이전 이미지로 되돌릴 수 있도록 옛 키 행의
+암호문(`value`)과 힌트(`hint`), 평문을 막는 CHECK는 남아 있다. 이 앱은 그 행을 읽지 않는다.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ktc.models.base import Base, utcnow
 
 
-#: 암호문으로만 저장하는 provider 키 행. `settings_service.SECRET_ENV_ATTRS`와 migration 0040의 목록과 같다(시험이 대조).
+#: 옛 키 행의 이름. migration 0040의 CHECK와 0041이 옮긴 목록과 같다(시험이 대조).
 PROVIDER_SECRET_KEYS: tuple[str, ...] = (
     "youtube_api_key",
     "gemini_api_key",
