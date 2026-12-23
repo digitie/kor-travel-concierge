@@ -1116,12 +1116,14 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await expect(page.getByText('처리 진행')).toBeVisible();
   });
 
-  test('저장·제외·page 끝 개별 삭제 뒤 다음 page 후보를 자동 선택한다', async ({
+  // 저장·제외의 자동 진행은 목록 길이와 상관없으므로 후보를 적게 둔다. 300건 page 경계는 다음 시험이 본다.
+  test('필터를 건 목록에서 저장·제외 뒤 다음 후보를 자동 선택한다', async ({
     page,
   }) => {
-    test.setTimeout(45_000);
     const errors = collectConsoleErrors(page);
-    const requests = await installReviewQueueMock(page);
+    const requests = await installReviewQueueMock(page, {
+      standardDomesticCandidateCount: 5,
+    });
 
     await loginAsAdmin(page, '/review?mode=table');
 
@@ -1174,7 +1176,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
         ),
       )
       .toBe(true);
-    await expect(page.getByText('300/301개 불러옴')).toBeVisible();
+    await expect(page.getByText('5/5개 불러옴')).toBeVisible();
     await expect(searchInput).toHaveValue('자동 후보 1');
 
     const firstRow = page.getByRole('row', { name: /자동 후보 1(?!\d)/ });
@@ -1209,6 +1211,49 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     ).toHaveAttribute('aria-selected', 'true');
     await expect.poll(() => requests.searchQueries).toContain('자동 후보 3');
 
+    expect(requests.resolveBodies.map((body) => body.action)).toEqual([
+      'create_place',
+      'ignore',
+    ]);
+    expect(
+      new Set(requests.resolveBodies.map((body) => body.client_operation_id)).size,
+    ).toBe(2);
+    expect(requests.resolveCandidateIds).toEqual([1, 2]);
+    expect(
+      [...requests.processedCandidateIds].sort((left, right) => left - right),
+    ).toEqual([1, 2]);
+    await expect(page.getByText('3/3개 불러옴')).toBeVisible();
+
+    await expect(
+      page.getByRole('row', { name: /해외 숨김 후보/ }),
+    ).toHaveCount(0);
+
+    expectRelevantConsoleErrors(errors).toEqual([]);
+  });
+
+  test('page 끝 후보를 개별 삭제하면 같은 필터로 다음 page 후보를 자동 선택한다', async ({
+    page,
+  }) => {
+    test.setTimeout(45_000);
+    const errors = collectConsoleErrors(page);
+    const requests = await installReviewQueueMock(page);
+
+    await loginAsAdmin(
+      page,
+      '/review?sort=oldest&is_domestic=true&grounding=verified_raw&mode=table',
+    );
+
+    const searchInput = page.getByPlaceholder(
+      '장소명으로 검색 (Google·Kakao·Naver·Gemini)',
+    );
+    await expect(searchInput).toHaveValue('자동 후보 1');
+    await expect(page.getByText('300/301개 불러옴')).toBeVisible();
+
+    // 앞에서 처리한 후보가 있어도 다음 page는 처음 snapshot 기준으로 이어 읽어야 한다.
+    await page.getByRole('button', { name: '제외', exact: true }).click();
+    await expect.poll(() => requests.resolveCandidateIds).toEqual([1]);
+    await expect(searchInput).toHaveValue('자동 후보 2');
+
     const pageTailRow = page.getByRole('row', { name: /자동 후보 300/ });
     await pageTailRow.click();
     await expect(pageTailRow).toHaveAttribute('aria-selected', 'true');
@@ -1239,18 +1284,10 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
       page.getByRole('row', { name: /해외 숨김 후보/ }),
     ).toHaveCount(0);
 
-    expect(requests.resolveBodies.map((body) => body.action)).toEqual([
-      'create_place',
-      'ignore',
-    ]);
-    expect(
-      new Set(requests.resolveBodies.map((body) => body.client_operation_id)).size,
-    ).toBe(2);
-    expect(requests.resolveCandidateIds).toEqual([1, 2]);
     expect(
       [...requests.processedCandidateIds].sort((left, right) => left - right),
-    ).toEqual([1, 2, 300]);
-    await expect(page.getByText('298/298개 불러옴')).toBeVisible();
+    ).toEqual([1, 300]);
+    await expect(page.getByText('299/299개 불러옴')).toBeVisible();
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
