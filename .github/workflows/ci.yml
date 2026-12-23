@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # merge commit과 그 첫 부모(base)가 있어야 PR이 바꾼 파일을 안다.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        env:
+          # 다른 branch에 쌓은 PR과 push는 비워서 모두 돌린다.
+          BASE: ${{ github.base_ref == github.event.repository.default_branch && 'HEAD^1' || '' }}
+        run: python3 -B scripts/ci_scope.py --base "$BASE"
+
+  policy:
+    # 의존성 버전, 문서, 작업 일지, 할 일, migration, 경보 규칙, 설치 계약. 설정은 kor-travel-common.policy.toml.
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@a0b37b4a87d5d820147889f0ca8f01b56d4fbcce
+
+  backend:
+    # 이미지(Dockerfile.python)와 같은 requirements·constraints로 설치하고 실제 PostGIS에서 돈다.
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgis:
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_PASSWORD: ktc
+          POSTGRES_DB: ktc_test
+        ports: ["5432:5432"]
+        # CI 전용 일회용 DB: 데이터 디렉터리를 메모리(tmpfs)에 둔다. 아래 튜닝 단계에서 내구성 설정도 끈다.
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+          --tmpfs /var/lib/postgresql:rw,size=2g
+          --shm-size=256m
+    env:
+      KTC_TEST_PG_DSN: postgresql+asyncpg://postgres:ktc@127.0.0.1:5432/ktc_test
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 시험마다 schema를 drop/create하므로 DDL commit의 fsync가 고정 비용 대부분이다. 버리는 DB라 내구성을 끈다.
+      - name: CI 전용 PostgreSQL 튜닝(일회용 DB)
+        env:
+          PGPASSWORD: ktc
+        run: |
+          psql -h 127.0.0.1 -U postgres -d ktc_test -v ON_ERROR_STOP=1 -q \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          psql -h 127.0.0.1 -U postgres -d ktc_test -Atc "SHOW fsync" | grep -qx off
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            etl/requirements.txt
+            mcp/requirements.txt
+            dagster/requirements.txt
+            backend/application-constraints.txt
+      - name: System packages (ffmpeg — 이미지와 같다)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+      - name: Install (이미지와 같은 requirements·constraints)
+        run: |
+          python -m pip install -c backend/application-constraints.txt pip
+          pip install --build-constraint backend/application-constraints.txt -c backend/application-constraints.txt \
+            -r backend/requirements.txt -r etl/requirements.txt \
+            -r mcp/requirements.txt -r dagster/requirements.txt
+          python -m pip check
+      - name: Check OpenAPI snapshot
+        run: python backend/scripts/export_openapi.py --check
+      - name: pytest
+        working-directory: backend
+        # 느린 시험 상위 목록을 남겨 다음 최적화(샤딩·고정 비용)의 근거로 쓴다.
+        run: python -m pytest -q --durations=40 --durations-min=0.5
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tests/package-lock.json
+      - run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          npm ci --engine-strict --strict-peer-deps --no-audit --no-fund
+      - run: npm run check:dependencies
+      - run: npm run lint
+      - run: npm run doctor
+      - run: npm run type-check
+      - run: npm test
+      # 지도 키는 실행 시 입력이다(T-212). build env에 sentinel을 두고 .next 어디에도 박히지 않았는지 본다 —
+      # 관리자 레이아웃이 정적 prerender로 돌아가면 build 때의 값이 HTML·RSC 파일에 남는다.
+      - run: npm run build
+        env:
+          KTC_VWORLD_BROWSER_KEY: ktc-ci-build-time-sentinel-7d41c0de
+      - run: node scripts/assert-no-baked-map-key.mjs .next
+        env:
+          KTC_VWORLD_BROWSER_KEY: ktc-ci-build-time-sentinel-7d41c0de
+      # 실제 이미지에 실행 파일만 들어갔는지 본다.
+      - name: 웹 이미지 검사
+        run: |
+          docker build --quiet --tag web .
+          docker run --rm -i --network none --workdir /app --entrypoint node web - --require public/maplibre < node_modules/@kor-travel/ui/check-web-image.cjs
+      - run: npm ci --prefix ../tests --engine-strict --strict-peer-deps --no-audit --no-fund
+      - run: npx --prefix ../tests playwright install --with-deps --only-shell chromium
+      - run: npm --prefix ../tests run test:common-ui
+      # 운영 live UI 러너(scripts/n150-live-ui-e2e.sh)의 자격 파일 검사·값 비노출 계약. 브라우저·운영 접속 없음.
+      # 실행 시 지도 키의 정적 계약(Dockerfile·compose·소스)과 build 산출물 검사 스크립트. Docker 없음.
+      - run: node --test ../tests/scripts/n150-live-ui-e2e.test.mjs ../tests/scripts/verify-node-modules-lock.test.mjs ../tests/scripts/runtime-vworld-key.test.mjs
+
+  gate:
+    # 다른 job이 실패하거나 취소되거나, 까닭 없이 건너뛰어지면 실패한다.
+    needs: [changes, policy, backend, frontend]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: digitie/kor-travel-common/.github/actions/gate@a0b37b4a87d5d820147889f0ca8f01b56d4fbcce
+        with:
+          needs: ${{ toJSON(needs) }}
+          skippable: |
+            backend: backend
+            frontend: frontend
