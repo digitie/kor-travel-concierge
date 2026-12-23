@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 "use client";
 
-import type { ParsedAdminRoles } from "@kor-travel/ui/admin-identity";
 import { useAdminSettingsSession } from "@kor-travel/ui/settings";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -14,8 +13,7 @@ export function useSettingsSession() {
   const { actor, roles, unavailable, isFetching, refetch } = useAdminIdentity();
   return useAdminSettingsSession({
     actor,
-    // `pending`이면 `loading`이라 역할을 보지 않는다. Common의 두 타입이 어긋나 있어 좁힌다.
-    roles: roles as ParsedAdminRoles,
+    roles,
     loading: roles.status === "pending" || isFetching,
     failed: unavailable || query?.status === "error",
     refetch,

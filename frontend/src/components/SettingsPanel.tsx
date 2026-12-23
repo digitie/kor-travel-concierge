@@ -341,28 +341,6 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-/** 로그인 기록의 사유. 표에 없는 값은 원문을 그대로 보인다. */
-const AUTH_EVENT_REASONS: Record<string, string> = {
-  authenticated: "로그인함",
-  user_logout: "로그아웃함",
-  invalid_credentials: "아이디나 비밀번호가 틀림",
-  rate_limited: "시도 횟수를 넘음",
-  misconfigured: "로그인 설정이 없거나 잘못됨",
-  session_state_unavailable: "세션 상태를 확인하지 못함",
-  password_state_unavailable: "비밀번호 저장소를 읽지 못함",
-  rate_limit_unavailable: "시도 횟수를 확인하지 못함",
-  invalid_origin: "다른 출처의 요청",
-  invalid_json: "요청 형식이 잘못됨",
-  body_too_large: "요청이 너무 큼",
-};
-
-function authEventReason(reason: string | null | undefined) {
-  if (!reason) return reason;
-  const dropped = /^records_dropped\.(\d+)$/.exec(reason);
-  if (dropped) return `기록을 줄임(${dropped[1]}건)`;
-  return Object.hasOwn(AUTH_EVENT_REASONS, reason) ? AUTH_EVENT_REASONS[reason] : reason;
-}
-
 function authEventRow(event: LoginEventSummary): AuthEventRow | null {
   if (event.event_type !== "login" && event.event_type !== "logout") return null;
   return {
@@ -372,7 +350,7 @@ function authEventRow(event: LoginEventSummary): AuthEventRow | null {
     // 기존 `succeeded·failed·denied` 중 성공만 success다.
     outcome: event.outcome === "succeeded" ? "success" : "failure",
     username: event.attempted_username,
-    reason: authEventReason(event.reason),
+    reason: event.reason,
     client: event.client_ip,
   };
 }
