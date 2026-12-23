@@ -208,4 +208,4 @@ Windows fallback이 필요한 경우에는 Windows 호스트의 `tests` 디렉�
 
 공용 Dagster 이관 설계와 drain/복구/rollback 절차: [적용 가이드](docs/dagster-adoption.md).
 
-선택 Node/npm, 두 private anchor와 현재 C11 수용 경계는 [도구 계약](docs/frontend-toolchain.md)을 따른다.
+Node와 npm 버전, 공용 화면 묶음, CI 순서는 [도구 계약](docs/frontend-toolchain.md)에 있다.

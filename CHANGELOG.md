@@ -5,10 +5,10 @@
 - Changed: 공용 UI 1.10.0·Common Python 1.12.0·Dagster 1.13.35·`cryptography` 51.0.1·Node 26.15.1로 올렸다. Dagster 코드 서버는 공용 Dagster가 1.13.35 이상이어야 한다. 관리 화면에서 뒤로 가기로 열린 창을 닫을 수 있다.
 - Changed: 설정 화면의 외부 API 키를 Common 공용 저장소로 옮겼다. 표가 `provider_api_keys`로 바뀐다(migration 0041, 암호문을 그대로 옮기고 옛 행은 남긴다). 화면에 값의 출처와 저장한 때와 사람이 보이고 저장한 값을 지울 수 있다. 바꾼 값은 30초 안에 API, MCP, Dagster에 닿는다. API는 `GET·PATCH /api/v1/settings/provider-keys`이고 `POST /api/v1/settings`는 키를 받지 않는다.
 - Changed: `ktcctl rotate-provider-keys`와 `clear-provider-key`를 `ktcctl provider-keys rotate`와 `provider-keys clear <이름>`으로 바꿨다. `status`와 `rotate --check`를 더했다. 저장, 지우기, 교체는 감사 기록과 함께 저장되거나 함께 취소된다.
-- Changed: 로그인, 로그아웃, 비밀번호 변경, 화면 진입 검사를 `@kor-travel/ui/admin-auth`로 바꿨다. 쿠키 이름과 형식은 그대로라 배포 뒤에도 로그인이 유지된다. 비밀번호를 바꾸면 그 전에 로그인한 다른 기기는 다시 로그인해야 한다. 로그인 시도 제한은 접속 주소마다 센다(10분에 5번 실패하면 막는다). 신뢰하는 프록시의 단 수는 `KTC_UI_TRUSTED_PROXY_HOPS`로 정하고, 비우면 옛 이름 `KTC_UI_TRUST_FORWARDED_IPS`를 읽는다.
-- Changed: 로그인 기록의 사유를 한국어로 보이고, 없는 아이디로 시도하면 입력한 글자 대신 "다른 아이디"로 남긴다.
+- Changed: 로그인, 로그아웃, 비밀번호 변경, 화면 진입 검사를 `@kor-travel/ui/admin-auth`로 바꿨다. 쿠키 이름과 형식은 그대로라 배포 뒤에도 로그인이 유지된다. 비밀번호를 바꾸면 그 전에 로그인한 다른 기기는 다시 로그인해야 한다. 로그인 시도 제한은 접속 주소를 기준으로 한다. 신뢰하는 프록시의 단 수는 `KTC_UI_TRUSTED_PROXY_HOPS`로 정하고, 비우면 옛 이름 `KTC_UI_TRUST_FORWARDED_IPS`를 읽는다.
+- Changed: 로그인 기록의 사유를 한국어로 보인다. 로그인 기록에 입력한 아이디 원문을 남기지 않는다.
 - Added: 외부에 발급하는 키마다 만료일, 1분과 하루 호출 한도, 쓸 수 있는 사이트를 정하고 설정 화면에서 사용량을 본다(migration 0042). 이미 발급한 키는 조건이 그대로이고 새로 발급할 때 1년, 1분 60회, 하루 10,000회(브라우저 지도는 1분 300회, 하루 20,000회)를 먼저 채워 둔다. 한도를 넘으면 429와 `Retry-After`로 답한다.
-- Changed: 외부 키 저장과 확인을 Common `external_keys`로 바꿨다. 관리 권한이 있는 외부 키는 더 발급하지 않는다. 새 키는 헤더로만 받고, 사이트를 정한 키만 `?key=`로 받는다. 관리 API의 키 번호는 문자열이 됐다. `PUBLIC_API_KEY_CACHE_TTL_SECONDS`는 없앴다.
+- Changed: 외부 키 저장과 확인을 Common `external_keys`로 바꿨다. 외부 키는 읽기 권한으로만 발급한다. 새 키는 헤더로만 받고, 사이트를 정한 키만 `?key=`로 받는다. 그 사이트의 브라우저에서 부르려면 `CORS_ALLOW_ORIGINS`에도 사이트를 넣는다. 관리 API의 키 번호는 문자열이 됐다. `PUBLIC_API_KEY_CACHE_TTL_SECONDS`는 없앴다.
 - Changed: `API_KEYS`에 32자보다 짧은 값이나 예시 값이 있으면 API가 뜨지 않는다. 배포 전에 `python -m kortravelcommon.service_tokens API_KEYS`로 확인한다.
 - Fixed: 일반 설정 저장은 감사 기록과 함께 저장되거나 함께 취소된다.
 - Fixed: 작업과 수집 화면에서 목록을 자동으로 새로 읽을 때 열어 둔 확인 창과 도움말이 닫히지 않는다.
