@@ -133,7 +133,7 @@ test.describe('n150 live UI 셸 검증', () => {
     await expect(page.getByRole('heading', { name: 'AI 엔진', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '제공기관 API 키', exact: true })).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: '공개 API 키', exact: true }),
+      page.getByRole('heading', { name: '외부에 발급한 키', exact: true }),
     ).toBeVisible();
     await expect(page.locator('#ai-engine-select')).toBeVisible();
 

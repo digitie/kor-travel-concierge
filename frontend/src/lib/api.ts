@@ -1,4 +1,11 @@
 import { readAdminIdentityResponse } from "@kor-travel/ui/admin-identity";
+import type {
+  ExternalKey,
+  ExternalKeyChanges,
+  ExternalKeyIssue,
+  ExternalKeyIssued,
+  ExternalKeyUsage,
+} from "@kor-travel/ui/public-api-keys";
 import type { ProviderKeyItem } from "@kor-travel/ui/settings";
 import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
 import {
@@ -357,23 +364,6 @@ export type ProviderKeySettings = {
   /** 암호화 키가 있어 새 값을 저장할 수 있는가. 지우기는 거짓이어도 된다. */
   writable: boolean;
   provider_keys: ProviderKeyItem[];
-};
-
-export type PublicApiKeySummary = {
-  id: number;
-  label: string | null;
-  key_hint: string;
-  scope: "read" | "admin";
-  state: "active" | "revoked" | string;
-  created_at: string;
-  created_by: string | null;
-  revoked_at: string | null;
-  revoked_by: string | null;
-};
-
-export type PublicApiKeyCreateResponse = {
-  key: string;
-  item: PublicApiKeySummary;
 };
 
 export type LoginEventSummary = {
@@ -1227,24 +1217,32 @@ export function updateProviderKeys(values: Record<string, string | null>): Promi
   });
 }
 
-export async function listPublicApiKeys(): Promise<PublicApiKeySummary[]> {
-  return requestJson<PublicApiKeySummary[]>("/api/v1/admin/public-api-keys");
+const PUBLIC_API_KEYS = "/api/v1/admin/public-api-keys";
+
+export function listPublicApiKeys(): Promise<ExternalKey[]> {
+  return requestJson<ExternalKey[]>(PUBLIC_API_KEYS);
 }
 
-export async function createPublicApiKey(
-  label?: string,
-  scope: PublicApiKeySummary["scope"] = "read",
-): Promise<PublicApiKeyCreateResponse> {
-  return requestJson<PublicApiKeyCreateResponse>("/api/v1/admin/public-api-keys", {
-    method: "POST",
-    body: JSON.stringify({ label: label?.trim() || null, scope }),
+/** 원문은 이 응답에 한 번만 나온다. 캐시나 로그에 남기지 않는다. */
+export function createPublicApiKey(input: ExternalKeyIssue): Promise<ExternalKeyIssued> {
+  return requestJson<ExternalKeyIssued>(PUBLIC_API_KEYS, { method: "POST", body: JSON.stringify(input) });
+}
+
+/** 보낸 항목만 바뀐다. */
+export function updatePublicApiKey(id: string, changes: ExternalKeyChanges): Promise<ExternalKey> {
+  return requestJson<ExternalKey>(`${PUBLIC_API_KEYS}/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
   });
 }
 
-export async function revokePublicApiKey(id: number): Promise<PublicApiKeySummary> {
-  return requestJson<PublicApiKeySummary>(`/api/v1/admin/public-api-keys/${id}`, {
-    method: "DELETE",
-  });
+export function revokePublicApiKey(id: string): Promise<ExternalKey> {
+  return requestJson<ExternalKey>(`${PUBLIC_API_KEYS}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** 한국 날짜로 30일 치. */
+export function getPublicApiKeyUsage(id: string, signal: AbortSignal): Promise<ExternalKeyUsage[]> {
+  return requestJson<ExternalKeyUsage[]>(`${PUBLIC_API_KEYS}/${encodeURIComponent(id)}/usage`, { signal });
 }
 
 export async function listLoginEvents(): Promise<LoginEventSummary[]> {

@@ -859,49 +859,57 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
       })
       .toBe('gemini-2.0-flash');
 
-    const panel = page.locator('[data-slot="public-api-key-panel"]');
-    const scopeSelect = panel.getByLabel('권한 범위');
-    await expect(scopeSelect).toHaveValue('read');
-    await panel.getByLabel('라벨', { exact: true }).fill('E2E 외부 소비자');
-    const createReadKeyResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/api/v1/admin/public-api-keys') &&
-        response.request().method() === 'POST',
-    );
-    await panel.getByRole('button', { name: '랜덤 생성', exact: true }).click();
-    const createdReadKey = await createReadKeyResponse;
-    expect(createdReadKey.ok()).toBeTruthy();
-    expect(createdReadKey.request().postDataJSON()).toMatchObject({
-      label: 'E2E 외부 소비자',
-      scope: 'read',
-    });
-    expect((await createdReadKey.json()).item.scope).toBe('read');
-    await expect(
-      panel.locator('[data-slot="public-api-key-row"][data-state="active"]', { hasText: 'E2E 외부 소비자' }),
-    ).toContainText('읽기 전용');
-
-    await panel.getByLabel('라벨', { exact: true }).fill('E2E 운영 자동화');
-    await scopeSelect.selectOption('admin');
-    const createKeyResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/api/v1/admin/public-api-keys') &&
-        response.request().method() === 'POST',
-    );
-    await panel.getByRole('button', { name: '랜덤 생성', exact: true }).click();
-    const createdKey = await createKeyResponse;
-    expect(createdKey.ok()).toBeTruthy();
-    expect((await createdKey.json()).item).toMatchObject({
-      label: 'E2E 운영 자동화',
-      scope: 'admin',
-      state: 'active',
-    });
-    await expect(panel.locator('[data-slot="public-api-key-value"]')).toBeVisible();
-    await expect(
-      panel.locator('[data-slot="public-api-key-row"][data-state="active"]', { hasText: 'E2E 운영 자동화' }),
-    ).toContainText('관리자');
-
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
+
+  for (const width of [1280, 390]) {
+    test(`외부 키를 발급하고 한도를 바꾸고 폐기한다 (${width}px)`, async ({ page }) => {
+      const errors = collectConsoleErrors(page);
+      await page.setViewportSize({ width, height: 900 });
+      await loginAsAdmin(page, '/settings');
+      const label = `E2E 외부 소비자 ${width}`;
+      const panel = page.locator('[data-slot="external-keys"]');
+      const list = panel.getByLabel('외부에 발급한 키', { exact: true }).filter({ visible: true });
+      const status = panel.getByRole('status').first();
+      const dialog = page.getByRole('dialog');
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      await panel.getByRole('button', { name: '키 발급', exact: true }).click();
+      await dialog.getByLabel('이름', { exact: true }).fill(label);
+      const issuing = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/v1/admin/public-api-keys') && response.request().method() === 'POST',
+      );
+      await dialog.getByRole('button', { name: '발급', exact: true }).click();
+      const issued = await issuing;
+      expect(issued.request().postDataJSON()).toMatchObject({
+        label, scopes: ['public:read'], per_minute: 60, per_day: 10_000, sites: [],
+      });
+      expect(issued.headers()['cache-control']).toContain('no-store');
+      const value = (await issued.json()).api_key as string;
+      await expect(page.locator('[data-slot="external-key-value"]')).toHaveText(value);
+      await fits();
+      await dialog.getByRole('button', { name: '닫기' }).first().click();
+      await expect(status).toHaveText(`‘${label}’ 키를 발급했습니다.`);
+      await expect(page.getByText(value)).toHaveCount(0);
+
+      await panel.getByRole('button', { name: `${label} 키 바꾸기` }).click();
+      await dialog.getByLabel('하루 한도(회)').fill('500');
+      await dialog.getByRole('button', { name: '저장', exact: true }).click();
+      await expect(status).toContainText('바꿨습니다');
+      await expect(list).toContainText('/ 500회');
+      await fits();
+
+      await panel.getByRole('button', { name: `${label} 키 사용량` }).click();
+      await panel.getByRole('button', { name: '목록으로' }).click();
+      await panel.getByRole('button', { name: `${label} 키 폐기` }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: '폐기' }).click();
+      await expect(status).toHaveText(`‘${label}’ 키를 폐기했습니다.`);
+      await expect(list).toContainText('폐기됨');
+      expectRelevantConsoleErrors(errors).toEqual([]);
+    });
+  }
 });
 
 test.describe('장소 cursor 페이지네이션 E2E 검증', () => {

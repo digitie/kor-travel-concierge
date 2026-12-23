@@ -7,6 +7,9 @@
 - Changed: `ktcctl rotate-provider-keys`와 `clear-provider-key`를 `ktcctl provider-keys rotate`와 `provider-keys clear <이름>`으로 바꿨다. `status`와 `rotate --check`를 더했다. 저장, 지우기, 교체는 감사 기록과 함께 저장되거나 함께 취소된다.
 - Changed: 로그인, 로그아웃, 비밀번호 변경, 화면 진입 검사를 `@kor-travel/ui/admin-auth`로 바꿨다. 쿠키 이름과 형식은 그대로라 배포 뒤에도 로그인이 유지된다. 비밀번호를 바꾸면 그 전에 로그인한 다른 기기는 다시 로그인해야 한다. 로그인 시도 제한은 접속 주소마다 센다(10분에 5번 실패하면 막는다). 신뢰하는 프록시의 단 수는 `KTC_UI_TRUSTED_PROXY_HOPS`로 정하고, 비우면 옛 이름 `KTC_UI_TRUST_FORWARDED_IPS`를 읽는다.
 - Changed: 로그인 기록의 사유를 한국어로 보이고, 없는 아이디로 시도하면 입력한 글자 대신 "다른 아이디"로 남긴다.
+- Added: 외부에 발급하는 키마다 만료일, 1분과 하루 호출 한도, 쓸 수 있는 사이트를 정하고 설정 화면에서 사용량을 본다(migration 0042). 이미 발급한 키는 조건이 그대로이고 새로 발급할 때 1년, 1분 60회, 하루 10,000회(브라우저 지도는 1분 300회, 하루 20,000회)를 먼저 채워 둔다. 한도를 넘으면 429와 `Retry-After`로 답한다.
+- Changed: 외부 키 저장과 확인을 Common `external_keys`로 바꿨다. 관리 권한이 있는 외부 키는 더 발급하지 않는다. 새 키는 헤더로만 받고, 사이트를 정한 키만 `?key=`로 받는다. 관리 API의 키 번호는 문자열이 됐다. `PUBLIC_API_KEY_CACHE_TTL_SECONDS`는 없앴다.
+- Changed: `API_KEYS`에 32자보다 짧은 값이나 예시 값이 있으면 API가 뜨지 않는다. 배포 전에 `python -m kortravelcommon.service_tokens API_KEYS`로 확인한다.
 - Fixed: 일반 설정 저장은 감사 기록과 함께 저장되거나 함께 취소된다.
 - Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다.
 - Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.

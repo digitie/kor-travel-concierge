@@ -39,12 +39,12 @@ Common #286과 #288은 UI 1.7.3·Python 1.9.2 통합 발행본에 함께 포함�
 
 | 앱 내 경로 | 구역과 접근 조건 |
 |---|---|
-| [/settings](../frontend/src/app/%28admin%29/settings/page.tsx) | `general`에서 일반 설정을 조회한다. 응답이 있으면 `providers`와 공개 키를 표시한다. `credentials`의 비밀번호 변경과 `audit`의 로그인 기록은 관리자 전용이다. |
+| [/settings](../frontend/src/app/%28admin%29/settings/page.tsx) | `general`에서 일반 설정을 조회한다. 응답이 있으면 `providers`와 외부에 발급한 키를 표시한다. `credentials`의 비밀번호 변경과 `audit`의 로그인 기록은 관리자 전용이다. |
 | [/settings/credentials](../frontend/src/app/%28admin%29/settings/credentials/page.tsx) | 감사를 제외한다. 일반·연동 설정은 남기며 관리자 또는 설정 응답이 있는 경우 `credentials`를 표시한다. |
 | [/settings/audit](../frontend/src/app/%28admin%29/settings/audit/page.tsx) | 설정 조회를 시작하지 않는다. 관리자는 `audit`에서 로그인 기록과 관리자 활동을 보고 다른 역할은 권한 안내만 본다. |
 | [/api-test](../frontend/src/app/%28admin%29/api-test/page.tsx) | 관리자의 여행 DB 수동 점검만 `checks`로 묶는다. 기존 API 예제와 실행 조건은 별도로 둔다. |
 
-권한 확인, 일반 설정, 심층 조사 설정, 공개 키 목록, 로그인 기록은 각각 조회를 다시 시도한다. 제공기관 키 쓰기는 관리자이면서 쓰기가 허용된 경우로 제한한다. 심층 조사 편집은 응답의 `can_edit`을 따른다. 역할 전환 후에는 이전 폼의 저장 콜백을 거부한다.
+권한 확인, 일반 설정, 심층 조사 설정, 외부 키 목록, 로그인 기록은 각각 조회를 다시 시도한다. 제공기관 키 쓰기는 관리자이면서 쓰기가 허용된 경우로 제한한다. 심층 조사 편집은 응답의 `can_edit`을 따른다. 역할 전환 후에는 이전 폼의 저장 콜백을 거부한다.
 
 [화면 오류 패널](../frontend/src/components/layout/AppErrorPanel.tsx)은 복구 방법을 결정한 뒤 표시용 상세 정보만 가린다. 화면 복구와 설정 조회 재시도는 별개다.
 
@@ -54,6 +54,6 @@ Common #286과 #288은 UI 1.7.3·Python 1.9.2 통합 발행본에 함께 포함�
 
 같은 화면에서 표시할 구역이 둘 이상이면 이동 버튼으로 초점을 옮긴다. 주소와 입력값은 유지한다. 구역이 사라지면 남은 허용 영역으로 초점을 복구하며 설정 밖의 초점은 가져오지 않는다.
 
-좁은 화면에서는 공개 키 행마다 열 이름과 폐기 대상을 확인한다. 폐기 확인을 취소하면 해당 버튼으로 초점이 돌아와야 한다.
+좁은 화면에서는 외부 키마다 열 이름과 폐기 대상을 확인한다. 폐기 확인을 취소하면 해당 버튼으로 초점이 돌아와야 한다.
 
 Common `docs/standards/admin-console.md` AC-12·17에 따라 역할 응답이 잘못되면 쓰기를 잠그고 안내한다. 조회 재시도는 저장·삭제·점검을 재실행하지 않는다. 실행 권한은 서버에서 다시 확인한다.

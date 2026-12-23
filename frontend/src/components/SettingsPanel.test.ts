@@ -105,7 +105,7 @@ it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", 
   const headings = (section: Element) =>
     [...section.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading]")].map(node => node.textContent?.trim());
   expect(headings(groups[1])).toContain("제공기관 API 키");
-  expect(headings(groups[2])).toContain("공개 API 키");
+  expect(headings(groups[2])).toContain("외부에 발급한 키");
   const status = () => aiSection()?.querySelector('[data-slot="settings-notice"][role="status"]');
   expect(status()?.textContent).toBe("");
   await save();

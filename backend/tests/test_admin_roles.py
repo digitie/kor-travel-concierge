@@ -15,10 +15,11 @@ from ktc.api import ops_access
 from ktc.core.admin_roles import ROLES_ENV, ROLES_HEADER_NAME, method_role, request_roles
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
-from ktc.services import audit_service, public_api_key_service, settings_service
+from ktc.services import audit_service, settings_service
 from main import app
 
 SECRET = "proxy-secret-with-enough-length"
+STATIC_KEY = "fake-operator-key-0Qw8Zr2Lm5Tb7Xc4"
 
 
 def _request(headers: dict[str, str]):
@@ -26,7 +27,7 @@ def _request(headers: dict[str, str]):
 
 
 def _prod() -> Settings:
-    return Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS="static-admin",
+    return Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS=STATIC_KEY,
                     KTC_ADMIN_PROXY_SECRET=SECRET)
 
 
@@ -94,7 +95,6 @@ def make_client(session_factory):
 
     yield factory
     app.dependency_overrides.clear()
-    public_api_key_service.invalidate_public_api_key_cache()
 
 
 def _proxy(roles: str | None) -> dict[str, str]:
@@ -106,7 +106,7 @@ def _proxy(roles: str | None) -> dict[str, str]:
 
 async def test_settings_reject_admin_api_key_and_require_admin_role_to_write(make_client, session):
     async with make_client(_prod()) as ac:
-        static_key = {"X-API-Key": "static-admin"}
+        static_key = {"X-API-Key": STATIC_KEY}
         assert (await ac.get("/api/v1/settings", headers=static_key)).status_code == 403
         assert (
             await ac.post("/api/v1/settings", headers=static_key, json={"ai_preprompt": "x"})
@@ -151,10 +151,10 @@ async def test_admin_paths_follow_role_grades(make_client):
     async with make_client(_prod()) as ac:
         viewer_keys = await ac.get("/api/v1/admin/public-api-keys", headers=_proxy("viewer"))
         operator_create = await ac.post(
-            "/api/v1/admin/public-api-keys", headers=_proxy("operator"), json={"label": "x"}
+            "/api/v1/admin/public-api-keys", headers=_proxy("operator"), json={"label": "x", "per_minute": 60, "per_day": 1000}
         )
         admin_create = await ac.post(
-            "/api/v1/admin/public-api-keys", headers=_proxy("admin"), json={"label": "x"}
+            "/api/v1/admin/public-api-keys", headers=_proxy("admin"), json={"label": "x", "per_minute": 60, "per_day": 1000}
         )
         key_id = admin_create.json()["item"]["id"]
         operator_revoke = await ac.delete(

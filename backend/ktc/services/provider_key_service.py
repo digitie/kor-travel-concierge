@@ -24,6 +24,7 @@ from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from ktc.core.config import Settings, get_settings
+from ktc.core.database import engine_singleton, session_engine
 from ktc.models import AuditLog
 from ktc.models.provider_api_key import provider_api_keys
 
@@ -90,22 +91,12 @@ def create_provider_keys(engine: AsyncEngine) -> AsyncProviderKeys:
 
 
 def provider_keys(engine: AsyncEngine) -> AsyncProviderKeys:
-    """engine마다 하나 둔 저장소.
-
-    저장소는 이벤트 루프 하나에서만 쓸 수 있고 engine도 그렇다. API와 MCP는 프로세스에 engine이 하나이고,
-    Dagster는 op마다 새 engine을 만든다. engine과 함께 사라지도록 engine에 붙여 둔다.
-    """
-    holder = engine.sync_engine.__dict__
-    if "ktc_provider_keys" not in holder:
-        holder["ktc_provider_keys"] = create_provider_keys(engine)
-    return holder["ktc_provider_keys"]
+    """engine마다 하나 둔 저장소."""
+    return engine_singleton(engine, "ktc_provider_keys", lambda: create_provider_keys(engine))
 
 
 def session_provider_keys(session: AsyncSession) -> AsyncProviderKeys:
-    bind = session.bind
-    if not isinstance(bind, AsyncEngine):
-        raise RuntimeError("engine에 묶인 session이 필요합니다")
-    return provider_keys(bind)
+    return provider_keys(session_engine(session))
 
 
 async def get_secret(session: AsyncSession, name: str) -> str:

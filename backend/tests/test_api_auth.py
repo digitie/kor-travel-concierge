@@ -2,38 +2,27 @@
 
 로컬 환경에서는 인증 없이 통과하고, 비-local 환경에서는 `X-API-Key`를 요구하는지
 검증한다. 인증 정책은 `Settings`에만 의존하므로 `get_settings`를 오버라이드해
-환경을 모사한다.
+환경을 모사한다. 외부에 발급한 키의 조건과 관리 API는 `test_public_api_keys.py`에 있다.
 """
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
-import re
-
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
 
 from ktc.core import database
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import is_read_scope_path
-from ktc.models import PublicApiKey
-from ktc.services import place_service, public_api_key_service
+from ktc.services import place_service
 from main import app
+from tests.external_keys import issue_key
 
-PROD_API_KEY = "secret-key-1"
-
-
-@pytest.fixture(autouse=True)
-def _clear_public_api_key_cache():
-    """프로세스 전역 공개 키 캐시가 테스트 간 오염되지 않도록 초기화한다."""
-    public_api_key_service.invalidate_public_api_key_cache()
-    yield
-    public_api_key_service.invalidate_public_api_key_cache()
+# 운영에서 받는 길이(32자 이상)의 가짜 값이다.
+PROD_API_KEY = "fake-operator-key-0Qw8Zr2Lm5Tb7Xc4"
+OTHER_API_KEY = "fake-operator-key-9Hs3Vn6Kd1Pf8Yg2"
 
 
 def _make_client(session_factory, settings: Settings) -> AsyncClient:
@@ -60,7 +49,7 @@ async def prod_client(session_factory):
     settings = Settings(
         APP_ENV="production",
         API_AUTH_ENABLED=True,
-        API_KEYS=f"{PROD_API_KEY},secret-key-2",
+        API_KEYS=f"{PROD_API_KEY},{OTHER_API_KEY}",
     )
     async with _make_client(session_factory, settings) as ac:
         yield ac
@@ -74,16 +63,6 @@ async def local_client(session_factory):
     async with _make_client(session_factory, settings) as ac:
         yield ac
     app.dependency_overrides.clear()
-
-
-def test_public_key_format_and_existing_scope_fingerprints():
-    issued = public_api_key_service.generate_public_api_key()
-    assert re.fullmatch(r"[a-zA-Z0-9]{32}", issued)
-    digest = hashlib.sha256(issued.encode("utf-8")).hexdigest()
-    assert public_api_key_service.hash_public_api_key(f" {issued}\n") == digest
-    for scope in ("read", "admin"):
-        assert public_api_key_service.public_api_key_scope(issued, {digest: scope}) == scope
-    assert public_api_key_service.public_api_key_scope(issued, {}) is None
 
 
 async def test_local_env_bypasses_auth(local_client):
@@ -108,32 +87,12 @@ async def test_non_local_accepts_valid_key(prod_client):
     assert resp.status_code == 200
 
 
-async def test_non_local_accepts_db_public_api_key(session_factory):
-    settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS="")
-    async with session_factory() as session:
-        api_key, _item = await public_api_key_service.create_key(
-            session,
-            label="테스트 키",
-            created_by="test",
-        )
-    async with _make_client(session_factory, settings) as ac:
-        resp = await ac.get(f"/api/v1/destinations?key={api_key}")
-        assert resp.status_code == 200
-    app.dependency_overrides.clear()
-
-
-async def test_public_key_cache_miss_uses_separate_repeatable_read_session(
+async def test_list_reads_in_a_separate_repeatable_read_session(
     session_factory, monkeypatch
 ):
-    """인증 DB 조회가 먼저 일어나도 목록 transaction 격리를 보장한다."""
+    """인증과 따로 연 session에서 목록 transaction 격리를 보장한다."""
     settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS="")
-    async with session_factory() as session:
-        api_key, _item = await public_api_key_service.create_key(
-            session,
-            label="격리 수준 테스트 키",
-            created_by="test",
-            scope="read",
-        )
+    api_key = (await issue_key(session_factory)).value
 
     observed: dict[str, str] = {}
     original_list = place_service.list_place_summaries_page
@@ -241,30 +200,6 @@ async def test_trusted_client_cidr_ignored_without_enable_flag(session_factory):
     async with _make_client(session_factory, settings) as ac:
         resp = await ac.get("/api/v1/runs")
         assert resp.status_code == 401
-    app.dependency_overrides.clear()
-
-
-async def test_revoked_public_api_key_rejected(session_factory):
-    """폐기된 공개 API 키는 더 이상 통과하지 못한다."""
-    settings = Settings(
-        APP_ENV="production",
-        API_AUTH_ENABLED=True,
-        API_KEYS="",
-        PUBLIC_API_KEY_CACHE_TTL_SECONDS=0,
-    )
-    async with session_factory() as session:
-        api_key, item = await public_api_key_service.create_key(
-            session, label="폐기 대상", created_by="test"
-        )
-    async with _make_client(session_factory, settings) as ac:
-        ok = await ac.get(f"/api/v1/destinations?key={api_key}")
-        assert ok.status_code == 200
-        async with session_factory() as session:
-            await public_api_key_service.revoke_key(
-                session, item.id, revoked_by="test"
-            )
-        revoked = await ac.get(f"/api/v1/destinations?key={api_key}")
-        assert revoked.status_code == 401
     app.dependency_overrides.clear()
 
 
@@ -381,13 +316,7 @@ async def test_read_key_allows_supply_and_denies_write_and_internal_gets(
     session_factory,
 ):
     settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS="")
-    async with session_factory() as session:
-        api_key, _item = await public_api_key_service.create_key(
-            session,
-            label="소비자 read 키",
-            created_by="test",
-            scope="read",
-        )
+    api_key = (await issue_key(session_factory)).value
 
     headers = {"X-API-Key": api_key}
     async with _make_client(session_factory, settings) as ac:
@@ -413,246 +342,33 @@ async def test_read_key_allows_supply_and_denies_write_and_internal_gets(
     app.dependency_overrides.clear()
 
 
-async def test_admin_db_key_header_allows_internal_api_but_not_admin_proxy_api(
-    session_factory,
-):
-    settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS="")
-    async with session_factory() as session:
-        api_key, _item = await public_api_key_service.create_key(
-            session,
-            label="운영자 admin 키",
-            created_by="test",
-            scope="admin",
-        )
-
-    headers = {"X-API-Key": api_key}
-    async with _make_client(session_factory, settings) as ac:
-        internal = await ac.get("/api/v1/runs/queue", headers=headers)
-        admin_proxy_only = await ac.get(
-            "/api/v1/admin/public-api-keys", headers=headers
-        )
-
-    assert internal.status_code == 200
-    assert admin_proxy_only.status_code == 403
-    app.dependency_overrides.clear()
-
-
-async def test_query_key_rejects_admin_db_and_static_keys(session_factory):
-    static_admin_key = "static-admin-key"
-    settings = Settings(
-        APP_ENV="production",
-        API_AUTH_ENABLED=True,
-        API_KEYS=static_admin_key,
-    )
-    async with session_factory() as session:
-        db_admin_key, _item = await public_api_key_service.create_key(
-            session,
-            label="query 금지 admin 키",
-            created_by="test",
-            scope="admin",
-        )
-        db_read_key, _read_item = await public_api_key_service.create_key(
-            session,
-            label="header 우선순위 read 키",
-            created_by="test",
-            scope="read",
-        )
+async def test_static_key_is_header_only_and_header_wins_over_query(session_factory):
+    settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS=PROD_API_KEY)
+    read_key = (await issue_key(session_factory)).value
 
     async with _make_client(session_factory, settings) as ac:
-        db_admin = await ac.get(f"/api/v1/destinations?key={db_admin_key}")
-        db_admin_with_empty_header = await ac.get(
-            f"/api/v1/destinations?key={db_admin_key}",
-            headers={"X-API-Key": ""},
+        static_query = await ac.get(f"/api/v1/destinations?key={PROD_API_KEY}")
+        static_header = await ac.get("/api/v1/runs", headers={"X-API-Key": PROD_API_KEY})
+        wrong_header = await ac.get(
+            "/api/v1/destinations", params={"key": read_key}, headers={"X-API-Key": "invalid-header"}
         )
-        static_admin = await ac.get(f"/api/v1/destinations?key={static_admin_key}")
-        static_header = await ac.get(
-            "/api/v1/runs", headers={"X-API-Key": static_admin_key}
+        wrong_query = await ac.get(
+            "/api/v1/runs?key=invalid-query", headers={"X-API-Key": PROD_API_KEY}
         )
-        invalid_header_with_read_query = await ac.get(
-            f"/api/v1/destinations?key={db_read_key}",
-            headers={"X-API-Key": "invalid-header"},
-        )
-        valid_header_with_invalid_query = await ac.get(
-            "/api/v1/runs?key=invalid-query",
-            headers={"X-API-Key": static_admin_key},
+        twice = await ac.get(
+            "/api/v1/runs", headers=[("X-API-Key", PROD_API_KEY), ("X-API-Key", PROD_API_KEY)]
         )
 
-    assert db_admin.status_code == 403
-    assert db_admin_with_empty_header.status_code == 403
-    assert static_admin.status_code == 403
+    assert static_query.status_code == 403
     assert static_header.status_code == 200
-    assert invalid_header_with_read_query.status_code == 401
-    assert valid_header_with_invalid_query.status_code == 200
+    assert wrong_header.status_code == 401
+    assert wrong_header.headers["www-authenticate"] == "X-API-Key"
+    assert wrong_query.status_code == 200
+    assert twice.status_code == 401
     app.dependency_overrides.clear()
 
 
-async def test_key_scope_cache_is_invalidated_on_create_and_revoke(session_factory):
-    async with session_factory() as session:
-        assert not await public_api_key_service.cached_active_key_scopes(
-            session, ttl_seconds=600
-        )
-        api_key, item = await public_api_key_service.create_key(
-            session,
-            label="cache 무효화",
-            created_by="test",
-            scope="admin",
-        )
-        after_create = await public_api_key_service.cached_active_key_scopes(
-            session, ttl_seconds=600
-        )
-        assert (
-            public_api_key_service.public_api_key_scope(api_key, after_create)
-            == "admin"
-        )
-
-        await public_api_key_service.revoke_key(session, item.id, revoked_by="test")
-        after_revoke = await public_api_key_service.cached_active_key_scopes(
-            session, ttl_seconds=600
-        )
-        assert (
-            public_api_key_service.public_api_key_scope(api_key, after_revoke) is None
-        )
-
-
-async def test_cache_refill_does_not_republish_snapshot_stale_after_revoke(
-    session_factory,
-    monkeypatch,
-):
-    async with session_factory() as session:
-        api_key, item = await public_api_key_service.create_key(
-            session,
-            label="동시 폐기 cache",
-            created_by="test",
-            scope="admin",
-        )
-
-    first_select_finished = asyncio.Event()
-    resume_first_loader = asyncio.Event()
-    original_active_key_scopes = public_api_key_service.active_key_scopes
-    select_calls = 0
-
-    async def delayed_active_key_scopes(session):
-        nonlocal select_calls
-        select_calls += 1
-        snapshot = await original_active_key_scopes(session)
-        if select_calls == 1:
-            first_select_finished.set()
-            await resume_first_loader.wait()
-        return snapshot
-
-    monkeypatch.setattr(
-        public_api_key_service,
-        "active_key_scopes",
-        delayed_active_key_scopes,
-    )
-
-    async with session_factory() as loader_session:
-        loader = asyncio.create_task(
-            public_api_key_service.cached_active_key_scopes(
-                loader_session,
-                ttl_seconds=600,
-            )
-        )
-        await asyncio.wait_for(first_select_finished.wait(), timeout=2)
-        async with session_factory() as revoker_session:
-            await public_api_key_service.revoke_key(
-                revoker_session,
-                item.id,
-                revoked_by="test",
-            )
-        resume_first_loader.set()
-        scopes = await asyncio.wait_for(loader, timeout=2)
-
-    assert select_calls == 2
-    assert public_api_key_service.public_api_key_scope(api_key, scopes) is None
-
-
-async def test_admin_proxy_issues_requested_scope_and_defaults_to_read(session_factory):
-    settings = Settings(
-        APP_ENV="production",
-        API_AUTH_ENABLED=True,
-        API_KEYS="",
-        KTC_ADMIN_PROXY_SECRET="proxy-secret-with-enough-length",
-    )
-    headers = {
-        "X-KTC-Actor": "admin",
-        "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
-        "X-KTC-Roles": "admin",
-    }
-    async with _make_client(session_factory, settings) as ac:
-        admin_key = await ac.post(
-            "/api/v1/admin/public-api-keys",
-            headers=headers,
-            json={"label": "운영자", "scope": "admin"},
-        )
-        read_key = await ac.post(
-            "/api/v1/admin/public-api-keys",
-            headers=headers,
-            json={"label": "소비자"},
-        )
-        invalid = await ac.post(
-            "/api/v1/admin/public-api-keys",
-            headers=headers,
-            json={"label": "잘못된 키", "scope": "write"},
-        )
-
-    assert admin_key.status_code == 200
-    assert admin_key.json()["item"]["scope"] == "admin"
-    assert read_key.status_code == 200
-    assert read_key.json()["item"]["scope"] == "read"
-    assert invalid.status_code == 422
-    app.dependency_overrides.clear()
-
-
-async def test_admin_key_create_rolls_back_when_audit_write_fails(
-    session_factory,
-    monkeypatch,
-):
-    settings = Settings(
-        APP_ENV="production",
-        API_AUTH_ENABLED=True,
-        API_KEYS="",
-        KTC_ADMIN_PROXY_SECRET="proxy-secret-with-enough-length",
-    )
-
-    async def fail_audit(*args, **kwargs):
-        raise RuntimeError("audit unavailable")
-
-    monkeypatch.setattr("ktc.api.routes.audit_service.record", fail_audit)
-    headers = {
-        "X-KTC-Actor": "admin",
-        "X-KTC-Admin-Proxy-Secret": "proxy-secret-with-enough-length",
-        "X-KTC-Roles": "admin",
-    }
-    async with _make_client(session_factory, settings) as ac:
-        with pytest.raises(RuntimeError, match="audit unavailable"):
-            await ac.post(
-                "/api/v1/admin/public-api-keys",
-                headers=headers,
-                json={"label": "감사 실패 admin", "scope": "admin"},
-            )
-
-    async with session_factory() as session:
-        rows = (
-            await session.execute(
-                select(PublicApiKey).where(PublicApiKey.label == "감사 실패 admin")
-            )
-        ).scalars().all()
-    assert rows == []
-    app.dependency_overrides.clear()
-
-
-async def test_public_api_key_scope_check_constraint_rejects_unknown_value(session):
-    session.add(
-        PublicApiKey(
-            label="DB 제약 검증",
-            key_hash=public_api_key_service.hash_public_api_key("invalid-scope-key"),
-            key_hint="ope-key",
-            scope="write",
-            state="active",
-            created_by="test",
-        )
-    )
-    with pytest.raises(IntegrityError):
-        await session.commit()
-    await session.rollback()
+async def test_every_listed_static_key_works(prod_client):
+    """목록에 새 키를 더했다가 옛 키를 빼는 방법으로 끊김 없이 바꾼다."""
+    for key in (PROD_API_KEY, OTHER_API_KEY):
+        assert (await prod_client.get("/api/v1/runs", headers={"X-API-Key": key})).status_code == 200

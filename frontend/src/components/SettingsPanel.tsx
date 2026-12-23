@@ -2,7 +2,6 @@
 
 import type {
   LoginEventSummary,
-  PublicApiKeySummary,
   RuntimeSettings,
 } from "@/lib/api";
 
@@ -11,15 +10,14 @@ import { AiSearchSettings } from "@kor-travel/ui/ai-search";
 import {
   AuthEventSection,
   SettingsBoundary,
-  PublicApiKeyPanel,
   SecretSettingsForm,
   AdminPasswordSection,
   SettingsWorkspace,
   SettingsSection,
   providerKeyField,
   type AuthEventRow,
-  type PublicApiKeyRow,
 } from "@kor-travel/ui/settings";
+import { ExternalKeysScreen } from "@kor-travel/ui/public-api-keys";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useState } from "react";
@@ -42,19 +40,16 @@ import {
   createPublicApiKey,
   getAiSearchSettings,
   getProviderKeys,
+  getPublicApiKeyUsage,
   getRuntimeSettings,
   listLoginEvents,
   listPublicApiKeys,
   revokePublicApiKey,
   updateAiSearchSettings,
   updateProviderKeys,
+  updatePublicApiKey,
   updateRuntimeSettings,
 } from "@/lib/api";
-
-const PUBLIC_KEY_SCOPES = [
-  { value: "read", label: "읽기 전용" },
-  { value: "admin", label: "관리자" },
-] as const;
 
 // backend `settings_service.AI_PREPROMPT_MAX_LEN`과 동일 상한.
 const PREPROMPT_MAX_LEN = 4000;
@@ -322,54 +317,26 @@ function ProviderKeySettings({ sessionKey, canEdit }: { sessionKey: string; canE
   );
 }
 
-function publicKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
-  return {
-    id: String(item.id),
-    label: item.label,
-    keyHint: item.key_hint,
-    state: item.state === "active" ? "active" : "revoked",
-    createdAt: item.created_at,
-    revokedAt: item.revoked_at,
-    scope: item.scope,
-  };
-}
-
 function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
   const requireSession = useRequireSession();
-  const queryClient = useQueryClient();
-  const keysQuery = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
+  const { data, isPending, isError, refetch } = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
+  // 세션이 바뀐 화면에서 보내지 않는다.
+  const guarded = <A extends unknown[], T>(send: (...args: A) => Promise<T>) => async (...args: A) => {
+    requireSession(canEdit);
+    return send(...args);
+  };
   return (
-    <PublicApiKeyPanel
-      title="공개 API 키"
-      description={
-        <>
-          외부 소비자에는 공급 API만 허용하는 읽기 전용 키를, 운영 자동화에만 관리자 키를 발급합니다.
-          read 키는 X-API-Key header(호환용 key query 포함)로, 관리자 키는 header로만 전달합니다.
-          관리자 키가 유출되면 수집·설정·삭제를 포함한 비관리자-proxy API가 노출되니 꼭 필요할 때만 발급하세요.
-          원문 키는 생성 직후 한 번만 표시됩니다.
-        </>
-      }
-      keys={keysQuery.data?.map(publicKeyRow)}
-      loading={keysQuery.isPending}
-      error={keysQuery.isError}
-      onRetry={() => void keysQuery.refetch()}
+    <ExternalKeysScreen
+      keys={data}
+      loading={isPending}
+      error={isError ? "외부에 발급한 키를 불러오지 못했습니다." : null}
+      onRetry={() => void refetch()}
+      onRefresh={refetch}
       canEdit={canEdit}
-      scopeOptions={PUBLIC_KEY_SCOPES}
-      defaultScope="read"
-      onCreate={async ({ label, scope }) => {
-        requireSession(canEdit);
-        const created = await createPublicApiKey(
-          label,
-          scope === "admin" ? "admin" : "read",
-        );
-        await queryClient.invalidateQueries({ queryKey: PUBLIC_KEYS_KEY });
-        return { key: created.key };
-      }}
-      onRevoke={async (id) => {
-        requireSession(canEdit);
-        await revokePublicApiKey(Number(id));
-        await queryClient.invalidateQueries({ queryKey: PUBLIC_KEYS_KEY });
-      }}
+      onIssue={guarded(createPublicApiKey)}
+      onChange={guarded(updatePublicApiKey)}
+      onRevoke={guarded(revokePublicApiKey)}
+      loadUsage={getPublicApiKeyUsage}
     />
   );
 }

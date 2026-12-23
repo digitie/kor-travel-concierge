@@ -12,10 +12,15 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import suppress
 
 from fastapi import Depends, HTTPException, Query, Request, Security, status
 from fastapi.security import APIKeyHeader
 from kortravelcommon.auth import constant_time_equal, peer_in_networks
+from kortravelcommon.external_keys.runtime import ApiKeyRejected, Via
+from kortravelcommon.ops.request_log import route_template
+from kortravelcommon.service_tokens import ServiceTokenRejected, match_service_token
+from kortravelcommon.web.callers import note_caller
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc.core.admin_roles import (
@@ -34,6 +39,7 @@ from ktc.services import public_api_key_service
 logger = logging.getLogger(__name__)
 
 API_KEY_HEADER_NAME = "X-API-Key"
+API_KEY_QUERY_PARAM = "key"
 ADMIN_ACTOR_HEADER_NAME = "X-KTC-Actor"
 ADMIN_PROXY_SECRET_HEADER_NAME = "X-KTC-Admin-Proxy-Secret"
 ADMIN_PROXY_ONLY_PATH = "/api/v1/admin"
@@ -62,23 +68,50 @@ READ_SCOPE_PATH_PATTERNS = (
 api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
 
 
+#: 외부 키를 받지 않은 까닭과 응답. 여기 없는 까닭은 401이다.
+_REJECTIONS: dict[str, tuple[int, str]] = {
+    "expired": (401, "만료된 API 인증 코드다."),
+    "query": (403, "이 API 인증 코드는 주소에 붙여 쓸 수 없다. X-API-Key 헤더로 보내야 한다."),
+    "site": (403, "이 API 인증 코드를 쓸 수 있는 사이트가 아니다."),
+    "scope": (403, "이 API에는 admin scope가 필요하다."),
+    "limit": (429, "호출 한도를 넘었다. 잠시 후 다시 시도한다."),
+    "unavailable": (503, "API 인증 코드를 확인할 수 없다. 잠시 후 다시 시도한다."),
+}
+
+
+def _rejection(rejected: ApiKeyRejected) -> HTTPException:
+    code, detail = _REJECTIONS.get(rejected.reason, (401, "유효한 API 인증 코드가 필요하다."))
+    headers = {"WWW-Authenticate": API_KEY_HEADER_NAME} if code == 401 else {}
+    if rejected.retry_after is not None:
+        headers["Retry-After"] = str(rejected.retry_after)
+    return HTTPException(status_code=code, detail=detail, headers=headers or None)
+
+
+def _presented(request: Request) -> tuple[Via, list[str]]:
+    """받은 키. 비어 있지 않은 헤더가 있으면 주소의 키는 보지 않는다. 틀린 헤더를 주소의 키로 대신하지 않는다."""
+    values = request.headers.getlist(API_KEY_HEADER_NAME)
+    if any(value.strip() for value in values):
+        return "header", values
+    values = request.query_params.getlist(API_KEY_QUERY_PARAM)
+    return "query", values if any(value.strip() for value in values) else []
+
+
 async def require_api_key(
     request: Request,
-    key: str | None = Query(default=None, alias=public_api_key_service.PUBLIC_API_KEY_QUERY_PARAM),
-    api_key: str | None = Security(api_key_header),
+    _key: str | None = Query(default=None, alias=API_KEY_QUERY_PARAM),
+    _api_key: str | None = Security(api_key_header),
     settings: Settings = Depends(get_settings),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """비-local 환경에서 유효한 API 키를 요구한다.
 
-    기존 `X-API-Key` 정적 키는 admin, DB 공개 키는 저장된 scope로 판정한다.
-    VWorld식 `?key=`는 DB read 키만 허용한다. 인증된 Next.js 관리자 proxy는
-    admin, 명시적으로 신뢰한 클라이언트 CIDR의 무키 우회는 read로 취급한다.
+    인증된 관리자 proxy와 `X-API-Key`로 온 `API_KEYS`의 키는 admin이다. 외부에 발급한 키와 명시적으로 신뢰한
+    CIDR의 무키 요청은 공개 읽기 경로만 쓴다. `_key`와 `_api_key`는 OpenAPI에만 쓰고 값은 request에서 읽는다.
+    session은 engine을 찾는 데만 쓰며 여기서 DB를 읽지 않는다.
     """
     # 관리자 proxy(BFF) 요청은 로컬에서도 세션 역할의 메서드 기본 등급을 따른다(ADR-024).
     actor = resolve_admin_proxy_actor(request, settings)
     if actor is not None:
-        request.state.api_scope = "admin"
         request.state.actor = actor  # 운영 콘솔 요청 로그 actor(T-221)
         enforce_proxy_roles(request, settings)
         return
@@ -92,79 +125,44 @@ async def require_api_key(
             detail="관리자 proxy 인증이 필요하다.",
         )
 
-    # 명시적이고 비어 있지 않은 header가 query key보다 우선한다. 잘못된 header를
-    # 유효한 query key로 우회하지 않으며, 빈 header는 credential로 취급하지 않는다.
-    header_key = (api_key or "").strip() or None
-    query_key = (key or "").strip() or None
-    if header_key is not None:
-        provided_key = header_key
-        credential_source = "header"
-    elif query_key is not None:
-        provided_key = query_key
-        credential_source = "query"
-    else:
-        provided_key = None
-        credential_source = None
-    if provided_key is None:
+    keys = public_api_key_service.session_public_api_keys(session)
+    readable = is_read_scope_path(request.method, request.url.path)
+    via, values = _presented(request)
+    if not values:
         # 키 없는 CIDR 우회는 read로만 취급한다. admin이 필요하면 header key를 써야
         # 하며, client IP는 FORWARDED_ALLOW_IPS 설정에 따라 위조될 수 있어 기본 off다.
         if settings.api_trusted_client_bypass_active and _peer_in_cidrs(
             request, settings.api_trusted_client_cidrs
         ):
-            _authorize_scope(request, "read")
-            return
+            if readable:
+                return
+            raise _rejection(ApiKeyRejected("scope"))
+        raise _rejection(keys.reject("missing"))
+    if len(values) > 1:
+        raise _rejection(keys.reject("duplicate"))
 
-    active_scopes = await public_api_key_service.cached_active_key_scopes(
-        session,
-        ttl_seconds=settings.PUBLIC_API_KEY_CACHE_TTL_SECONDS,
-    )
-    has_any_key = bool(settings.api_keys or active_scopes)
-    if not has_any_key:
-        logger.warning(
-            "API 인증이 필요한 환경(APP_ENV=%s)이지만 API_KEYS와 공개 API 키가 비어 있어 모든 요청을 거부한다.",
-            settings.APP_ENV,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="API 인증 코드가 설정되지 않았다.",
-            headers={"WWW-Authenticate": API_KEY_HEADER_NAME},
-        )
-
-    if credential_source == "header" and provided_key is not None and any(
-        constant_time_equal(provided_key, static_key)
-        for static_key in settings.api_keys
-    ):
-        _authorize_scope(request, "admin")
-        return
-
-    if credential_source == "query" and provided_key is not None and any(
-        constant_time_equal(provided_key, static_key)
-        for static_key in settings.api_keys
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="query key에는 read scope만 사용할 수 있다.",
-        )
-
-    db_scope = (
-        public_api_key_service.public_api_key_scope(provided_key, active_scopes)
-        if provided_key
-        else None
-    )
-    if db_scope is not None:
-        if credential_source == "query" and db_scope != "read":
+    # `API_KEYS`의 키는 DB가 멈춰도 통한다.
+    with suppress(ServiceTokenRejected):
+        caller = match_service_token(public_api_key_service.server_keys(settings), values)
+        if via == "query":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="query key에는 read scope만 사용할 수 있다.",
             )
-        _authorize_scope(request, db_scope)
+        note_caller(request, caller)
         return
 
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="유효한 API 인증 코드가 필요하다.",
-        headers={"WWW-Authenticate": API_KEY_HEADER_NAME},
-    )
+    if not readable:
+        # 외부 키는 어떤 값이어도 들어가지 못한다. 아는 키인지에 따라 403과 401만 나눈다.
+        raise _rejection(keys.reject("scope" if keys.recognizes(values[0]) else "invalid"))
+    try:
+        caller = keys.authenticate(
+            values[0], via=via, operation=route_template(request.scope),
+            site=request.headers.get("origin") or request.headers.get("referer"),
+        )
+    except ApiKeyRejected as rejected:
+        raise _rejection(rejected) from None
+    note_caller(request, caller)
 
 
 def is_read_scope_path(method: str, path: str) -> bool:
@@ -174,18 +172,6 @@ def is_read_scope_path(method: str, path: str) -> bool:
     if path in READ_SCOPE_EXACT_PATHS:
         return True
     return any(pattern.fullmatch(path) for pattern in READ_SCOPE_PATH_PATTERNS)
-
-
-def _authorize_scope(
-    request: Request,
-    scope: public_api_key_service.PublicApiKeyScope,
-) -> None:
-    request.state.api_scope = scope
-    if scope == "read" and not is_read_scope_path(request.method, request.url.path):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="이 API에는 admin scope가 필요하다.",
-        )
 
 
 def _is_admin_proxy_only_path(path: str) -> bool:

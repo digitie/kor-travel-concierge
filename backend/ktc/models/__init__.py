@@ -48,7 +48,7 @@ from ktc.models.geocode_cache import GeocodeCache
 from ktc.models.login_event import LoginEvent
 from ktc.models.media_asset import AssetType, MediaAsset
 from ktc.models.provider_api_key import provider_api_keys
-from ktc.models.public_api_key import PublicApiKey
+from ktc.models.public_api_key import PUBLIC_API_KEY_TABLES, PublicApiKey
 from ktc.models.review_bulk_operation import (
     ReviewBulkAction,
     ReviewBulkItemStatus,
@@ -101,6 +101,7 @@ __all__ = [
     "LlmRateState",
     "GeocodeCache",
     "LoginEvent",
+    "PUBLIC_API_KEY_TABLES",
     "PublicApiKey",
     "provider_api_keys",
     "ReviewBulkAction",

@@ -422,7 +422,7 @@ RustFS 매핑: `s3-api.<...>`=S3 API/공개 객체 URL(`RUSTFS_PUBLIC_BASE_URL`)
 ```bash
 APP_ENV=production
 API_AUTH_ENABLED=true
-API_KEYS=<강한 무작위 키>           # BFF/operator용 static admin 키
+API_KEYS=<32자 이상 무작위 키>       # BFF/operator용 static admin 키. 짧거나 예시 값이면 API가 뜨지 않음
 BACKEND_API_KEY=<위 API_KEYS 중 하나>  # BFF가 백엔드에 주입; API_KEYS와 동일해야 함
 CORS_ALLOW_ORIGINS=https://<web>
 NEXT_PUBLIC_API_BASE_URL=            # 비워 둠(same-origin BFF)
