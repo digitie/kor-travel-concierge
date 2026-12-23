@@ -5,6 +5,8 @@
 - Changed: 공용 UI 1.10.0·Common Python 1.12.0·Dagster 1.13.35·`cryptography` 51.0.1·Node 26.15.1로 올렸다. Dagster 코드 서버는 공용 Dagster가 1.13.35 이상이어야 한다. 관리 화면에서 뒤로 가기로 열린 창을 닫을 수 있다.
 - Changed: 설정 화면의 외부 API 키를 Common 공용 저장소로 옮겼다. 표가 `provider_api_keys`로 바뀐다(migration 0041, 암호문을 그대로 옮기고 옛 행은 남긴다). 화면에 값의 출처와 저장한 때와 사람이 보이고 저장한 값을 지울 수 있다. 바꾼 값은 30초 안에 API, MCP, Dagster에 닿는다. API는 `GET·PATCH /api/v1/settings/provider-keys`이고 `POST /api/v1/settings`는 키를 받지 않는다.
 - Changed: `ktcctl rotate-provider-keys`와 `clear-provider-key`를 `ktcctl provider-keys rotate`와 `provider-keys clear <이름>`으로 바꿨다. `status`와 `rotate --check`를 더했다. 저장, 지우기, 교체는 감사 기록과 함께 저장되거나 함께 취소된다.
+- Changed: 로그인, 로그아웃, 비밀번호 변경, 화면 진입 검사를 `@kor-travel/ui/admin-auth`로 바꿨다. 쿠키 이름과 형식은 그대로라 배포 뒤에도 로그인이 유지된다. 비밀번호를 바꾸면 그 전에 로그인한 다른 기기는 다시 로그인해야 한다. 로그인 시도 제한은 접속 주소마다 센다(10분에 5번 실패하면 막는다). 신뢰하는 프록시의 단 수는 `KTC_UI_TRUSTED_PROXY_HOPS`로 정하고, 비우면 옛 이름 `KTC_UI_TRUST_FORWARDED_IPS`를 읽는다.
+- Changed: 로그인 기록의 사유를 한국어로 보이고, 없는 아이디로 시도하면 입력한 글자 대신 "다른 아이디"로 남긴다.
 - Fixed: 일반 설정 저장은 감사 기록과 함께 저장되거나 함께 취소된다.
 - Security: 설정 화면에서 저장하는 provider 키를 Common `SecretCipher`로 암호화해 저장한다(`KTC_CREDENTIAL_ENCRYPTION_KEY`, migration 0040이 기존 평문 행을 암호화). key가 없으면 키 저장이 503 `SECRET_KEY_MISSING`이고, 저장한 값을 읽지 못하면 화면에 "읽을 수 없음"으로 보이며 `.env` 키로 대신 호출하지 않는다.
 - Changed: Common Python 1.8.1·UI 1.6.1·vworld-map 1.1.0으로 올렸다. 지도 로딩·실패 안내, 작업 이력 "더 보기"(불러온 수/전체), 상태 로그 목록(전체 복사)이 공용 부품으로 바뀐다. 0038 downgrade는 운영자 확정 행이 있으면 거절한다.
