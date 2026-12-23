@@ -9,7 +9,22 @@ from unittest.mock import Mock
 import pytest
 from ktc.mcp_server import server as module
 
+def without_generated_titles(schema):
+    """MCP 2.4.0부터 필드·인자 모델 이름을 되풀이하는 자동 `title`을 싣지 않는다. 나머지는 이전 SDK와 같아야 한다."""
+
+    schema = {key: value for key, value in schema.items() if key != "title"}
+    schema["properties"] = {
+        name: {key: value for key, value in field.items() if key != "title"}
+        for name, field in schema.get("properties", {}).items()
+    }
+    return schema
+
+
 BASELINE = json.loads((Path(__file__).parent / "fixtures/mcp130-tool-schema.json").read_text())
+for _write in ("False", "True"):
+    BASELINE[_write] = [
+        {**tool, "inputSchema": without_generated_titles(tool["inputSchema"])} for tool in BASELINE[_write]
+    ]
 
 
 def settings(transport="streamable-http", write=False):
@@ -29,8 +44,8 @@ async def test_real_mcp2_tools_match_actual_mcp130_input_schemas(monkeypatch, wr
               for tool in await server.list_tools()]
     assert actual == BASELINE[str(write)]
     assert len(actual) == (9 if write else 3)
-    assert metadata.version("mcp") == "2.3.0"
-    assert metadata.version("mcp-types") == "2.3.0"
+    assert metadata.version("mcp") == "2.4.0"
+    assert metadata.version("mcp-types") == "2.4.0"
 
 
 @pytest.mark.parametrize("transport,options", [
