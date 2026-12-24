@@ -2,13 +2,15 @@
 
 ## Unreleased
 
+- Fixed: 음성 전사가 음성 파일을 열지 못하던 것을 고쳤다. `av`를 `faster-whisper` 1.2.1이 쓸 수 있는 18.1.1로 맞췄다.
+- Fixed: 운영 상태 화면은 관리자에게만 "보안" 묶음(로그인 기록, 작업 기록)을 보이고 그때만 조회한다.
 - Added: 관리자 계정을 여럿 만든다. "비밀번호·키" 화면에서 계정을 더하고, 권한(관리자, 운영자)을 바꾸고, 비밀번호를 초기화하고, 사용을 중지한다. 지금 쓰는 계정과 비밀번호가 첫 관리자 계정이고 로그인도 유지된다. 작업 기록에 로그인한 계정의 이름이 남는다. DB migration은 없다.
 - Changed: 운영자는 조회, 수집, 검수, 작업 실행을 하고 계정, 설정, 키, 삭제(후보 일괄 삭제와 영상 제외 포함), 작업 기록 조회는 관리자만 한다. `KTC_ADMIN_SESSION_ROLES`는 없앴다. 권한은 계정에서 읽는다. 운영자에게는 삭제 단추가 보이지 않는다. 자기 비밀번호는 누구나 바꾼다. "비밀번호·키" 화면에는 계정과 키만 보이고 AI 설정은 "설정"에만 있다.
 - Changed: 운영 콘솔은 `KTC_OPS_USER_ROLES`에 이름을 적지 않은 계정도 계정의 권한만큼 쓴다. 설정이 비어 있으면 지금처럼 닫혀 있다.
 - Changed: 운영 콘솔에서 관리자가 아니면 자기 동작 기록만 보고, 요청 기록에서 다른 계정의 이름은 비어 보인다. 실시간 채널은 `action`을 내보내지 않는다.
 - Changed: 자막 강제 재전사의 모델은 `tiny`, `base`, `small`, `medium`만 받는다. 후보 확정 요청의 `reviewed_by`를 없앴다(전부터 쓰지 않던 값이고, 검토자는 로그인한 계정이다).
 - Changed: 관리자 proxy 인증이 실패한 요청은 거절로 통일했다. 유료 심층 조사를 쓸 수 없는 계정에는 단추 대신 이유를 보인다.
-- Changed: Python을 3.14로 올렸다. API, MCP, Dagster 이미지와 CI가 모두 3.14를 쓴다. API 문서의 422 기본 문구가 `Unprocessable Content`로 바뀐다. 응답 본문과 DB는 그대로다.
+- Changed: Python을 3.14로 올렸다. API, MCP, Dagster 이미지와 CI가 모두 3.14를 쓴다. API 문서의 422 기본 문구가 `Unprocessable Content`로 바뀐다. 운영 콘솔 API가 422를 낼 때 `title`도 같은 문구가 된다. 다른 응답 본문과 DB는 그대로다.
 - Added: MCP에 인증 없는 `GET /health`를 더했다. 프로세스가 답하는지만 알린다.
 - Changed: 공용 UI 1.10.0·Common Python 1.12.0·Dagster 1.13.35·`cryptography` 51.0.1·Node 26.15.1로 올렸다. Dagster 코드 서버는 공용 Dagster가 1.13.35 이상이어야 한다. 관리 화면에서 뒤로 가기로 열린 창을 닫을 수 있다.
 - Changed: 설정 화면의 외부 API 키를 Common 공용 저장소로 옮겼다. 표가 `provider_api_keys`로 바뀐다(migration 0041, 암호문을 그대로 옮기고 옛 행은 남긴다). 화면에 값의 출처와 저장한 때와 사람이 보이고 저장한 값을 지울 수 있다. 바꾼 값은 30초 안에 API, MCP, Dagster에 닿는다. API는 `GET·PATCH /api/v1/settings/provider-keys`이고 `POST /api/v1/settings`는 키를 받지 않는다.

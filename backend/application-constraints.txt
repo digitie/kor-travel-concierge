@@ -9,7 +9,8 @@ anyio==4.16.0
 ast-serialize==0.13.1
 asyncpg==0.32.0
 attrs==26.1.0
-av==19.1.0
+# faster-whisper 1.2.1이 부르는 av.open(metadata_errors=...)가 19에서 없어졌다. test_whisper_audio.py가 확인한다.
+av==18.1.1
 backoff==2.2.1
 boto3==1.45.6
 botocore==1.45.6

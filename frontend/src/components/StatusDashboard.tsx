@@ -11,9 +11,10 @@ import type { UseQueryResult } from "@tanstack/react-query";
 
 import { OpsFacts, OpsToneBadge } from "@kor-travel/ui/ops";
 import { RefreshButton } from "@kor-travel/ui/refresh-button";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
+import { AdminOnly } from "@/components/AdminOnly";
 import { DataLoadError } from "@/components/JobDetailView";
 import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
@@ -33,6 +34,9 @@ import {
   loginEventLabel,
 } from "@/lib/display-labels";
 import { asNum, asRecord, formatBytes, formatKstTime } from "@/lib/format";
+
+const AUDIT_LOGS_KEY = ["audit-logs"];
+const STATUS_LOGIN_EVENTS_KEY = ["login-events", "status"];
 
 function auditActionLabel(value: string): string {
   if (value.includes("settings")) return "설정";
@@ -94,12 +98,7 @@ export function StatusDashboard() {
     queryFn: getRustfsStatus,
     refetchInterval: 15_000,
   });
-  const auditQuery = useAuditLogs();
-  const loginEventsQuery = useQuery({
-    queryKey: ["login-events", "status"],
-    queryFn: listLoginEvents,
-    refetchInterval: 15_000,
-  });
+  const queryClient = useQueryClient();
 
   const {
     openAttentionCount,
@@ -116,8 +115,10 @@ export function StatusDashboard() {
     void queueQuery.refetch();
     void metricsQuery.refetch();
     void rustfsQuery.refetch();
-    void auditQuery.refetch();
-    void loginEventsQuery.refetch();
+    // 화면에 있는 조회만 다시 부른다. 관리자가 아니면 두 기록은 화면에 없다.
+    for (const queryKey of [AUDIT_LOGS_KEY, STATUS_LOGIN_EVENTS_KEY]) {
+      void queryClient.refetchQueries({ queryKey, type: "active" });
+    }
   }
 
   if (!mounted) {
@@ -189,14 +190,28 @@ export function StatusDashboard() {
         </section>
       </Section>
 
-      <Section title="보안">
-        <section className="grid gap-4 xl:grid-cols-2">
-          <LoginEventHistory loginEventsQuery={loginEventsQuery} />
-
-          <AuditEventHistory auditQuery={auditQuery} />
-        </section>
-      </Section>
+      <AdminOnly>
+        <SecurityHistory />
+      </AdminOnly>
     </div>
+  );
+}
+
+/** 로그인과 작업 기록. API가 관리자에게만 주므로 다른 역할에서는 그리지 않고 부르지도 않는다. */
+function SecurityHistory() {
+  const auditQuery = useAuditLogs();
+  const loginEventsQuery = useQuery({
+    queryKey: STATUS_LOGIN_EVENTS_KEY,
+    queryFn: listLoginEvents,
+    refetchInterval: 15_000,
+  });
+  return (
+    <Section title="보안">
+      <section className="grid gap-4 xl:grid-cols-2">
+        <LoginEventHistory loginEventsQuery={loginEventsQuery} />
+        <AuditEventHistory auditQuery={auditQuery} />
+      </section>
+    </Section>
   );
 }
 
@@ -322,7 +337,7 @@ function LoginEventHistory({
 
 function useAuditLogs() {
   return useQuery({
-    queryKey: ["audit-logs"],
+    queryKey: AUDIT_LOGS_KEY,
     queryFn: listAuditLogs,
     refetchInterval: 15_000,
   });
