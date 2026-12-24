@@ -21,6 +21,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } 
 import { MenuAccessContext, useMenuAccess } from "@/lib/ops-menu-access";
 import { JobStatusLink } from "@/components/JobStatusLink";
 import { OpsLiveIndicator } from "@/components/OpsLive";
+import { RolesPending } from "@/components/RolesPending";
 import { Button } from "@/components/ui/button";
 import { useAdminIdentity } from "@/lib/admin-identity";
 import { adminRouteLayout, pickActiveNavHref } from "@/lib/nav";
@@ -218,6 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           retrying={identity.isFetching}
           testId="concierge-admin-roles-notice"
         />
+        <RolesPending />
         <MenuAccessContext.Provider value={publish}>{children}</MenuAccessContext.Provider>
         <Toast.Viewport
           label="알림 ({hotkey})"

@@ -6,6 +6,10 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { login, mockApi } from "./common-ui-fixtures";
 
+// 이 파일은 지도를 보지 않으므로 WebGL을 끈다. 지도는 common-ui.spec.ts가 본다. 켜 두면 한 창이 지도를 그리다 다른
+// 화면으로 넘어간 직후 다른 창이 WebGL을 열 때, 시험용 소프트웨어 렌더러가 가끔 답하지 않아 화면이 1분 넘게 멈춘다.
+test.use({ launchOptions: { args: ["--disable-3d-apis"] } });
+
 // 사람이 볼 캡처를 남길 폴더. 없으면 찍지 않는다. 값은 모두 시험용이다.
 const shots = process.env.KTC_ACCOUNTS_SHOTS;
 async function shoot(page: Page, name: string) {
@@ -89,10 +93,11 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await shoot(second, "5-operator");
       await second.goto("/collect");
       await expect(second.getByText("공통 반복 대상").first()).toBeVisible();
+      await expect(second.getByTestId("concierge-roles-pending")).toHaveCount(0);
       await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
-      // 지도를 소프트웨어로 그리면 느리고 여기서는 단추만 보므로 목록으로 바로 연다.
       await second.goto("/review?mode=table");
       await expect(second.getByRole("button", { name: "선택 제외" })).toBeVisible();
+      await expect(second.getByTestId("concierge-roles-pending")).toHaveCount(0);
       await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
 
       await accounts.getByRole("button", { name: `${username} 관리` }).click();
@@ -122,3 +127,23 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
     }
   });
 }
+
+test("계정 정보를 받는 중이면 권한이 없는 화면과 다르게 보인다 (390px)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page);
+  await login(page, "/jobs");
+  let answer = () => {};
+  const waiting = new Promise<void>(resolve => { answer = resolve; });
+  await page.route("**/api/v1/admin/me", async route => { await waiting; await route.fallback(); });
+  await page.goto("/review?mode=table");
+  const pending = page.getByTestId("concierge-roles-pending");
+  await expect(pending).toHaveText("권한을 확인하고 있습니다.");
+  await expect(page.getByRole("button", { name: "선택 제외" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "선택 삭제" })).toHaveCount(0);
+  // 지도를 그리지 못해도 검수 화면은 쓸 수 있다.
+  await expect(page.getByText("브라우저의 그래픽 가속 설정을 확인해 주세요.")).toBeVisible();
+  await shoot(page, "7-roles-pending");
+  answer();
+  await expect(page.getByRole("button", { name: "선택 삭제" })).toBeVisible();
+  await expect(pending).toHaveCount(0);
+});
