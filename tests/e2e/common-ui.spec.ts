@@ -789,7 +789,7 @@ for (const width of [390, 1100, 1440]) {
     };
     await login(page, "/ops/collections");
     const main = page.getByRole("main");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("수집 일정");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("수집 파이프라인 - 수집 일정");
     await expect(main.getByText("6시간~7일마다").filter({ visible: true }).first()).toBeVisible();
     await expect(main.getByText(/24/).filter({ visible: true }).first()).toBeVisible();
     await expect(main.getByRole("button", { name: /바꾸기/ })).toHaveCount(0);

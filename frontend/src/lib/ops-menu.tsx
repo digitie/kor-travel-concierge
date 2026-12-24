@@ -26,7 +26,9 @@ export function opsGroups(capabilities: readonly string[]) {
   });
 }
 
-export function currentOpsPage(location: string, groups: ReturnType<typeof opsGroups>) {
+export function currentOpsPage(address: string, groups: ReturnType<typeof opsGroups>) {
+  // 쿼리가 없는데 "?"만 남은 주소는 Common이 받지 않아 메뉴를 찾지 못한다.
+  const location = address.replace(/\?$/, "");
   // 작업 큐는 /jobs와 같은 화면이므로 기존 별칭을 유지하되 링크는 하나만 노출한다.
   const id = activeOpsMenuId(groups, location.split("?")[0] === "/ops/x/jobs" ? "/jobs" : location, {
     calls: ["/ops?view=call"], logs: ["/ops?view=timeline"],

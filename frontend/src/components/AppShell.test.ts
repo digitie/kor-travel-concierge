@@ -314,6 +314,8 @@ it("운영 화면에서 검증한 권한이 회수·복구되면 본문과 메�
   expect(host.textContent).toContain("보호된 로그");
   expect(links()).toContain("/ops");
   expect(links()).toContain("/ops/resources");
+  // 쿼리가 없는 주소도 메뉴의 영역과 이름을 제목으로 쓴다.
+  expect(document.querySelector("h1")?.textContent).toBe("모니터링 - 로그·요청 타임라인");
   names = ["calls", "dagster", "failures"];
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(host.textContent).not.toContain("보호된 로그");
