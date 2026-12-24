@@ -109,11 +109,17 @@ def test_live_session_hello_subscription_poll_and_audit_rest_agree(monkeypatch, 
         scopes=["ops:read", "ops:logs", "ops:metrics"],
     )
     subs = [{"sub_id": "run", "topic": "dagster.run", "since": "0"},
-            {"sub_id": "audit", "topic": "action", "since": "0"}]
+            {"sub_id": "logs", "topic": "log.tail", "since": "0"}]
+    actions = [{"sub_id": "action", "topic": "action", "since": "0"}]
+
+    def poll(client, wanted):
+        encoded = base64.urlsafe_b64encode(json.dumps(wanted).encode()).decode().rstrip("=")
+        return client.get(PREFIX + "/live/events", params={"subs": encoded})
+
     with TestClient(app, client=("127.0.0.1", 40000), headers=HEADERS) as client:
         caps = client.get(PREFIX + "/capabilities").json()["data"]
         assert "failure.ack" in caps["actions"]
-        assert ("action" in caps["topics"]) == audit
+        assert ("log.tail" in caps["topics"]) == audit and "action" not in caps["topics"]
         session = client.get(PREFIX + "/live/session")
         assert session.headers["cache-control"] == "no-store"
         assert session.json()["scopes"] == (["ops:logs", "ops:read"] if audit else ["ops:read"])
@@ -129,6 +135,10 @@ def test_live_session_hello_subscription_poll_and_audit_rest_agree(monkeypatch, 
             if not audit:
                 ws.send_json({"type": "subscribe", "id": "try", "subs": subs})
                 assert ws.receive_json()["code"] == "SCOPE_DENIED"
+            # 운영 동작에는 다른 계정의 이름이 있어 실시간으로 내보내지 않는다. 대신 읽는 주소도 같다.
+            ws.send_json({"type": "subscribe", "id": "actions", "subs": actions})
+            assert ws.receive_json()["code"] == "UNKNOWN_TOPIC"
+        assert poll(client, actions).json()["code"] == "UNKNOWN_TOPIC"
         # 적지 않은 계정의 ticket은 서명된 범위만 연다.
         other = issue_ticket(ops.ticket_keys(settings)[0], aud=ops.AUDIENCE, origin=ORIGIN, sub="unlisted", scopes=["ops:read"])
         with client.websocket_connect(
@@ -137,8 +147,7 @@ def test_live_session_hello_subscription_poll_and_audit_rest_agree(monkeypatch, 
             topics = ws.receive_json()["topics_allowed"]
             assert "dagster.run" in topics and "action" not in topics
         if not audit:
-            encoded = base64.urlsafe_b64encode(json.dumps(subs).encode()).decode().rstrip("=")
-            denied = client.get(PREFIX + "/live/events", params={"subs": encoded})
+            denied = poll(client, subs)
             assert denied.status_code == 403 and denied.json()["code"] == "SCOPE_DENIED"
             assert client.get(PREFIX + "/logs?source=audit").status_code == 403
             assert client.get(PREFIX + "/timeline/" + RUN).status_code == 403

@@ -1,5 +1,7 @@
 """관리자 운영 콘솔의 로그·호출·로컬 요청 타임라인 읽기."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hmac import digest
 from secrets import token_bytes
@@ -41,24 +43,30 @@ from kortravelcommon.ops.models import (
 from kortravelcommon.ops.redaction import redact_text, redact_url, redact_value
 from kortravelcommon.ops.request_id import current_request_id, is_valid_request_id
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from ktc.api.ops_access import Viewer, require_logs, require_viewer
+from ktc.api.ops_access import ALL_RECORDS, Viewer, record_scope, require_logs, require_viewer
 from ktc.core.ops_console import SCHEMA
 
 APP = "concierge"
 PAGE = Annotated[int, Query(ge=1, le=200)]
 CURSOR = Annotated[str | None, Query(max_length=2048)]
+RECORDS = Annotated[str, Depends(record_scope)]
 IDENTIFIER = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[\w.-]+$")]
 
 LOG_COLUMNS = """log_id, level, at, logger, event, message, request_id, run_id, actor, detail"""
+# 볼 수 있는 계정의 행인지. 공용 조회기의 고정 SQL에는 인자를 더할 수 없어 `scoped`가 거래 설정으로 넣는다.
+# 설정이 없으면 NULL이라 아무 계정도 보이지 않는다.
+VISIBLE = f"current_setting('ktc.ops_records', true) IN ('{ALL_RECORDS}', actor)"
+SHOWN_COLUMNS = LOG_COLUMNS.replace("actor", f"CASE WHEN {VISIBLE} THEN actor END AS actor")
 LOGS = {
     "system": f"SELECT {LOG_COLUMNS} FROM ops_console.ops_log WHERE run_id IS NULL",
     "run": f"SELECT {LOG_COLUMNS} FROM ops_console.ops_log WHERE run_id IS NOT NULL",
     "audit": """SELECT id::text AS log_id, created_at AS at, 'INFO' AS level, NULL AS logger,
                        action AS event, concat_ws(' ', action, result) AS message, request_id,
                        NULL AS run_id, actor, NULL::jsonb AS detail
-                 FROM ops_console.ops_action""",
+                 FROM ops_console.ops_action
+                WHERE """ + VISIBLE,
     "request": """SELECT request_log_id AS log_id, at,
                          CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING'
                               ELSE 'INFO' END AS level,
@@ -71,12 +79,12 @@ LOGS = {
 def _log_query(source: str) -> str:
     # 원천마다 열 순서가 달라 합치기 전에 정렬한다.
     return " UNION ALL ".join(
-        f"SELECT {LOG_COLUMNS}, '{name}' AS source FROM ({sql}) AS entries"
+        f"SELECT {SHOWN_COLUMNS}, '{name}' AS source FROM ({sql}) AS entries"
         for name, sql in LOGS.items() if source in ("all", name)
     )
 
 
-TIMELINE = """
+TIMELINE = f"""
     SELECT at, 'request' AS kind, request_log_id AS ref,
            concat_ws(' ', method, route, status) AS summary,
            CASE WHEN status >= 500 THEN 'ERROR' WHEN status >= 400 THEN 'WARNING' ELSE 'INFO' END AS level,
@@ -92,7 +100,7 @@ TIMELINE = """
     UNION ALL
     SELECT created_at, 'action', action_id::text, concat_ws(' ', action, result),
            NULL, NULL, NULL, NULL, NULL
-      FROM ops_console.ops_action WHERE request_id = :rid
+      FROM ops_console.ops_action WHERE request_id = :rid AND {VISIBLE}
 """
 
 
@@ -187,6 +195,14 @@ async def rows(engine, sql, params):
         return (await conn.execute(text(sql), params)).mappings().all()
 
 
+@asynccontextmanager
+async def scoped(engine: AsyncEngine, records: str) -> AsyncIterator[AsyncConnection]:
+    """`VISIBLE`이 읽는 계정을 이 거래에만 넣은 연결."""
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT set_config('ktc.ops_records', :records, true)"), {"records": records})
+        yield conn
+
+
 def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
     router = APIRouter(dependencies=[Depends(require_viewer), Depends(no_cache)])
     # 관리자 자격에서 목록 전용 HMAC 키를 도출한다. 로컬에서는 프로세스 수명 동안만 유효하다.
@@ -247,6 +263,7 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
 
     @router.get("/logs", dependencies=[Depends(require_logs)], response_model=OpsEnvelope[OpsConsoleLogs])
     async def logs(
+        records: RECORDS,
         source: LogSource | Literal["all"] = "system",
         min_level: LogLevel = "DEBUG",
         minutes: Annotated[int | None, Query(ge=1, le=1440)] = None,
@@ -267,14 +284,16 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         }
         try:
             if minutes in (15, 60, 1440):
-                data, meta = await LOG_ENGINE.read_logs(engine, APP, codec, LogQuery.model_validate(filters))
+                async with scoped(engine, records) as conn:
+                    data, meta = await LOG_ENGINE.read_logs(conn, APP, codec, LogQuery.model_validate(filters))
                 truncated = False
             else:
                 # 기존 이력은 원천별 ID 중복을 허용하고 검색 한도까지의 결과를 유지한다.
                 history = ConciergeHistory(rows_sql=_log_query(source), timeline_sql=TIMELINE)
-                data, meta, truncated = await history.read_history(
-                    engine, APP, codec, LogHistoryQuery.model_validate(filters),
-                )
+                async with scoped(engine, records) as conn:
+                    data, meta, truncated = await history.read_history(
+                        conn, APP, codec, LogHistoryQuery.model_validate(filters),
+                    )
         except CursorTampered as exc:
             raise HTTPException(status_code=422, detail={"code": "CURSOR_TAMPERED"}) from exc
         except LogSearchLimitError as exc:
@@ -321,11 +340,14 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
                         started, page=meta)
 
     @router.get("/calls/inbound", dependencies=[Depends(require_logs)])
-    async def inbound(page_size: PAGE = 50, cursor: CURSOR = None):
+    async def inbound(records: RECORDS, page_size: PAGE = 50, cursor: CURSOR = None):
         started = monotonic()
+        shown = f"CASE WHEN :records IN ('{ALL_RECORDS}', actor) THEN actor END AS actor"
         result, meta = await page(
-            "SELECT * FROM ops_console.ops_request_log",
-            kind="inbound", filters={}, size=page_size, cursor=cursor, time_col="at", id_col="request_log_id", params={},
+            f"SELECT request_log_id, request_id, at, method, route, status, duration_ms, {shown}, client, bytes_out, "
+            "error_code FROM ops_console.ops_request_log",
+            kind="inbound", filters={}, size=page_size, cursor=cursor, time_col="at", id_col="request_log_id",
+            params={"records": records},
         )
         return envelope({"items": [OpsInboundRequestRecord.model_validate(row) for row in result]}, started, page=meta)
 
@@ -339,11 +361,12 @@ def build_reads_router(engine: AsyncEngine, secret: str) -> APIRouter:
         return envelope(OpsCallRecord.model_validate({**row, "url": redact_url(row["url"])}), started)
 
     @router.get("/timeline/{request_id}", dependencies=[Depends(require_logs)], response_model=OpsEnvelope[OpsConsoleTimeline])
-    async def timeline(request_id: IDENTIFIER, local_only: bool = False):
+    async def timeline(request_id: IDENTIFIER, records: RECORDS, local_only: bool = False):
         started = monotonic()
         if not is_valid_request_id(request_id):
             raise HTTPException(status_code=422, detail="요청 ID 형식이 올바르지 않습니다.")
-        data, truncated = await LOG_ENGINE.read_timeline(engine, APP, request_id)
+        async with scoped(engine, records) as conn:
+            data, truncated = await LOG_ENGINE.read_timeline(conn, APP, request_id)
         sources = [timeline_source(APP, truncated)]
         if not local_only and await rows(engine, """
             SELECT 1 FROM ops_console.ops_call_log WHERE request_id = :rid

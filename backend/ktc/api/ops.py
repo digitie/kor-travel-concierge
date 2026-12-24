@@ -64,7 +64,9 @@ AUDIENCE = "concierge-ops-live"
 CRAWL_RUN_TOPIC = app_topic(
     ops_console.APP_NAME, "crawl_run", durable=True, filter_keys=("job_type", "state", "lane")
 )
-_PRODUCED = ("dagster.run", "dagster.step", "failure.signature", "action", "log.tail")
+# `action`(운영 동작)은 등록하지 않는다. 실시간 채널은 권한 범위만 보고 계정으로 거르지 않아 다른 계정의 동작이 보이고,
+# 구독하는 화면도 없다(ADR-56).
+_PRODUCED = ("dagster.run", "dagster.step", "failure.signature", "log.tail")
 TOPICS = (*(spec for spec in DEFAULT_TOPICS if spec.name in _PRODUCED), CRAWL_RUN_TOPIC)
 
 _log = logging.getLogger("ktc.ops")

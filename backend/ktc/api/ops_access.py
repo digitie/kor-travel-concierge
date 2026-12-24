@@ -92,5 +92,16 @@ async def require_logs(access: Viewer) -> None:
         raise HTTPException(403, detail="운영 로그 조회 권한이 필요합니다.")
 
 
+#: `record_scope`가 관리자에게 주는 값. 계정 이름으로 쓸 수 없는 글자다.
+ALL_RECORDS = "*"
+
+
+async def record_scope(
+    request: Request, access: Viewer, settings: Annotated[Settings, Depends(get_settings)]
+) -> str:
+    """누가 한 일인지 볼 수 있는 범위. 관리자는 모든 계정, 나머지는 자기 계정이다."""
+    return ALL_RECORDS if has_role(request_roles(request, settings), ADMIN) else access.actor
+
+
 async def ops_principal(access: Viewer) -> Principal:
     return Principal(sub=access.actor, scopes=access.scopes)
