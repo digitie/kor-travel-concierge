@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 kor-travel-concierge contributors
+"""관리 화면 계정마다의 권한과 작업 기록의 이름(ADR-56)."""
+
+from __future__ import annotations
+
+import json
+from uuid import uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from ktc.core.admin_roles import require_admin_session
+from ktc.core.config import Settings, get_settings
+from ktc.core.database import get_repeatable_read_session, get_session
+from ktc.core.request_actor import request_actor
+from ktc.core.security import require_admin_role
+from ktc.models import AuditLog, MatchStatus, YoutubeVideo
+from ktc.services import audit_service
+from main import app
+from tests.test_review_bulk import _seed_candidates
+
+SECRET = "proxy-secret-with-enough-length"
+STATIC_KEY = "fake-operator-key-0Qw8Zr2Lm5Tb7Xc4"
+V1 = "/api/v1"
+BULK = f"{V1}/destinations/unmatched/bulk"
+
+# 운영자가 쓸 수 있는 쓰기. 새 쓰기 API는 여기에 적거나 관리자만 쓰게 한다. 자료를 지우는 것은 적지 않는다.
+OPERATOR_WRITES = {
+    ("POST", "/harvest"),
+    ("POST", "/jobs/poi-batch"),
+    ("POST", "/destinations/reprocess"),
+    ("POST", "/harvest/{job_id}/transcript"),
+    ("POST", "/place-search/opinion"),
+    ("POST", "/runs/{job_id}/stop"),
+    ("POST", "/runs/{job_id}/restart"),
+    ("POST", "/runs/{job_id}/acknowledge"),
+    ("PATCH", "/source-targets/{target_id}"),
+    ("POST", "/source-targets/{target_id}/run-now"),
+    # 삭제만 관리자가 한다. 본문을 보고 가른다(아래 시험).
+    ("POST", "/destinations/unmatched/bulk/preview"),
+    ("POST", "/destinations/unmatched/bulk/execute"),
+    ("POST", "/destinations/{place_id}/correct"),
+    ("POST", "/destinations/{place_id}/deep-research"),
+    ("POST", "/destinations/unmatched/{candidate_id}/resolve"),
+    ("POST", "/destinations/unmatched/{candidate_id}/reopen"),
+    ("POST", "/destinations/audit/{candidate_id}"),
+    # 로그인 경계. 브라우저에서는 BFF가 막는다.
+    ("POST", "/admin/auth-events"),
+}
+
+
+@pytest.fixture
+async def client(session_factory):
+    async def override_session():
+        async with session_factory() as s:
+            yield s
+
+    settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS=STATIC_KEY,
+                        KTC_ADMIN_PROXY_SECRET=SECRET)
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_repeatable_read_session] = override_session
+    app.dependency_overrides[get_settings] = lambda: settings
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        yield ac
+    app.dependency_overrides.clear()
+    request_actor.set(None)
+
+
+def _as(actor: str, roles: str) -> dict[str, str]:
+    return {"X-KTC-Actor": actor, "X-KTC-Admin-Proxy-Secret": SECRET, "X-KTC-Roles": roles}
+
+
+def test_every_write_is_admin_only_or_listed_for_operators():
+    from ktc.api.routes import router
+
+    open_writes = set()
+    for route in router.routes:
+        calls = {dependency.call for dependency in route.dependant.dependencies}
+        if calls & {require_admin_role, require_admin_session}:
+            continue
+        open_writes |= {
+            (method, route.path.removeprefix(V1))
+            for method in route.methods - {"GET", "HEAD", "DELETE"}
+        }
+    assert open_writes == OPERATOR_WRITES
+
+
+async def test_only_admin_deletes_in_bulk(client, session):
+    ids = await _seed_candidates(session, prefix="accounts-bulk", states=[MatchStatus.NEEDS_REVIEW] * 2)
+
+    def scope(candidate_id: int) -> dict:
+        return {"kind": "selection", "candidate_ids": [candidate_id]}
+
+    body = {"action": "delete", "scope": scope(ids[0])}
+    assert (await client.post(f"{BULK}/preview", headers=_as("lee", "operator"), json=body)).status_code == 403
+    preview = await client.post(f"{BULK}/preview", headers=_as("lee", "admin"), json=body)
+    assert preview.status_code == 200
+    execute = {
+        "operation_id": preview.json()["operation_id"],
+        "confirmation_token": preview.json()["confirmation_token"],
+        "request_id": str(uuid4()), "cursor": None,
+    }
+    # 미리보기 뒤에 운영자로 바뀐 계정은 실행하지 못한다.
+    denied = await client.post(f"{BULK}/execute", headers=_as("lee", "operator"), json=execute)
+    assert denied.status_code == 403
+    done = await client.post(f"{BULK}/execute", headers=_as("lee", "admin"), json=execute)
+    assert done.status_code == 200, done.text
+
+    # 제외는 운영자도 한다.
+    body = {"action": "ignore", "scope": scope(ids[1])}
+    preview = await client.post(f"{BULK}/preview", headers=_as("kim", "operator"), json=body)
+    assert preview.status_code == 200
+    done = await client.post(f"{BULK}/execute", headers=_as("kim", "operator"), json={
+        "operation_id": preview.json()["operation_id"],
+        "confirmation_token": preview.json()["confirmation_token"],
+        "request_id": str(uuid4()), "cursor": None,
+    })
+    assert done.status_code == 200, done.text
+
+
+async def test_only_admin_excludes_video_and_reads_audit_logs(client, session):
+    session.add(YoutubeVideo(video_id="accounts-exclude", title="제외 대상", url="https://example.test/v", channel_id="accounts"))
+    await session.commit()
+    path = f"{V1}/destinations/videos/accounts-exclude/exclude"
+    logs = f"{V1}/audit-logs"
+    assert (await client.post(path, headers=_as("kim", "operator"))).status_code == 403
+    assert (await client.get(logs, headers=_as("kim", "operator"))).status_code == 403
+    assert (await client.post(path, headers=_as("lee", "admin"))).status_code == 200
+    first = (await client.get(logs, headers=_as("lee", "admin"))).json()[0]
+    assert (first["action"], first["payload"]["actor"]) == ("video.exclude", "lee")
+    # 서버 키는 지금처럼 쓴다.
+    assert (await client.get(logs, headers={"X-API-Key": STATIC_KEY})).status_code == 200
+
+
+async def test_audit_logs_name_each_account(client, session):
+    async def harvest(headers: dict[str, str], keyword: str) -> dict:
+        response = await client.post(f"{V1}/harvest", headers=headers, json={"query": keyword})
+        assert response.status_code == 200, response.text
+        log = await session.scalar(
+            select(AuditLog).where(AuditLog.action == "harvest.create").order_by(AuditLog.id.desc())
+        )
+        return json.loads(log.payload_json)
+
+    assert (await harvest(_as("kim", "operator"), "서울"))["actor"] == "kim"
+    assert (await harvest(_as("lee", "admin"), "부산"))["actor"] == "lee"
+    # 관리 화면이 아닌 요청에는 앞 요청의 이름이 남지 않는다.
+    assert "actor" not in await harvest({"X-API-Key": STATIC_KEY}, "대구")
+
+
+async def test_audit_log_keeps_the_callers_actor(session):
+    token = request_actor.set("kim")
+    try:
+        common = {"actor_type": "web", "action": "unit", "target_type": "unit"}
+        kept = await audit_service.record(session, **common, payload={"actor": "other", "n": 1})
+        added = await audit_service.record(session, **common)
+    finally:
+        request_actor.reset(token)
+    assert json.loads(kept.payload_json) == {"actor": "other", "n": 1}
+    assert json.loads(added.payload_json) == {"actor": "kim"}
+
+
+@pytest.mark.parametrize("path", [f"{V1}/runs", f"{V1}/destinations", f"{V1}/admin/me"])
+async def test_failed_proxy_authentication_is_not_replaced_by_another(client, path):
+    key = {"X-API-Key": STATIC_KEY}
+    for headers in (
+        {"X-KTC-Admin-Proxy-Secret": "wrong"},
+        {"X-KTC-Actor": "kim"},
+        {"X-KTC-Roles": "admin"},
+        {**_as("kim", "admin"), "X-KTC-Admin-Proxy-Secret": "wrong"},
+        {**_as("", "admin")},
+    ):
+        assert (await client.get(path, headers={**key, **headers})).status_code == 403
+
+
+async def test_server_calls_without_proxy_headers_still_work(client):
+    """다른 서버는 관리자 proxy 헤더 없이 `X-API-Key`만 보낸다. MCP와 Dagster는 이 API를 거치지 않는다."""
+    for path in ("/runs", "/destinations", "/features/snapshot"):
+        response = await client.get(V1 + path, headers={"X-API-Key": STATIC_KEY})
+        assert response.status_code == 200, response.text

@@ -34,6 +34,7 @@ from ktc.core.admin_roles import (
 )
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_session
+from ktc.core.request_actor import request_actor
 from ktc.services import public_api_key_service
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,8 @@ API_KEY_HEADER_NAME = "X-API-Key"
 API_KEY_QUERY_PARAM = "key"
 ADMIN_ACTOR_HEADER_NAME = "X-KTC-Actor"
 ADMIN_PROXY_SECRET_HEADER_NAME = "X-KTC-Admin-Proxy-Secret"
+#: 관리자 proxy만 보내는 헤더의 접두사(ASGI 헤더 이름은 소문자다).
+PROXY_HEADER_PREFIX = "x-ktc-"
 ADMIN_PROXY_ONLY_PATH = "/api/v1/admin"
 
 # 공개 소비자용 read 키는 현재 공급 계약에 속하는 경로만 통과한다. 새 GET 라우트는
@@ -111,10 +114,17 @@ async def require_api_key(
     """
     # 관리자 proxy(BFF) 요청은 로컬에서도 세션 역할의 메서드 기본 등급을 따른다(ADR-024).
     actor = resolve_admin_proxy_actor(request, settings)
+    request_actor.set(actor)
     if actor is not None:
         request.state.actor = actor  # 운영 콘솔 요청 로그 actor(T-221)
         enforce_proxy_roles(request, settings)
         return
+    # 관리자 proxy 헤더를 보냈는데 인증하지 못했으면 다른 인증으로 넘어가지 않는다.
+    if any(name.startswith(PROXY_HEADER_PREFIX) for name in request.headers):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="관리자 proxy 인증이 필요하다.",
+        )
 
     if not settings.auth_required:
         return
@@ -212,6 +222,7 @@ async def require_admin_proxy(
         )
     # 운영 콘솔 요청 로그(`ops_request_log.actor`)가 읽는다(scope state — 미들웨어와 task가 달라도 보인다).
     request.state.actor = actor
+    request_actor.set(actor)
     return actor
 
 

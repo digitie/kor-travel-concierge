@@ -361,7 +361,10 @@ function AuditEventHistory({
                 </span>
               </div>
               <p className="truncate text-text-secondary">
-                {auditTargetLabel(log.actor_type)} ·{" "}
+                {typeof log.payload?.actor === "string"
+                  ? log.payload.actor
+                  : auditTargetLabel(log.actor_type)}{" "}
+                ·{" "}
                 {auditTargetLabel(log.target_type)}
                 {log.target_id ? ` #${log.target_id}` : ""}
               </p>

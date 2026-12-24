@@ -1,7 +1,8 @@
 """`audit_logs` 기록 서비스.
 
 웹/MCP/scheduler의 쓰기 작업을 감사 추적한다. payload는 JSON 직렬화해
-저장하되, 키 값 등 민감 정보는 호출자가 마스킹 후 전달한다.
+저장하되, 키 값 등 민감 정보는 호출자가 마스킹 후 전달한다. 관리 화면에서 온 요청이면 로그인한 계정의
+이름을 payload의 `actor`에 넣는다. 호출자가 넣은 `actor`는 그대로 둔다.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ktc.core.request_actor import request_actor
 from ktc.models import AuditLog
 
 
@@ -41,6 +43,9 @@ async def record(
             or payload.get("idempotency_state") != idempotency_state
         ):
             raise ValueError("audit idempotency column과 payload가 일치해야 한다")
+    actor = request_actor.get()
+    if actor is not None:
+        payload = {"actor": actor, **(payload or {})}
     log = AuditLog(
         actor_type=actor_type,
         action=action,

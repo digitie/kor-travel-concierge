@@ -278,6 +278,7 @@ export type RunQueueSnapshot = {
 };
 
 export const RUN_QUEUE_QUERY_KEY = ["run-queue"] as const;
+export const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 export const RUN_QUEUE_STALE_TIME_MS = 10_000;
 export const RUN_QUEUE_REFETCH_INTERVAL_MS = 10_000;
 export const RUN_HISTORY_REFETCH_INTERVAL_MS = 60_000;

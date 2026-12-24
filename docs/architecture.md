@@ -625,7 +625,7 @@ claim은 `runtime.claim`이 `scheduler_control` admission 아래 lane·retry·at
 - `action` (String)
 - `target_type` (String)
 - `target_id` (String, Nullable)
-- `payload_json` (Text, Nullable)
+- `payload_json` (Text, Nullable) - 관리 화면에서 온 요청이면 `actor`에 로그인한 계정의 이름이 있다
 - `created_at` (DateTime)
 
 ### 6.11 YouTube source 정규화 테이블

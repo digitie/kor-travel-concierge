@@ -21,8 +21,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  AI_SEARCH_KEY,
   ApiRequestError,
   deletePlace,
+  getAiSearchSettings,
   getPlaceDetail,
   getRun,
   getVideoTranscript,
@@ -254,6 +256,12 @@ function PlaceResearch({
     refetchInterval: ({ state }) =>
       state.error || researchStatus(state.data) === "pending" ? 8_000 : false,
   });
+  // 유료 모델은 첫 계정만 쓴다. 설정을 읽지 못하면 단추를 두고 서버가 판단한다.
+  const { data: search } = useQuery({
+    queryKey: AI_SEARCH_KEY,
+    queryFn: getAiSearchSettings,
+  });
+  const restricted = !!search && search.model !== "default" && !search.can_edit;
   const status = jobId ? researchStatus(run.data) : undefined;
   const result = status === "done" ? run.data?.result : null;
   const text = result?.detailed_research_content;
@@ -267,6 +275,17 @@ function PlaceResearch({
     }
     void queryClient.invalidateQueries({ queryKey: RUN_QUEUE_QUERY_KEY });
   }, [jobId, status, setResume, queryClient, placeId]);
+
+  if (restricted) {
+    return (
+      <DetailSection divided title="AI 검색">
+        <p className="text-xs text-muted-foreground">
+          지금 고른 심층 조사 모델은 첫 관리자 계정만 쓸 수 있습니다.
+        </p>
+        {content ? <p className="text-xs whitespace-pre-wrap">{content}</p> : null}
+      </DetailSection>
+    );
+  }
 
   return (
     <AiSearchPanel

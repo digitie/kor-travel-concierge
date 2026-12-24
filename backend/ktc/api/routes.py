@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.core import ops_console
-from ktc.core.admin_roles import AdminRole
+from ktc.core.admin_roles import AdminRole, require_admin_session
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import (
@@ -73,6 +73,7 @@ from ktc.models import (
     MatchStatus,
     MediaAsset,
     ReviewBulkAction,
+    ReviewBulkOperation,
     RunAttention,
     RunSource,
     RunState,
@@ -1621,7 +1622,7 @@ async def run_source_target_now(
     }
 
 
-@router.get("/audit-logs")
+@router.get("/audit-logs", dependencies=[Depends(require_admin_session)])
 async def list_audit_logs(
     limit: int = 20,
     session: AsyncSession = Depends(get_session),
@@ -1872,10 +1873,13 @@ async def list_unmatched_candidates(
 @router.post("/destinations/unmatched/bulk/preview")
 async def preview_unmatched_candidates_bulk(
     payload: ReviewBulkPreviewRequest,
+    request: Request,
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """명시 ID 또는 서버 filter의 exact membership을 확인·동결한다."""
+    """명시 ID 또는 서버 filter의 exact membership을 확인·동결한다. 삭제는 관리자만 한다."""
+    if payload.action == ReviewBulkAction.DELETE:
+        await require_admin_session(request)
     candidate_ids: list[int] | None = None
     filter_values: dict[str, Any] | None = None
     if isinstance(payload.scope, ReviewBulkSelectionScope):
@@ -1910,10 +1914,19 @@ async def preview_unmatched_candidates_bulk(
 @router.post("/destinations/unmatched/bulk/execute")
 async def execute_unmatched_candidates_bulk(
     payload: ReviewBulkExecuteRequest,
+    request: Request,
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다."""
+    """confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다. 삭제는 관리자만 한다."""
+    # 미리보기 뒤에 권한이 바뀔 수 있어 다시 본다. 작업의 종류는 만든 뒤 바뀌지 않는다.
+    action = await session.scalar(
+        select(ReviewBulkOperation.action).where(
+            ReviewBulkOperation.operation_id == payload.operation_id
+        )
+    )
+    if action == ReviewBulkAction.DELETE:
+        await require_admin_session(request)
     try:
         result = await place_service.execute_review_bulk_operation(
             session,
@@ -2709,7 +2722,9 @@ class ExcludeVideoRequest(BaseModel):
     reason: str | None = None
 
 
-@router.post("/destinations/videos/{video_id}/exclude")
+@router.post(
+    "/destinations/videos/{video_id}/exclude", dependencies=[Depends(require_admin_session)]
+)
 async def exclude_video(
     video_id: str,
     payload: ExcludeVideoRequest | None = None,

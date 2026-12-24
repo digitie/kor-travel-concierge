@@ -81,6 +81,10 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await second.goto("/collect");
       await expect(second.getByText("공통 반복 대상").first()).toBeVisible();
       await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
+      await second.goto("/review");
+      await second.getByRole("button", { name: "목록/관리" }).click();
+      await expect(second.getByRole("button", { name: "선택 제외" })).toBeVisible();
+      await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
 
       await accounts.getByRole("button", { name: `${username} 관리` }).click();
       await page.getByRole("dialog", { name: username }).getByRole("button", { name: "사용 중지" }).click();
@@ -91,6 +95,17 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await expect(confirm).toHaveCount(0);
       await second.goto("/jobs");
       await expect(second).toHaveURL(/\/login/);
+
+      await page.goto("/review");
+      await page.getByRole("button", { name: "목록/관리" }).click();
+      await expect(page.getByRole("button", { name: "선택 삭제" })).toBeVisible();
+      await page.route("**/api/v1/audit-logs?*", route => route.fulfill({ json: [
+        { id: 2, actor_type: "web", action: "run.stop", target_type: "crawl_run", target_id: "7", payload: { actor: username }, created_at: "2026-12-24T00:00:00Z" },
+        { id: 1, actor_type: "scheduler", action: "run.stop", target_type: "crawl_run", target_id: "6", payload: null, created_at: "2026-12-24T00:00:00Z" },
+      ] }));
+      await page.goto("/settings/audit");
+      await expect(page.getByText(`${username} · crawl run #7`)).toBeVisible();
+      await expect(page.getByText("scheduler · crawl run #6")).toBeVisible();
     } finally {
       await other.close();
     }

@@ -138,7 +138,7 @@ async def test_settings_reject_admin_api_key_and_require_admin_role_to_write(mak
         )
         assert saved.status_code == 200
     logs = [log for log in await audit_service.list_recent(session) if log.action == "settings.update"]
-    assert json.loads(logs[0].payload_json) == {"ai_preprompt": "규칙"}
+    assert json.loads(logs[0].payload_json) == {"actor": "admin", "ai_preprompt": "규칙"}
 
 
 async def test_settings_are_not_saved_without_audit_log(make_client, session, monkeypatch):

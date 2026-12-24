@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
   createPublicApiKey,
+  AI_SEARCH_KEY,
   getAiSearchSettings,
   getProviderKeys,
   getPublicApiKeyUsage,
@@ -57,7 +58,6 @@ const PREPROMPT_MAX_LEN = 4000;
 const RUNTIME_SETTINGS_KEY = ["runtime-settings"] as const;
 const PROVIDER_KEYS_KEY = ["provider-keys"] as const;
 const PUBLIC_KEYS_KEY = ["public-api-keys"] as const;
-const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 
 // 백엔드가 나눈 권한(ADR-55)을 그대로 적는다. id는 서버의 계정 권한과 같아야 한다.
 const ACCOUNT_ROLES: readonly AdminRoleOption[] = [
@@ -106,7 +106,7 @@ function SessionSettings({ view, sessionKey, canEdit }: SettingsView & { session
 function auditSection(view: SettingsView["view"], canEdit: boolean, sessionKey: string) {
   if (view === "credentials") return null;
   if (!canEdit) {
-    return view === "audit" ? <p role="status">로그인 기록은 관리자만 볼 수 있습니다.</p> : null;
+    return view === "audit" ? <p role="status">로그인과 작업 기록은 관리자만 볼 수 있습니다.</p> : null;
   }
   return (
     <>

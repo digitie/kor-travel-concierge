@@ -61,7 +61,10 @@ def request_roles(request: Request, settings: Settings) -> tuple[AdminRole, ...]
 
 
 def method_role(method: str) -> AdminRole:
-    """관리자 proxy 요청의 기본 등급. 조회 viewer, 삭제 admin, 그 밖의 쓰기 operator."""
+    """관리자 proxy 요청의 기본 등급. 조회 viewer, 삭제 admin, 그 밖의 쓰기 operator.
+
+    다른 메서드로 자료를 지우는 API는 `require_admin_session`을 함께 건다.
+    """
     upper = method.upper()
     if upper in {"GET", "HEAD", "OPTIONS"}:
         return VIEWER
@@ -78,6 +81,17 @@ def enforce_proxy_roles(request: Request, settings: Settings) -> tuple[AdminRole
     require_at_least(roles, method_role(request.method))
     request.state.admin_roles = roles
     return roles
+
+
+async def require_admin_session(request: Request) -> None:
+    """관리 화면 요청이면 관리자만 받는다. `DELETE`가 아니어도 자료를 지우는 API와 작업 기록 조회에 쓴다.
+
+    서버 키(`API_KEYS`) 요청에는 역할이 없고 이미 관리 권한이라 그대로 지난다. 라우터의 `require_api_key`가 역할을
+    먼저 읽어 둔다.
+    """
+    roles = getattr(request.state, "admin_roles", None)
+    if roles is not None:
+        require_at_least(roles, ADMIN)
 
 
 def require_at_least(roles: tuple[AdminRole, ...], required: AdminRole) -> None:
