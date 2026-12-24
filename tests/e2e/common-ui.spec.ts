@@ -8,7 +8,7 @@ import {
   expectCallTimeline,
   expectInboundCall,
 } from "../vendor/common-ui/ops-browser-test";
-import { candidates, envelope, login, mockApi } from "./common-ui-fixtures";
+import { candidates, envelope, login, mockApi, places } from "./common-ui-fixtures";
 
 test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적용한다", async ({ page }) => {
   await mockApi(page);
@@ -377,6 +377,56 @@ for (const width of [390, 1100, 1440]) {
     await expect(links.locator("svg")).toHaveCount(await links.count());
     expect(await color(menu)).toBe(loginColor);
     await page.screenshot({ path: info.outputPath(`menu-${width}.png`) });
+  });
+}
+
+for (const width of [390, 1024, 1100, 1280, 1440]) {
+  test("홈 목록은 어느 폭에서도 장소 이름과 고르기를 다 보인다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    // 운영에서 볼 만한 긴 이름, 긴 분류, 네 자리 개수. 띄어쓰기가 없는 이름도 줄을 바꿔 다 보여야 한다.
+    const names = [
+      "경복궁", "국립중앙박물관 어린이박물관과 상설전시관 뒤뜰 산책길",
+      "아주긴이름이띄어쓰기없이이어지는전통시장먹자골목원조할머니손칼국수본점",
+    ];
+    const items = names.map((name, index) => ({
+      ...places[0], place_id: 21 + index, name, category: index ? "문화시설·박물관·미술관" : "고궁", mention_count: 128,
+      longitude: 126.97 + index / 100, road_address: "서울특별시 종로구 사직로 161 (세종로)",
+    }));
+    await page.route(/\/api\/v1\/destinations(\?|$)/, route => route.fulfill({
+      json: { ...envelope(items), total: 1234, has_more: true, next_cursor: "next" },
+    }));
+    await login(page, "/");
+    const list = page.getByRole("region", { name: "장소 목록", exact: true });
+    for (const name of names) {
+      const text = list.getByText(name, { exact: true });
+      await text.scrollIntoViewIfNeeded();
+      // 말줄임이나 가려짐 없이 줄 안에 글자가 모두 있다.
+      expect(await text.evaluate(el => {
+        const row = el.closest("[data-selected]")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rects = [...range.getClientRects()];
+        return el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === "inline"
+          ? rects.length > 0 && rects.every(box => box.width > 0 && box.left >= row.left && box.right <= row.right)
+          : false;
+      }), name).toBe(true);
+    }
+    // 제목은 한 줄이고, 고르기와 단추의 글자는 잘리지 않는다.
+    const title = list.getByRole("heading", { name: "장소", exact: true });
+    expect(await title.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size;
+    })).toBe(1);
+    const controls = list.locator('[data-slot="select-trigger"], [data-slot="select-value"], button:not([data-selected] button)');
+    expect(await controls.evaluateAll(nodes => nodes.filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline")
+      .map(el => el.textContent))).toEqual([]);
+    expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await expectAdminShellWidth(page, { tolerance: 1 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (width < 1024) await list.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`home-list-${width}.png`), fullPage: width < 1024 });
   });
 }
 
