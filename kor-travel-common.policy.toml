@@ -28,7 +28,7 @@ tools-only = ["tests"]
 root = "."
 constraints = ["backend/application-constraints.txt"]
 build-tools = true
-python-version = "3.12"
+python-version = "3.14"
 
 [[frontend]]
 package = "frontend/package.json"

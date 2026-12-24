@@ -32,7 +32,7 @@ def assert_install_bindings(dockerfile: str) -> None:
             ("scripts/check_application_install.py", READBACK),
         )
     }
-    assert "FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime" in instructions, "실제 역할 Python3.12 경계가 필요하다"
+    assert "FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime" in instructions, "실제 역할 Python3.14 경계가 필요하다"
     bootstrap = [(index, shlex.split(line[4:])) for index, line in enumerate(instructions)
                  if line.startswith("RUN python -m pip install ")]
     assert len(bootstrap) == 1, "실제 pip bootstrap 하나가 필요하다"

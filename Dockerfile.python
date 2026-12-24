@@ -1,7 +1,7 @@
 # Kor Travel Concierge Python 서비스 공용 이미지 (초안)
 # api / mcp / etl 가 동일 runtime 이미지를 공유하고, compose에서 command로 분기한다.
 # 작업 실행자는 `dagster` target(공용 Dagster code location)이다. 옛 APScheduler 실행자는 퇴역했다(ADR-13·48).
-FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime
+FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime
 
 # FFmpeg(대표 프레임 추출) 시스템 의존성. curl은 compose healthcheck가 점검마다
 # Python 인터프리터를 띄우지 않고 exec 형식으로 부르는 HTTP probe다(H1) — 지우지 않는다.

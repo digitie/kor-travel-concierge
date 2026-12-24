@@ -2,11 +2,11 @@
 
 `backend/application-constraints.txt`는 Common의 유한한 shared catalog를 Concierge의 실제 Python·Dagster 호환 범위로 고정한다. 실제 API/MCP 공용 설치와 CS의 추가 설치가 모두 `Dockerfile.python`에서 이 파일을 `pip -c`로 소비한다. constraints는 설치 요청이 아니며, API에 미사용 Dagster·dev 도구를 추가하거나 옛 Scheduler 서비스를 시작하지 않는다.
 
-정본 값·canonical Git SDK source는 [Common application 규칙](https://github.com/digitie/kor-travel-common/blob/694b814ce625778d31b6aa57b8ae2c8c4f22a752/docs/standards/versions.md#선택-python-application-profile)이 소유하고, 검사 source ref는 `.github/workflows/ci.yml`의 `policy`에 고정한다. 프론트엔드 정책·pack·Node 입력과 시스템 패키지 목록은 이 변경에서 바꾸지 않는다. normal Python base 선택은 3.12로 올리며 새 target native 증거가 필요하다.
+정본 값·canonical Git SDK source는 [Common application 규칙](https://github.com/digitie/kor-travel-common/blob/694b814ce625778d31b6aa57b8ae2c8c4f22a752/docs/standards/versions.md#선택-python-application-profile)이 소유하고, 검사 source ref는 `.github/workflows/ci.yml`의 `policy`에 고정한다. 프론트엔드 정책·pack·Node 입력과 시스템 패키지 목록은 이 변경에서 바꾸지 않는다. normal Python base는 3.14다.
 
 ## 호환 경계
 
-선택 normal Dockerfile은 Python 3.12이며 NumPy/AV/pyproj의 최신 호환 경계를 만족한다. Common SDK의 최소 Python은 바꾸지 않는다. 기존 운영 3.11 receipt를 새 3.12 이미지 증거로 재사용하지 않는다.
+선택 normal Dockerfile은 Python 3.14이며 NumPy/AV/pyproj의 최신 호환 경계를 만족한다. Common SDK의 최소 Python은 바꾸지 않는다. 이전 버전의 receipt를 새 이미지 증거로 재사용하지 않는다.
 
 Gemini는 유지 중인 REST 게이트웨이 경로를 사용한다. 실제 source에 호출/import가 없는 `google-generativeai` 선언을 제거하므로 genlang의 과거 exact 및 protobuf<6 제약을 새 역할에 강제하지 않는다. 새 provider SDK 프레임워크를 추가하지 않는다. 현재 Dagster family/Common gRPC health와 호환하는 protobuf를 소비 constraints로 고정한다.
 
