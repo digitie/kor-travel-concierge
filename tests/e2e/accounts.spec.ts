@@ -90,8 +90,8 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await second.goto("/collect");
       await expect(second.getByText("공통 반복 대상").first()).toBeVisible();
       await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
-      await second.goto("/review");
-      await second.getByRole("button", { name: "목록/관리" }).click();
+      // 지도를 소프트웨어로 그리면 느리고 여기서는 단추만 보므로 목록으로 바로 연다.
+      await second.goto("/review?mode=table");
       await expect(second.getByRole("button", { name: "선택 제외" })).toBeVisible();
       await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
 
@@ -105,8 +105,7 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await second.goto("/jobs");
       await expect(second).toHaveURL(/\/login/);
 
-      await page.goto("/review");
-      await page.getByRole("button", { name: "목록/관리" }).click();
+      await page.goto("/review?mode=table");
       await expect(page.getByRole("button", { name: "선택 삭제" })).toBeVisible();
       await page.route("**/api/v1/audit-logs?*", route => route.fulfill({ json: [
         { id: 2, actor_type: "web", action: "run.stop", target_type: "crawl_run", target_id: "7", payload: { actor: username }, created_at: "2026-12-24T00:00:00Z" },
