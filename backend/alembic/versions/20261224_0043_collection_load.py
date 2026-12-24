@@ -9,6 +9,7 @@
 
 SQL은 Common의 `collection_load_tables`와 `schedule_settings_table`이 만든 것을 옮겨 적었다. 시험이 같은지 확인한다.
 역할을 넘기면(`-x runtime_role=… -x maintenance_role=…`, 0036~0042와 같다) 앱 역할에 읽기와 쓰기를 준다.
+기록 정리는 정비 역할로 돌므로 부하 표의 읽기와 지우기만 준다.
 
 Revision ID: 20261224_0043
 Revises: 20261223_0042
@@ -104,12 +105,17 @@ def upgrade() -> None:
     roles = _roles()
     _run(*UPGRADE)
     if roles is not None:
+        runtime, maintenance = roles
         op.execute(
             "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE dagster_schedule_settings, collection_run_load, "
-            f'collection_run_load_watch TO "{roles[0]}"'
+            f'collection_run_load_watch TO "{runtime}"'
         )
+        op.execute(f'GRANT USAGE ON SCHEMA public TO "{maintenance}"')
+        op.execute(f'GRANT SELECT, DELETE ON TABLE collection_run_load TO "{maintenance}"')
 
 
 def downgrade() -> None:
-    _roles()
+    roles = _roles()
     _run(*DOWNGRADE)
+    if roles is not None:
+        op.execute(f'REVOKE USAGE ON SCHEMA public FROM "{roles[1]}"')

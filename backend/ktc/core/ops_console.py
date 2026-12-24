@@ -74,6 +74,8 @@ RETENTION: dict[str, tuple[str, timedelta]] = {
     "ops_run_summary": ("recorded_at", timedelta(days=90)),
 }
 LEDGER_KEEP = timedelta(hours=24)
+#: `purge_once`가 정리하는 것 모두. 하나라도 빠진 결과는 실패다.
+PURGED = frozenset({*RETENTION, "ops_event", "collection_run_load"})
 
 # 요청 host(또는 상위 도메인) → 호출 로그 target. 모르는 host는 host 그대로(키·경로는 담지 않는다).
 _HOST_TARGETS: tuple[tuple[str, str], ...] = (

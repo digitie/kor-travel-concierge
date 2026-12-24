@@ -7,6 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -14,7 +15,7 @@ import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi import FastAPI
-from kortravelcommon.collection_load import LoadSample, save_samples
+from kortravelcommon.collection_load import LoadSample, delete_old_loads, save_samples
 from kortravelcommon.collection_spec import check_collections
 from ktc.api import ops as ops_api
 from ktc.core import ops_console
@@ -204,6 +205,17 @@ async def test_code_server_writes_loads_and_old_ones_are_purged(engine, monkeypa
         assert (await conn.scalars(text("SELECT run_id FROM collection_run_load"))).all() == ["new"]
 
 
+def test_retention_command_needs_every_table(monkeypatch):
+    from ktc import cli
+
+    done = dict.fromkeys(ops_console.PURGED, 0)
+    monkeypatch.setattr(ops_console, "_telemetry_engine", lambda: SimpleNamespace(dispose=AsyncMock()))
+    monkeypatch.setattr(ops_console, "purge_once", AsyncMock(side_effect=lambda _: done))
+    assert cli._run_ops_purge() == 0
+    done.pop("collection_run_load")
+    assert cli._run_ops_purge() == 1
+
+
 async def test_every_run_is_marked_for_the_sampler(monkeypatch):
     from ktc.dagster import definitions
 
@@ -273,5 +285,21 @@ async def test_migration_round_trip_and_runtime_role(engine):
                     {"table": table.name, "privilege": privilege},
                 )
         await conn.execute(insert(COLLECTION_LOADS[1]).values(id=1, until=datetime.now(UTC)))
+        # 기록 정리는 정비 역할로 돈다. 부하 표를 읽고 지우는 것만 할 수 있다.
+        await conn.run_sync(save_samples, COLLECTION_LOADS, [_sample("old", datetime.now(UTC) - timedelta(days=91))])
+        await conn.exec_driver_sql("SET LOCAL ROLE ktc_maint_0043")
+        assert await conn.run_sync(delete_old_loads, COLLECTION_LOADS) == 1
+        await conn.exec_driver_sql("RESET ROLE")
+        for table, privilege in (
+            ("collection_run_load", "INSERT"), ("collection_run_load", "UPDATE"),
+            ("collection_run_load_watch", "SELECT"), ("dagster_schedule_settings", "SELECT"),
+        ):
+            assert not await conn.scalar(
+                text("SELECT has_table_privilege('ktc_maint_0043', :table, :privilege)"),
+                {"table": table, "privilege": privilege},
+            )
+        # 옛 표는 그대로다. 내렸다가 다시 올려도 된다.
+        await conn.run_sync(_run, "downgrade", roles)
+        await conn.run_sync(_run, "upgrade", roles)
         await conn.exec_driver_sql("DROP OWNED BY ktc_rt_0043, ktc_maint_0043")
         await conn.exec_driver_sql("DROP ROLE ktc_rt_0043, ktc_maint_0043")
