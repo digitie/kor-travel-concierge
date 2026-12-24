@@ -802,9 +802,10 @@ function DestinationCategoryFilters({
           onCategoryFilterChange(value === "all" ? null : value)
         }
       >
-        <SelectTrigger className="w-full" aria-label="카테고리 필터">
+        {/* 고른 값이 칸보다 길면 말줄임하고, 전체 이름은 title로 보인다. */}
+        <SelectTrigger className="w-full" aria-label="카테고리 필터" title={categoryFilter ?? undefined}>
           <SelectValue>
-            {categoryFilter ? categoryFilter : "카테고리 전체"}
+            <span className="truncate">{categoryFilter ? categoryFilter : "카테고리 전체"}</span>
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -824,9 +825,9 @@ function DestinationCategoryFilters({
           onDistrictFilterChange(value === "all" ? null : value)
         }
       >
-        <SelectTrigger className="w-full" aria-label="시군구 필터">
+        <SelectTrigger className="w-full" aria-label="시군구 필터" title={districtFilterLabel ?? undefined}>
           <SelectValue>
-            {districtFilter ? districtFilterLabel : "시군구 전체"}
+            <span className="truncate">{districtFilter ? districtFilterLabel : "시군구 전체"}</span>
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -881,9 +882,13 @@ function DestinationSourceFilters({
           value={groupValue ?? ""}
           onValueChange={(value) => onGroupChange(groupDim, value || null)}
         >
-          <SelectTrigger className="w-full" aria-label="그룹 값 선택">
+          <SelectTrigger
+            className="w-full"
+            aria-label="그룹 값 선택"
+            title={groupValueLabel(groupDim, groupValue, facets) || undefined}
+          >
             <SelectValue placeholder={`${groupDimLabel(groupDim)} 선택`}>
-              {groupValueLabel(groupDim, groupValue, facets)}
+              {groupValue ? <span className="truncate">{groupValueLabel(groupDim, groupValue, facets)}</span> : null}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>

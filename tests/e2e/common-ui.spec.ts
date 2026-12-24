@@ -419,7 +419,7 @@ for (const width of [390, 1024, 1100, 1280, 1440]) {
       range.selectNodeContents(el);
       return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size;
     })).toBe(1);
-    const controls = list.locator('[data-slot="select-trigger"], [data-slot="select-value"], button:not([data-selected] button)');
+    const controls = list.locator('[data-slot="select-trigger"], [data-slot="select-value"], [data-slot="select-value"] span, button:not([data-selected] button)');
     expect(await controls.evaluateAll(nodes => nodes.filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline")
       .map(el => el.textContent))).toEqual([]);
     expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
@@ -427,6 +427,51 @@ for (const width of [390, 1024, 1100, 1280, 1440]) {
     await page.evaluate(() => window.scrollTo(0, 0));
     if (width < 1024) await list.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`home-list-${width}.png`), fullPage: width < 1024 });
+  });
+}
+
+for (const width of [390, 1100]) {
+  test("홈 고르기에서 고른 긴 값은 title과 펼친 목록에서 다 보인다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    const category = "문화시설·박물관·미술관·전시관·기념관·공연장과 그 주변 산책길";
+    const district = "경상남도 창원시 마산합포구 구산면 해양드라마세트장 주변";
+    const channel = "우리나라 구석구석 시장과 골목을 천천히 걷는 여행 이야기 채널";
+    await page.route("**/api/v1/destinations/facets", route => route.fulfill({ json: {
+      channels: [{ id: "channel", title: channel, place_count: 12 }], playlists: [], keywords: [],
+      categories: [{ value: category, place_count: 12 }], districts: [{ value: "48125", label: district, place_count: 12 }],
+    } }));
+    await login(page, "/");
+    const list = page.getByRole("region", { name: "장소 목록", exact: true });
+    const pick = async (label: string, value: string, title = value) => {
+      const trigger = list.getByRole("combobox", { name: label, exact: true });
+      await expect(trigger).not.toHaveAttribute("title");
+      await trigger.click();
+      const option = page.getByRole("option", { name: `${value} (12)`, exact: true });
+      await expect(option).toBeVisible();
+      // 펼친 목록에서는 글자가 화면과 목록 밖으로 나가지 않는다.
+      expect(await option.evaluate(el => {
+        const box = el.closest('[data-slot="select-content"]')!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return [...range.getClientRects()].every(rect => rect.left >= Math.max(0, box.left) && rect.right <= Math.min(innerWidth, box.right));
+      }), label).toBe(true);
+      await page.screenshot({ path: info.outputPath(`home-pick-${width}-${label.replaceAll(" ", "-")}.png`) });
+      await option.click();
+      await expect(trigger).toHaveAttribute("title", title);
+      // 칸보다 긴 값은 글자 중간에서 끊지 않고 말줄임표로 줄인다.
+      const shown = trigger.locator('[data-slot="select-value"] span');
+      await expect(shown).toHaveText(title);
+      expect(await shown.evaluate(el => [getComputedStyle(el).textOverflow, el.scrollWidth > el.clientWidth])).toEqual(["ellipsis", true]);
+    };
+    await pick("카테고리 필터", category);
+    await pick("시군구 필터", district);
+    await list.getByRole("combobox", { name: "결과 그룹 기준", exact: true }).click();
+    await page.getByRole("option", { name: "유튜버별", exact: true }).click();
+    await pick("그룹 값 선택", channel, `${channel} (12)`);
+    await page.screenshot({ path: info.outputPath(`home-picked-${width}.png`) });
+    expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await expectAdminShellWidth(page, { tolerance: 1 });
   });
 }
 
