@@ -129,7 +129,8 @@ function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { session
   const settings = showSettings ? query.data : undefined;
   return (
     <SettingsWorkspace sections={{
-      general: showSettings && (
+      // "비밀번호·키"는 계정과 키만 보인다. 일반 설정은 "설정"에 있다.
+      general: !view && (
         <SettingsBoundary sessionKey={sessionKey}
           state={settings ? "ready" : query.isError ? "error" : "loading"}
           onRetry={() => void query.refetch()}>

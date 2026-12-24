@@ -82,6 +82,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
   await vi.waitFor(async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     if (view === "audit") expect(host.textContent).toContain("로그인 기록");
+    else if (view) expect(host.textContent).toContain("외부에 발급한 키");
     else expect(aiSection()).toBeDefined();
   });
   return client;
@@ -250,6 +251,7 @@ const headings = () => [...document.querySelectorAll("[role=heading],h1,h2,h3")]
 it("비밀번호·키 화면은 관리자에게 계정 목록을, 운영자에게 자기 비밀번호만 보인다", async () => {
   await render(200, undefined, "credentials");
   await vi.waitFor(() => expect(headings()).toContain("관리자 계정"));
+  expect(aiSection()).toBeUndefined();
   expect(headings().filter(title => title === "내 비밀번호")).toHaveLength(1);
   await act(async () => unmount());
   await render(200, { actor: "second", roles: ["viewer", "operator"] }, "credentials");

@@ -11,7 +11,19 @@ const shots = process.env.KTC_ACCOUNTS_SHOTS;
 async function shoot(page: Page, name: string) {
   if (!shots) return;
   mkdirSync(shots, { recursive: true });
-  await page.screenshot({ path: join(shots, `accounts-${page.viewportSize()!.width}-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: join(shots, `accounts-${page.viewportSize()!.width}-${name}.png`) });
+}
+
+/** 설정 화면이 읽는 값까지 준다. */
+async function mock(page: Page, options?: Parameters<typeof mockApi>[1]) {
+  await mockApi(page, options);
+  await page.route("**/api/v1/settings**", route => route.fulfill({ json: {
+    gemini_engine_version: "demo", gemini_engine_options: ["demo"], gemini_engine_default: "demo", ai_preprompt: "",
+  } }));
+  await page.route("**/api/v1/settings/provider-keys", route => route.fulfill({ json: { writable: true, provider_keys: [] } }));
+  await page.route(/\/api\/v1\/settings\/.*search/, route => route.fulfill({ json: {
+    model: "default", can_edit: true, models: [{ id: "default", label: "기본 엔진", available: true }],
+  } }));
 }
 
 for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
@@ -19,7 +31,7 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
     const password = process.env.KTC_COMMON_UI_TEST_PASSWORD!;
     const username = `reviewer-${width}`;
     await page.setViewportSize({ width, height });
-    await mockApi(page);
+    await mock(page);
     await login(page, "/settings/credentials");
     const accounts = page.locator("[data-slot=admin-accounts]");
     await expect(accounts.getByRole("list", { name: "관리자 계정 목록" })).toContainText("test-operator");
@@ -46,7 +58,7 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
     const other = await browser.newContext({ viewport: { width, height }, baseURL: new URL(page.url()).origin });
     try {
       const second = await other.newPage();
-      await mockApi(second, { identity: { actor: username, roles: ["viewer", "operator"] } });
+      await mock(second, { identity: { actor: username, roles: ["viewer", "operator"] } });
       const next = randomBytes(12).toString("hex");
       await second.goto("/login?next=/jobs");
       await second.locator("[data-slot=login-username]").fill(username);
