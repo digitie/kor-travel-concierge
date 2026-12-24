@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -20,8 +23,8 @@ from kortravelcommon.collection_spec import check_collections
 from ktc.api import ops as ops_api
 from ktc.core import ops_console
 from ktc.core.config import Settings, get_settings
-from ktc.models import COLLECTION_LOADS, SCHEDULE_SETTINGS, SourceTarget, TargetType
-from ktc.services import source_scan_service
+from ktc.models import COLLECTION_LOADS, SCHEDULE_SETTINGS, SchedulerControl, SourceTarget, TargetType
+from ktc.services import collection_catalog, source_scan_service
 from ktc.services.collection_catalog import CATALOG, RECURRING, read_recurring_targets
 from sqlalchemy import insert, text
 from sqlalchemy.dialects import postgresql
@@ -44,7 +47,8 @@ def test_catalog_is_complete_and_names_match_the_code_location():
     assert not defs.schedules
 
 
-async def _targets(session, *rows: tuple[int | None, datetime | None, bool]) -> None:
+async def _targets(session, *rows: tuple[int | None, datetime | None, bool], backend: str = "dagster") -> None:
+    session.add(SchedulerControl(id=1, backend=backend, generation=1))
     session.add_all(
         SourceTarget(
             target_type=TargetType.KEYWORD, source_value=f"비공개 대상 {n}", scan_interval_minutes=minutes,
@@ -77,6 +81,23 @@ async def test_targets_count_what_the_sensor_would_pick(session, engine):
     assert found.due == len(picked) == 2
 
 
+@pytest.mark.parametrize(
+    ("off", "backend"),
+    [({"SCHEDULER_ENABLED": False}, "dagster"), ({"SOURCE_SCAN_ENABLED": False}, "dagster"), ({}, "legacy")],
+)
+async def test_paused_collection_promises_no_check(session, engine, monkeypatch, off, backend):
+    now = datetime.now(UTC)
+    await _targets(
+        session, (60, now - timedelta(minutes=5), True), (1440, now + timedelta(hours=2), True), backend=backend,
+    )
+    settings = get_settings().model_copy(update=off)
+    monkeypatch.setattr(collection_catalog, "get_settings", lambda: settings)
+    found = await read_recurring_targets(engine)
+    assert (found.due, found.next_check_at) == (0, None)
+    # 대상 수와 간격은 그대로 보인다.
+    assert (found.count, found.min_interval, found.max_interval) == (2, timedelta(hours=1), timedelta(days=1))
+
+
 async def test_targets_without_any_active_source(engine):
     found = await read_recurring_targets(engine)
     assert (found.count, found.due) == (0, 0)
@@ -102,8 +123,14 @@ def _dagster(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"data": None, "errors": [{"message": "시험에서 답하지 않는다"}]})
 
 
+def _unreachable(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("시험에서 연결하지 않는다", request=request)
+
+
 @pytest_asyncio.fixture
-async def api(engine):
+async def api(engine, request, monkeypatch):
+    # Dagster 호출 기록이 전역 큐에 남아 다른 시험에서 저장되지 않게 한다.
+    monkeypatch.setattr(ops_console, "call_sink", ops_console.MeteredQueueSink("call", ops_console._write_calls))
     async with engine.begin() as conn:
         await ops_console.ensure_schema(conn)
     settings = Settings(
@@ -113,7 +140,7 @@ async def api(engine):
     )
     runtime = ops_api.OpsRuntime(settings)
     await runtime.dagster_http.aclose()
-    runtime.dagster_http = httpx.AsyncClient(transport=httpx.MockTransport(_dagster))
+    runtime.dagster_http = httpx.AsyncClient(transport=httpx.MockTransport(getattr(request, "param", _dagster)))
     app = FastAPI()
     app.include_router(ops_api.build_router(runtime))
     app.dependency_overrides[get_settings] = lambda: settings
@@ -158,6 +185,18 @@ async def test_list_and_detail_show_the_recurring_collection(api, session, engin
     assert data["about"]["source"] == "YouTube"
     assert data["about"]["to_confirm"] == ["quota"]
     assert [load["run_id"] for load in data["loads"]] == ["run-1"]
+
+
+@pytest.mark.parametrize("api", [_unreachable], indirect=True)
+async def test_list_keeps_the_targets_when_dagster_does_not_answer(api, session):
+    await _targets(session, (60, None, True))
+    listed = await api.get(f"{OPS}/collections", headers=_as("kim"))
+    assert listed.status_code == 200, listed.text
+    [item] = listed.json()["data"]["items"]
+    assert (item["targets"]["count"], item["enabled"], item["last_run"]) == (1, None, None)
+    timeline = await api.get(f"{OPS}/collections/timeline", headers=_as("kim"))
+    assert timeline.status_code == 503
+    assert "DAGSTER_UNAVAILABLE" in timeline.text
 
 
 async def test_collection_screen_is_read_only_and_needs_the_viewer_role(api):
@@ -214,6 +253,24 @@ def test_retention_command_needs_every_table(monkeypatch):
     assert cli._run_ops_purge() == 0
     done.pop("collection_run_load")
     assert cli._run_ops_purge() == 1
+
+
+def test_code_server_starts_the_sampler_once():
+    # 이 줄이 빠지면 부하 기록이 오류 없이 빈다. 다른 시험의 모듈 상태를 바꾸지 않게 따로 띄워 싣는다.
+    script = """
+from kortravelcommon import collection_sampler
+calls = []
+collection_sampler.start_collection_sampler = lambda *args, **kwargs: calls.append((args, kwargs))
+from ktc.dagster import definitions, runtime
+from ktc.models import COLLECTION_LOADS
+[(args, kwargs)] = calls
+assert args[0] is runtime.sampler_engine and args[1] is COLLECTION_LOADS and len(args) == 2 and not kwargs
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script], cwd=Path(__file__).resolve().parents[1], env=dict(os.environ),
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
 
 
 async def test_every_run_is_marked_for_the_sampler(monkeypatch):

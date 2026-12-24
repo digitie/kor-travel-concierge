@@ -18,10 +18,11 @@ from kortravelcommon.collection_spec import (
     SensorCollection,
 )
 from sqlalchemy import func, or_, select
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from ktc.core.config import get_settings
 from ktc.models import SourceTarget
+from ktc.services.scheduler_control import read_control
 
 RECURRING = "recurring_sources"
 
@@ -60,16 +61,26 @@ CATALOG = CollectionCatalog(
 
 
 async def read_recurring_targets(engine: AsyncEngine) -> CollectionTargets:
-    """켜진 반복 수집 대상의 수와 간격, 다음 확인 때. 때의 판정은 `source_scan_service.list_due_targets`와 같다."""
+    """켜진 반복 수집 대상의 수와 간격, 다음 확인 때. 때의 판정은 `source_scan_service.list_due_targets`와 같다.
+
+    앱에서 수집을 멈췄으면 때가 된 대상도 확인하지 않으므로 때를 비운다. 화면은 "확인 시각 모름"으로 보인다.
+    """
+    settings = get_settings()
     target = SourceTarget
     # 간격이 비었거나 0이면 기본 간격으로 돈다(`source_scan_service._next_crawl_at`).
     minutes = func.greatest(
         1, func.coalesce(func.nullif(target.scan_interval_minutes, 0),
-                         get_settings().SOURCE_SCAN_DEFAULT_INTERVAL_MINUTES),
+                         settings.SOURCE_SCAN_DEFAULT_INTERVAL_MINUTES),
     )
     waiting = target.next_crawl_at > func.now()
-    async with engine.connect() as conn:
-        count, due, shortest, longest, next_check = (await conn.execute(
+    async with AsyncSession(engine) as session:
+        # 감지기 `concierge_maintenance`가 대상을 확인하는 조건과 같다.
+        scanning = (
+            settings.SCHEDULER_ENABLED
+            and settings.SOURCE_SCAN_ENABLED
+            and (await read_control(session)).backend == "dagster"
+        )
+        count, due, shortest, longest, next_check = (await session.execute(
             select(
                 func.count(),
                 func.count().filter(or_(target.next_crawl_at.is_(None), target.next_crawl_at <= func.now())),
@@ -80,8 +91,8 @@ async def read_recurring_targets(engine: AsyncEngine) -> CollectionTargets:
         )).one()
     return CollectionTargets(
         count=count,
-        due=due,
+        due=due if scanning else 0,
         min_interval=None if shortest is None else timedelta(minutes=shortest),
         max_interval=None if longest is None else timedelta(minutes=longest),
-        next_check_at=next_check,
+        next_check_at=next_check if scanning else None,
     )
