@@ -141,6 +141,15 @@ class CandidateReopenConflictError(ValueError):
     """이미 검수 대기(needs_review) 상태라 reopen이 무의미하다(라우트 409)."""
 
 
+class PlaceDeleteForbiddenError(Exception):
+    """되돌리면 후보로 만든 장소가 지워지는데 관리자가 아니다(라우트 403)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "되돌리면 후보로 만든 장소가 함께 지워집니다. 관리자만 할 수 있습니다."
+        )
+
+
 _CANDIDATE_UNDO_VERSION = "candidate-undo-v1"
 _MAX_BIGINT = 9_223_372_036_854_775_807
 _CANDIDATE_UNDO_KEYS = frozenset(
@@ -3401,6 +3410,46 @@ def _review_bulk_candidate_snapshot_stmt(base_stmt):
     ).order_by(None)
 
 
+async def _places_deleted_by_reopen(
+    session: AsyncSession, candidate_ids: Sequence[int]
+) -> set[int]:
+    """이 후보들을 모두 되돌리면 지워지는 장소. 후보로 만들었고 다른 후보나 매핑이 없는 장소다."""
+    ids = list(candidate_ids)
+    place_ids = set(
+        await session.scalars(
+            select(TravelPlace.place_id)
+            .join(
+                ExtractedPlaceCandidate,
+                ExtractedPlaceCandidate.matched_place_id == TravelPlace.place_id,
+            )
+            .where(
+                ExtractedPlaceCandidate.id.in_(ids),
+                TravelPlace.lifecycle_origin
+                == PlaceLifecycleOrigin.CANDIDATE_CREATED.value,
+            )
+        )
+    )
+    if not place_ids:
+        return set()
+    by_candidate = await session.scalars(
+        select(ExtractedPlaceCandidate.matched_place_id).where(
+            ExtractedPlaceCandidate.matched_place_id.in_(place_ids),
+            ExtractedPlaceCandidate.deleted_at.is_(None),
+            ExtractedPlaceCandidate.id.not_in(ids),
+        )
+    )
+    by_mapping = await session.scalars(
+        select(VideoPlaceMapping.place_id).where(
+            VideoPlaceMapping.place_id.in_(place_ids),
+            or_(
+                VideoPlaceMapping.place_candidate_id.is_(None),
+                VideoPlaceMapping.place_candidate_id.not_in(ids),
+            ),
+        )
+    )
+    return place_ids - set(by_candidate) - set(by_mapping)
+
+
 async def _load_review_bulk_candidate_snapshots(
     session: AsyncSession,
     base_stmt,
@@ -3463,6 +3512,7 @@ async def preview_review_bulk_operation(
     actor: str,
     candidate_ids: Sequence[int] | None = None,
     filter_values: dict[str, Any] | None = None,
+    can_delete_places: bool = False,
     commit: bool = True,
 ) -> ReviewBulkPreviewResult:
     """selection 또는 filter의 정확한 멤버십/revision을 durable item으로 동결한다."""
@@ -3529,6 +3579,14 @@ async def preview_review_bulk_operation(
         scope = {"kind": "filter", "filter": canonical_filter}
 
     _validate_review_bulk_candidate_states(action_value, snapshots)
+    if (
+        action_value is ReviewBulkAction.REOPEN
+        and not can_delete_places
+        and await _places_deleted_by_reopen(
+            session, [snapshot.candidate_id for snapshot in snapshots]
+        )
+    ):
+        raise PlaceDeleteForbiddenError
     operation_id = uuid4()
     expires_at = utcnow() + REVIEW_BULK_CONFIRMATION_TTL
     scope_fingerprint = _review_bulk_scope_fingerprint(scope)
@@ -3670,6 +3728,7 @@ async def _execute_review_bulk_item(
     item: ReviewBulkOperationItem,
     actor: str,
     request_id: UUID,
+    can_delete_places: bool,
 ) -> None:
     action = ReviewBulkAction(operation.action)
     bulk_audit_context = {
@@ -3769,6 +3828,7 @@ async def _execute_review_bulk_item(
             session,
             candidate_id=item.candidate_id,
             undo_token=item.reopen_token,
+            can_delete_places=can_delete_places,
         )
         await audit_service.record(
             session,
@@ -3796,9 +3856,13 @@ async def execute_review_bulk_operation(
     actor: str,
     request_id: UUID,
     cursor: str | None,
+    can_delete_places: bool = False,
     commit: bool = True,
 ) -> dict[str, Any]:
-    """동결 item을 bounded chunk로 처리하고 receipt와 mutation을 한 commit에 남긴다."""
+    """동결 item을 bounded chunk로 처리하고 receipt와 mutation을 한 commit에 남긴다.
+
+    되돌리기로 장소가 지워지는데 `can_delete_places`가 아니면 아무 항목도 처리하지 않고 거절한다.
+    """
     actor_value = (actor or "").strip()
     operation = (
         await session.execute(
@@ -3876,6 +3940,16 @@ async def execute_review_bulk_operation(
     # lifecycle -> export를 먼저 고정하지 않으면 다른 writer와 교착할 수 있다.
     await acquire_place_lifecycle_lock(session)
     await feature_export_service.acquire_feature_export_lock(session)
+    if operation.action == ReviewBulkAction.REOPEN.value and not can_delete_places:
+        # 미리보기 뒤에 연결이 바뀔 수 있다. 다음 chunk의 항목까지 함께 봐야 일부만 되돌리지 않는다.
+        pending_ids = await session.scalars(
+            select(ReviewBulkOperationItem.candidate_id).where(
+                ReviewBulkOperationItem.operation_id == operation_id,
+                ReviewBulkOperationItem.status == ReviewBulkItemStatus.PENDING.value,
+            )
+        )
+        if await _places_deleted_by_reopen(session, pending_ids.all()):
+            raise PlaceDeleteForbiddenError
     candidate_ids = [item.candidate_id for item in items]
     candidates = list(
         (
@@ -3943,8 +4017,11 @@ async def execute_review_bulk_operation(
                     item=item,
                     actor=actor_value,
                     request_id=request_id,
+                    can_delete_places=can_delete_places,
                 )
                 await session.flush()
+        except PlaceDeleteForbiddenError:
+            raise
         except conflict_types as exc:
             code = (
                 "candidate_place_changed"
@@ -4271,6 +4348,7 @@ async def reopen_candidate(
     *,
     candidate_id: int,
     undo_token: str,
+    can_delete_places: bool = False,
 ) -> CandidateReopenResult:
     """opaque token이 고정한 후보·장소 snapshot만 검수 대기로 되돌린다.
 
@@ -4278,7 +4356,7 @@ async def reopen_candidate(
     candidate mapping ID → asset ID다.
     후보가 만든 고아 장소만 제거하며 persistent/legacy/shared 장소와 RustFS 자산 행은
     보존한다. 영상 제외 상태도 독립 정책이라 절대 해제하지 않는다. commit과 감사 로그는
-    라우트 책임이다.
+    라우트 책임이다. 장소를 지우는 되돌리기는 `can_delete_places`(관리자)일 때만 한다.
     """
     token = decode_candidate_undo_token(undo_token)
     await acquire_place_lifecycle_lock(session)
@@ -4378,6 +4456,10 @@ async def reopen_candidate(
             .all()
         )
 
+    deletes_place = bool(await _places_deleted_by_reopen(session, [candidate.id]))
+    if deletes_place and not can_delete_places:
+        raise PlaceDeleteForbiddenError
+
     # 모든 lock과 token 비교를 끝낸 뒤 mutation을 시작한다. review_note와 provider/audit
     # evidence는 과거 판단 근거라 보존한다.
     candidate.deleted_at = None
@@ -4404,37 +4486,13 @@ async def reopen_candidate(
     await session.flush()
 
     deleted_place_id: int | None = None
-    if (
-        place is not None
-        and place.lifecycle_origin
-        == PlaceLifecycleOrigin.CANDIDATE_CREATED.value
-    ):
-        remaining_candidates = int(
-            await session.scalar(
-                select(func.count())
-                .select_from(ExtractedPlaceCandidate)
-                .where(
-                    ExtractedPlaceCandidate.matched_place_id == place.place_id,
-                    ExtractedPlaceCandidate.deleted_at.is_(None),
-                )
-            )
-            or 0
-        )
-        remaining_mappings = int(
-            await session.scalar(
-                select(func.count())
-                .select_from(VideoPlaceMapping)
-                .where(VideoPlaceMapping.place_id == place.place_id)
-            )
-            or 0
-        )
-        if remaining_candidates == 0 and remaining_mappings == 0:
-            for asset in assets:
-                asset.place_id = None
-            await session.flush()
-            deleted_place_id = place.place_id
-            await session.delete(place)
-            await session.flush()
+    if place is not None and deletes_place:
+        for asset in assets:
+            asset.place_id = None
+        await session.flush()
+        deleted_place_id = place.place_id
+        await session.delete(place)
+        await session.flush()
 
     await session.refresh(candidate, attribute_names=["state_revision"])
     video_is_excluded = bool(

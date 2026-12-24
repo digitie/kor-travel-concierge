@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.core import ops_console
-from ktc.core.admin_roles import AdminRole, require_admin_session
+from ktc.core.admin_roles import AdminRole, is_admin_session, require_admin_session
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import (
@@ -1874,7 +1874,7 @@ async def preview_unmatched_candidates_bulk(
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """명시 ID 또는 서버 filter의 exact membership을 확인·동결한다. 삭제는 관리자만 한다."""
+    """명시 ID 또는 서버 filter의 exact membership을 확인·동결한다. 삭제와 장소가 지워지는 되돌리기는 관리자만 한다."""
     if payload.action == ReviewBulkAction.DELETE:
         await require_admin_session(request)
     candidate_ids: list[int] | None = None
@@ -1892,8 +1892,11 @@ async def preview_unmatched_candidates_bulk(
             actor=actor,
             candidate_ids=candidate_ids,
             filter_values=filter_values,
+            can_delete_places=is_admin_session(request),
             commit=False,
         )
+    except place_service.PlaceDeleteForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except place_service.ReviewBulkLimitExceededError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except place_service.ReviewBulkValidationError as exc:
@@ -1915,7 +1918,7 @@ async def execute_unmatched_candidates_bulk(
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다. 삭제는 관리자만 한다."""
+    """confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다. 삭제와 장소가 지워지는 되돌리기는 관리자만 한다."""
     # 미리보기 뒤에 권한이 바뀔 수 있어 다시 본다. 작업의 종류는 만든 뒤 바뀌지 않는다.
     action = await session.scalar(
         select(ReviewBulkOperation.action).where(
@@ -1932,8 +1935,11 @@ async def execute_unmatched_candidates_bulk(
             actor=actor,
             request_id=payload.request_id,
             cursor=payload.cursor,
+            can_delete_places=is_admin_session(request),
             commit=False,
         )
+    except place_service.PlaceDeleteForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except place_service.ReviewBulkOperationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except place_service.ReviewBulkTokenError as exc:
@@ -2239,13 +2245,16 @@ async def reopen_unmatched_candidate(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """서버 발급 token이 고정한 삭제·제외·확정 후보를 검수 대기로 복귀한다."""
+    """서버 발급 token이 고정한 삭제·제외·확정 후보를 검수 대기로 복귀한다. 장소가 지워지는 것은 관리자만 한다."""
     try:
         result = await place_service.reopen_candidate(
             session,
             candidate_id=candidate_id,
             undo_token=payload.undo_token,
+            can_delete_places=is_admin_session(request),
         )
+    except place_service.PlaceDeleteForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except place_service.InvalidCandidateUndoToken as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except place_service.CandidateRevisionConflictError as exc:

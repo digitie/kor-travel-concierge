@@ -16,8 +16,8 @@ from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.request_actor import request_actor
 from ktc.core.security import require_admin_role
-from ktc.models import AuditLog, CrawlRun, MatchStatus, TravelPlace, YoutubeVideo
-from ktc.services import audit_service
+from ktc.models import AuditLog, CrawlRun, ExtractedPlaceCandidate, MatchStatus, TravelPlace, YoutubeVideo
+from ktc.services import audit_service, place_service
 from main import app
 from tests.test_review_bulk import _seed_candidates
 
@@ -118,6 +118,124 @@ async def test_only_admin_deletes_in_bulk(client, session):
         "request_id": str(uuid4()), "cursor": None,
     })
     assert done.status_code == 200, done.text
+
+
+async def _confirm(client, candidate_id: int, **place) -> tuple[int, str]:
+    """운영자가 후보를 확정한다. 장소 번호와 되돌리기 token을 준다."""
+    detail = await client.get(f"{V1}/destinations/candidates/{candidate_id}/detail", headers=_as("kim", "operator"))
+    response = await client.post(
+        f"{V1}/destinations/unmatched/{candidate_id}/resolve", headers=_as("kim", "operator"),
+        json={"client_operation_id": str(uuid4()), "expected_revision": detail.json()["list_item"]["state_revision"], **place},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["place"]["place_id"], response.json()["undo"]["token"]
+
+
+CREATE = {"action": "create_place", "corrected_name": "새 장소", "latitude": 35.0, "longitude": 129.0}
+
+
+async def _states(session, ids: list[int]) -> list[tuple[str, int | None]]:
+    session.expire_all()
+    rows = [await session.get(ExtractedPlaceCandidate, candidate_id) for candidate_id in ids]
+    return [(str(getattr(row.match_status, "value", row.match_status)), row.matched_place_id) for row in rows]
+
+
+async def test_only_admin_reopens_when_the_place_is_deleted(client, session):
+    (candidate_id,) = await _seed_candidates(session, prefix="accounts-reopen", states=[MatchStatus.NEEDS_REVIEW])
+    place_id, token = await _confirm(client, candidate_id, **CREATE)
+    before = await _states(session, [candidate_id])
+    path = f"{V1}/destinations/unmatched/{candidate_id}/reopen"
+
+    denied = await client.post(path, headers=_as("kim", "operator"), json={"undo_token": token})
+    assert denied.status_code == 403
+    assert "관리자만" in denied.json()["detail"]
+    assert await _states(session, [candidate_id]) == before
+    assert await session.get(TravelPlace, place_id) is not None
+
+    done = await client.post(path, headers=_as("lee", "admin"), json={"undo_token": token})
+    assert done.status_code == 200, done.text
+    assert done.json()["deleted_place_id"] == place_id
+
+
+async def test_operator_reopens_when_no_place_is_deleted(client, session):
+    ids = await _seed_candidates(session, prefix="accounts-reopen-shared", states=[MatchStatus.NEEDS_REVIEW] * 3)
+    place_id, _ = await _confirm(client, ids[0], **CREATE)
+    # 다른 후보도 쓰는 장소는 연결만 풀린다.
+    _, shared = await _confirm(client, ids[1], action="match_existing", place_id=place_id)
+    done = await client.post(
+        f"{V1}/destinations/unmatched/{ids[1]}/reopen", headers=_as("kim", "operator"), json={"undo_token": shared},
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["deleted_place_id"] is None
+    # 제외한 후보의 복구.
+    ignored = await client.post(
+        f"{V1}/destinations/unmatched/{ids[2]}/resolve", headers=_as("kim", "operator"),
+        json={"client_operation_id": str(uuid4()), "expected_revision": 1, "action": "ignore"},
+    )
+    done = await client.post(
+        f"{V1}/destinations/unmatched/{ids[2]}/reopen", headers=_as("kim", "operator"),
+        json={"undo_token": ignored.json()["undo"]["token"]},
+    )
+    assert done.status_code == 200, done.text
+
+
+async def test_bulk_reopen_is_refused_as_a_whole_when_a_place_is_deleted(client, session):
+    async def preview(name: str, roles: str, candidate_ids: list[int]):
+        return await client.post(f"{BULK}/preview", headers=_as(name, roles), json={
+            "action": "reopen", "scope": {"kind": "selection", "candidate_ids": candidate_ids},
+        })
+
+    async def execute(name: str, roles: str, body: dict):
+        return await client.post(f"{BULK}/execute", headers=_as(name, roles), json={
+            "operation_id": body["operation_id"], "confirmation_token": body["confirmation_token"],
+            "request_id": str(uuid4()), "cursor": None,
+        })
+
+    first, second, ignored = ids = await _seed_candidates(
+        session, prefix="accounts-bulk-reopen",
+        states=[MatchStatus.NEEDS_REVIEW, MatchStatus.NEEDS_REVIEW, MatchStatus.IGNORED],
+    )
+    place_id, _ = await _confirm(client, first, **CREATE)
+    _, second_token = await _confirm(client, second, action="match_existing", place_id=place_id)
+
+    # 하나씩은 장소가 남지만 둘을 함께 되돌리면 지워진다.
+    assert (await preview("kim", "operator", ids)).status_code == 403
+    allowed = await preview("kim", "operator", [ignored, first])
+    assert allowed.status_code == 200, allowed.text
+
+    # 미리보기 뒤에 다른 후보의 연결이 풀리면 실행에서 전체를 거절한다.
+    path = f"{V1}/destinations/unmatched/{second}/reopen"
+    assert (await client.post(path, headers=_as("lee", "admin"), json={"undo_token": second_token})).status_code == 200
+    before = await _states(session, ids)
+    denied = await execute("kim", "operator", allowed.json())
+    assert denied.status_code == 403
+    assert "관리자만" in denied.json()["detail"]
+    assert await _states(session, ids) == before
+    assert await session.get(TravelPlace, place_id) is not None
+
+    by_admin = await preview("lee", "admin", [ignored, first])
+    done = await execute("lee", "admin", by_admin.json())
+    assert (done.status_code, done.json()["succeeded"]) == (200, 2)
+    session.expire_all()
+    assert await session.get(TravelPlace, place_id) is None
+
+
+async def test_bulk_reopen_checks_every_chunk_before_the_first(client, session, monkeypatch):
+    monkeypatch.setattr(place_service, "REVIEW_BULK_CHUNK_SIZE", 1)
+    first, second = ids = await _seed_candidates(session, prefix="accounts-chunks", states=[MatchStatus.NEEDS_REVIEW] * 2)
+    place_id, _ = await _confirm(client, first, **CREATE)
+    await _confirm(client, second, action="match_existing", place_id=place_id)
+    # 관리자였을 때 만든 미리보기를 운영자가 된 뒤에 실행한다.
+    preview = await client.post(f"{BULK}/preview", headers=_as("lee", "admin"), json={
+        "action": "reopen", "scope": {"kind": "selection", "candidate_ids": ids},
+    })
+    before = await _states(session, ids)
+    denied = await client.post(f"{BULK}/execute", headers=_as("lee", "operator"), json={
+        "operation_id": preview.json()["operation_id"], "confirmation_token": preview.json()["confirmation_token"],
+        "request_id": str(uuid4()), "cursor": None,
+    })
+    assert denied.status_code == 403
+    assert await _states(session, ids) == before
 
 
 async def test_only_admin_excludes_video_and_reads_audit_logs(client, session):

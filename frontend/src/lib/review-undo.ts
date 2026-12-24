@@ -415,8 +415,13 @@ export type ReviewUndoRequestOutcome =
 export type ReviewUndoOutcomeClassification =
   | "restored"
   | "retryable"
+  | "forbidden"
   | "stale"
   | "unknown";
+
+/** 되돌리기가 403일 때의 안내. 운영자가 만든 장소까지 지워지는 되돌리기를 누른 경우다. */
+export const REVIEW_UNDO_FORBIDDEN_MESSAGE =
+  "되돌리면 후보로 만든 장소가 함께 지워집니다. 관리자만 할 수 있습니다.";
 
 /**
  * POST 결과보다 직후 exact detail을 우선한다. 409/5xx여도 최신 상태가 needs_review면
@@ -438,6 +443,7 @@ export function classifyReviewUndoOutcome({
   if (currentState === "needs_review") return "restored";
   if (currentState !== expectedReviewState) return "stale";
   if (request.kind === "success") return "unknown";
+  if (request.status === 403) return "forbidden";
   if (request.status === 409) return "stale";
   if (request.status == null || request.status >= 500) return "retryable";
   return "stale";

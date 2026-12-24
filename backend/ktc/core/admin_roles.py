@@ -35,6 +35,7 @@ AdminRole = Literal["viewer", "operator", "admin"]
 #: 신뢰 프록시가 넘기는 역할 헤더(`X-KTC-Roles`, OpenAPI M8.1 형식).
 ROLES_HEADER_NAME = roles_header_name("KTC")
 _MAX_HEADER_LENGTH = 128
+_NO_PERMISSION = "이 작업을 할 권한이 없다."
 
 # 로그인 경계(세션이 생기기 전)에서 Next 서버가 쓰는 경로. 역할 없이 proxy 비밀만 요구한다.
 ROLE_EXEMPT_PATHS = frozenset({("POST", "/api/v1/admin/auth-events")})
@@ -89,9 +90,14 @@ async def require_admin_session(request: Request) -> None:
     서버 키(`API_KEYS`) 요청에는 역할이 없고 이미 관리 권한이라 그대로 지난다. 라우터의 `require_api_key`가 역할을
     먼저 읽어 둔다.
     """
+    if not is_admin_session(request):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_NO_PERMISSION)
+
+
+def is_admin_session(request: Request) -> bool:
+    """관리자이거나 역할이 없는 서버 키 요청인가. 자료에 따라 삭제가 되는 동작을 가를 때 쓴다."""
     roles = getattr(request.state, "admin_roles", None)
-    if roles is not None:
-        require_at_least(roles, ADMIN)
+    return roles is None or has_role(roles, ADMIN)
 
 
 def require_at_least(roles: tuple[AdminRole, ...], required: AdminRole) -> None:
@@ -99,5 +105,5 @@ def require_at_least(roles: tuple[AdminRole, ...], required: AdminRole) -> None:
     if not has_role(roles, required):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="이 작업을 할 권한이 없다.",
+            detail=_NO_PERMISSION,
         )
