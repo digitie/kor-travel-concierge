@@ -105,7 +105,7 @@ sensor의 concierge DB 조회는 code server(grpc) 프로세스의 공용 sensor
 자기 engine을 만들고 닫는다. Dagster run storage 조회(`has_active_run`)는 매번 새 연결(dagster_postgres
 NullPool)이라, dispatch는 pending 행이 있는 lane만, 유지보수는 주기가 된 job만 묻는다.
 provider 예약은 호스트 UID의 안전한 private OFD 파일 네 슬롯(각 256MiB)으로 합산 1024MiB를
-넘지 않는다. Whisper는 네 슬롯을 단독 사용하고 captions는 최대 세 개다. 1536MiB high-water에서
+넘지 않는다. Whisper는 네 슬롯을 단독 사용하고(5분 조각마다 내놓는다) captions는 최대 세 개다. 1536MiB high-water에서
 새 claim을 보류한다. 기본 native 상한은 21600초다.
 stdlib guardian은 heavy import 전에 kernel PDEATHSIG(SIGKILL)과 독립 pipe watchdog을 설치해
 provider가 C 연산 중이어도 guardian/worker hard kill 뒤 같은 group의 자식·손자를 회수한다.

@@ -190,6 +190,42 @@ async def test_whisper_fetch_never_exceeds_concurrency_one_force_whisper_mode(
     assert summary["failed_videos"] == 4
 
 
+async def test_whisper_starts_no_new_video_when_the_run_is_short_of_time(session, monkeypatch):
+    """받아쓴 자막은 모두 끝난 뒤 저장한다. 실행이 한도에 걸려 끝나면 앞선 결과까지 잃는다."""
+    videos = await _seed_videos(session, "ctim", 3)
+    settings = batch_poi_service.get_settings().model_copy(
+        update={"KTC_DAGSTER_MAX_RUNTIME_SECONDS": 60, "WHISPER_VIDEO_TIMEOUT_SECONDS": 50}
+    )
+    monkeypatch.setattr(batch_poi_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(transcript_correction, "correct_transcript", _passthrough_correct())
+    monkeypatch.setattr(batch_poi, "extract_batch", _no_candidates_extract())
+    started, attempts = [], []
+
+    async def whisper_fetcher(video_id: str) -> TranscriptAttempt:
+        started.append(video_id)
+        await asyncio.sleep(0.01)
+        return TranscriptAttempt(
+            provider="whisper",
+            outcome="success",
+            result=TranscriptResult(
+                video_id=video_id, source="whisper", segments=[TranscriptSegment(0.0, "가짜 말")]
+            ),
+        )
+
+    async def record(video_id: str, found: list[TranscriptAttempt]) -> None:
+        attempts.extend((video_id, item.detail) for item in found)
+
+    summary = await batch_poi_service.process_video_batch(
+        session, InMemoryMediaStore(), videos=videos, runtime=_RUNTIME,
+        caption_fetcher=None, whisper_fetcher=whisper_fetcher, attempt_recorder=record,
+    )
+
+    # 첫 영상은 언제나 한다. 그래야 다시 처리할 때마다 하나씩은 끝난다.
+    assert started == [videos[0].video_id]
+    assert summary["processed_videos"] == 1 and summary["failed_videos"] == 2
+    assert all("다시 처리하세요" in detail for _, detail in attempts[1:])
+
+
 # --- 3. 병렬 구간 세션 비공유 가드 -------------------------------------------
 
 

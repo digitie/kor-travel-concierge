@@ -1,13 +1,13 @@
 const TRANSCRIPT_EVIDENCE_TOP_OFFSET_PX = 40;
 
-/** 자막 표시에서 timestamp prefix와 제한된 비언어 표식을 제거한다. */
+/** 자막 표시에서 timestamp prefix와 제한된 비언어 표식을 제거한다. 분은 100을 넘을 수 있다. */
 export function cleanTranscript(text: string): string {
   return text
     .split(/\r?\n/)
     .map((line) =>
       line
         .replace(
-          /^\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]|\d{1,2}:\d{2}(?::\d{2})?)\s*/g,
+          /^\s*(?:\[\d+:\d{2}(?::\d{2})?\]|\d+:\d{2}(?::\d{2})?)\s*/g,
           "",
         )
         .replace(/\[(?:음악|Music|music|박수|웃음)\]/g, "")

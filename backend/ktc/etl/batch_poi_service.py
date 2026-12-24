@@ -455,6 +455,10 @@ async def _persist_candidates(
     return created_candidates
 
 
+# 실행 하나의 시간 한도 가운데 받아쓰기에 쓰는 몫. 나머지는 자막 요청, 교정, 후보 추출에 남긴다.
+WHISPER_RUNTIME_SHARE = 5 / 6
+
+
 async def process_video_batch(
     session: AsyncSession,
     store: media_store.MediaStore,
@@ -617,6 +621,15 @@ async def process_video_batch(
     #     이라 gather 금지 — 반드시 한 번에 한 영상씩 실행한다(WHISPER_MAX_CONCURRENT) ---
     whisper_outcomes: dict[str, tuple[TranscriptAttempt, int]] = {}
     if whisper_fetcher is not None:
+        # 자막은 1c에서야 저장한다. 실행 한도에 걸려 앞서 받아쓴 것까지 잃지 않게, 영상 하나를 끝까지
+        # 받아쓰고 뒤 단계를 마칠 시간이 남았을 때만 새로 시작한다.
+        settings = get_settings()
+        whisper_until = (
+            time.monotonic()
+            + settings.KTC_DAGSTER_MAX_RUNTIME_SECONDS * WHISPER_RUNTIME_SHARE
+            - settings.WHISPER_VIDEO_TIMEOUT_SECONDS
+        )
+        whisper_started = False
         for vid in fresh_video_ids:
             if vid in caption_exceptions:
                 continue  # 예외 영상은 Phase 1c에서 그대로 전파한다(whisper 불필요).
@@ -627,6 +640,9 @@ async def process_video_batch(
                 continue  # 캡션 성공 — whisper 불필요.
             started = time.monotonic()
             try:
+                if whisper_started and started > whisper_until:
+                    raise TimeoutError("실행 시간이 모자라 받아쓰지 않았습니다. 다시 처리하세요.")
+                whisper_started = True
                 attempt = await whisper_fetcher(vid)
             except Exception as exc:
                 # 기본 fetcher(`transcribe_whisper_async`)는 예외를 이미 삼키지만, 임의

@@ -334,7 +334,9 @@ class Settings(BaseSettings):
     SCHEDULER_MEMORY_HIGH_WATER_MB: int = Field(default=1536, ge=128)
     # 모델 전사는 별도 프로세스에서 메모리·실행 시간을 제한한다.
     WHISPER_MAX_MEMORY_MB: int = Field(default=1024, ge=128)
+    # 소리 내려받기나 조각 하나(5분)의 한도. 영상 전체의 한도는 아래 값이다.
     WHISPER_TIMEOUT_SECONDS: int = Field(default=1800, ge=1)
+    WHISPER_VIDEO_TIMEOUT_SECONDS: int = Field(default=7200, ge=1)
     CRAWL_DEFAULT_INTERVAL_DAYS: int = 7
     # 자막 캡션 병렬 fetch(T-172) semaphore 크기. yt-dlp 동시 다연발로 인한 YouTube IP
     # 스로틀/봇 탐지 위험을 낮추기 위해 3으로 둔다(whisper는 별도 동시성 1 고정).

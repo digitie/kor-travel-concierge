@@ -23,6 +23,7 @@ describe("cleanTranscript", () => {
 
   it("빈 원문은 빈 문자열로 유지한다", () => {
     expect(cleanTranscript("")).toBe("");
+    expect(cleanTranscript("[107:59] 끝인사\n101:02 마무리")).toBe("끝인사\n마무리");
     expect(cleanTranscript("\n  \r\n")).toBe("");
   });
 });

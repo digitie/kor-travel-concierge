@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from ktc.core.database import get_repeatable_read_session, get_session
-from ktc.etl import postprocess_service, transcript
+from ktc.etl import postprocess_service, transcript, whisper_audio
 from ktc.models import YoutubeVideo
 from main import app
 
@@ -48,12 +48,15 @@ def _install_fake_whisper(monkeypatch, captured: dict) -> None:
             return False
 
         def download(self, urls):
-            out_dir = Path(self.opts["outtmpl"]).parent
-            (out_dir / "audio.mp3").write_bytes(b"fake-audio")
+            Path(self.opts["outtmpl"] % {"ext": "webm"}).write_bytes(b"fake-audio")
 
     ydl_mod = types.ModuleType("yt_dlp")
     ydl_mod.YoutubeDL = _FakeYDL
     monkeypatch.setitem(sys.modules, "yt_dlp", ydl_mod)
+    # 변환은 실제 ffmpeg로 `test_whisper_audio.py`가 본다. 여기서는 1초짜리 소리로 대신한다.
+    monkeypatch.setattr(
+        whisper_audio, "to_pcm", lambda source, target: target.write_bytes(bytes(32_000))
+    )
 
     class _FakeWhisperModel:
         def __init__(
@@ -63,11 +66,12 @@ def _install_fake_whisper(monkeypatch, captured: dict) -> None:
             compute_type=None,
             cpu_threads=None,
             num_workers=None,
+            local_files_only=False,
         ):
             captured["model_size"] = model_size
             assert cpu_threads == 2 and num_workers == 1
 
-        def transcribe(self, path):
+        def transcribe(self, samples, language=None):
             return (
                 [_FakeSeg(0.0, "안녕하세요"), _FakeSeg(5.0, "여기는 제주")],
                 _FakeInfo(),

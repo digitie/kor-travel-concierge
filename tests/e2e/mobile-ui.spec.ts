@@ -542,6 +542,17 @@ for (const width of [820, 1100, 1440] as const) {
         const [a, b] = [(await detail.boundingBox())!, (await remove.boundingBox())!];
         if (Math.min(a.height, b.height) < 43.5 || Math.abs(a.y - b.y) > 1 || a.x + a.width > b.x) failures.push(`검수 표 단추 ${JSON.stringify([a, b])}`);
       }
+      if (path === "/jobs") {
+        // 표를 옆으로 밀지 않아도 상세·다시 시작·삭제가 모두 보인다. 문서 폭으로는 표 안의 넘침을 알 수 없다.
+        const table = page.locator("[data-slot=table-container]").filter({ has: page.getByRole("button", { name: /다시 시작/ }) });
+        await expect(table).toHaveCount(1);
+        const hidden = await table.evaluate(el => {
+          let box: HTMLElement | null = el as HTMLElement, most = 0;
+          for (let i = 0; box && i < 3; i++, box = box.parentElement) most = Math.max(most, box.scrollWidth - box.clientWidth);
+          return most;
+        });
+        if (hidden > 1) failures.push(`작업 이력 표가 ${hidden}px 가려짐`);
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (overflow > 1) failures.push(`${path} 가로 넘침 ${overflow}px`);
       // 문서 폭은 그대로여도 좁은 칸의 단추에서 글자만 삐져나올 수 있다. 보이는 글자의 자리를 단추와 견준다.

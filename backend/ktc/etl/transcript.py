@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 
 @dataclass
@@ -601,6 +602,39 @@ def fetch_via_ytdlp(
     )
 
 
+def whisper_installed() -> bool:
+    try:
+        import yt_dlp  # type: ignore  # noqa: F401
+        from faster_whisper import WhisperModel  # type: ignore  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def resolve_whisper_model(model_size: str | None) -> str:
+    import os
+
+    return model_size or os.getenv("WHISPER_MODEL_SIZE", "base")
+
+
+def prepare_whisper_audio(video_id: str, pcm: Path) -> tuple[str, str] | None:
+    """전사할 소리를 `pcm`에 만든다. 실패하면 (결과 코드, 설명)을 돌려준다."""
+    from ktc.etl import whisper_audio
+
+    try:
+        source = whisper_audio.download(video_id, pcm.parent)
+    except Exception as exc:
+        return _classify_exception(exc), _exc_detail(exc)
+    if source is None:
+        return TranscriptOutcomeCode.DOWNLOAD_ERROR.value, "오디오 다운로드 실패"
+    try:
+        whisper_audio.to_pcm(source, pcm)
+    except Exception as exc:
+        return TranscriptOutcomeCode.PARSE_ERROR.value, _exc_detail(exc)
+    source.unlink()
+    return None
+
+
 def transcribe_via_whisper(
     video_id: str,
     *,
@@ -650,10 +684,7 @@ def transcribe_via_whisper(
             TranscriptOutcomeCode.DISABLED.value,
             detail="TRANSCRIPT_WHISPER_ENABLED 비활성",
         )
-    try:
-        import yt_dlp  # type: ignore
-        from faster_whisper import WhisperModel  # type: ignore
-    except ImportError:
+    if not whisper_installed():
         return done(
             TranscriptOutcomeCode.NOT_CONFIGURED.value,
             detail="yt-dlp/faster-whisper 미설치",
@@ -661,47 +692,22 @@ def transcribe_via_whisper(
     import tempfile
     from pathlib import Path
 
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    resolved_model_size = model_size or os.getenv("WHISPER_MODEL_SIZE", "base")
+    from ktc.etl import whisper_audio
+
     segments: list[TranscriptSegment] = []
     detected_language: str | None = None
     with tempfile.TemporaryDirectory() as tmp:
-        opts = {
-            "format": "bestaudio/best",
-            "socket_timeout": 20,
-            "retries": 2,
-            "fragment_retries": 2,
-            "outtmpl": str(Path(tmp) / "%(id)s.%(ext)s"),
-            "quiet": True,
-            "no_warnings": True,
-            "postprocessors": [
-                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}
-            ],
-        }
+        pcm = Path(tmp) / "audio.pcm"
+        failed = prepare_whisper_audio(video_id, pcm)
+        if failed is not None:
+            return done(failed[0], detail=failed[1])
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
-        except Exception as exc:
-            return done(_classify_exception(exc), detail=_exc_detail(exc))
-        audio = next(iter(sorted(Path(tmp).glob("*.mp3"))), None) or next(
-            iter(sorted(Path(tmp).glob("*"))), None
-        )
-        if audio is None:
-            return done(
-                TranscriptOutcomeCode.DOWNLOAD_ERROR.value, detail="오디오 다운로드 실패"
-            )
-        try:
-            model = WhisperModel(
-                resolved_model_size, device="cpu", compute_type="int8",
-                cpu_threads=2, num_workers=1,
-            )
-            whisper_segments, info = model.transcribe(str(audio))
-            detected_language = getattr(info, "language", None)
-            segments = [
-                TranscriptSegment(start=float(seg.start), text=seg.text.strip())
-                for seg in whisper_segments
-                if seg.text and seg.text.strip()
-            ]
+            model = whisper_audio.load_model(resolve_whisper_model(model_size))
+            for part in whisper_audio.split(pcm):
+                found, detected_language = whisper_audio.transcribe_part(
+                    model, pcm, part, detected_language
+                )
+                segments += [TranscriptSegment(start=start, text=text) for start, text in found]
         except Exception as exc:
             return done(TranscriptOutcomeCode.PARSE_ERROR.value, detail=_exc_detail(exc))
     if not segments:
@@ -966,12 +972,9 @@ async def transcribe_whisper_async(
                 outcome=TranscriptOutcomeCode.DISABLED.value,
                 detail="TRANSCRIPT_WHISPER_ENABLED 비활성",
             )
-        from ktc.etl.transcript_process import run_provider_process
+        from ktc.etl.transcript_process import transcribe_whisper_parts
 
-        return await run_provider_process(
-            TranscriptProviderName.WHISPER.value, video_id,
-            force=force, model_size=model_size,
-        )
+        return await transcribe_whisper_parts(video_id, model_size=model_size)
     except Exception as exc:
         return whisper_failure_attempt(exc, started=started)
 
