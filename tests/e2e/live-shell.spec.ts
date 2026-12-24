@@ -28,8 +28,8 @@ test.describe('n150 live UI 셸 검증', () => {
     await expect(
       page.getByRole('link', { name: 'Travel Concierge Admin UI' }),
     ).toBeVisible();
-    await expect(page.getByRole('heading', { name: '개요 - 결과', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /결과/ }).first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: '홈', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: '홈', exact: true }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: /수집/ }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: /검수/ }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: /작업/ }).first()).toBeVisible();
@@ -302,7 +302,7 @@ test.describe('n150 live UI 셸 검증', () => {
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, '/');
 
-    await expect(page.getByRole('heading', { name: '개요 - 결과', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '홈', exact: true })).toBeVisible();
     await expect(page.getByLabel('장소 글자 검색')).toBeVisible();
     await expect(page.getByLabel('카테고리 필터')).toBeVisible();
     await expect(page.getByLabel('시군구 필터')).toBeVisible();

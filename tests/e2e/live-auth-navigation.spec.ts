@@ -127,7 +127,7 @@ test('본문 건너뛰기와 사이드바 접기 상태가 새로고침 뒤 유�
   await page.reload(); await expect(page.getByRole('button', { name: '좌측 메뉴 접기', exact: true })).toBeVisible();
 });
 const pages = [
-  ['/', '결과'], ['/collect', '수집'], ['/jobs', '작업'], ['/review', '검수'],
+  ['/', '홈'], ['/collect', '수집'], ['/jobs', '작업'], ['/review', '검수'],
   ['/settings', '설정'], ['/settings/audit', '로그인·관리자 감사'], ['/settings/credentials', '비밀번호·키'], ['/status', '시스템 상태'], ['/ops', '로그·요청 타임라인'], ['/api-test', 'API 점검'],
 ] as const;
 for (const width of [320, 390, 768, 1440]) {

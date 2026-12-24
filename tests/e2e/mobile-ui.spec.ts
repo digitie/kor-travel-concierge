@@ -490,6 +490,7 @@ for (const width of [390, 320] as const) {
       if (path === "/review") {
         await page.getByRole("button", { name: "목록/관리", exact: true }).click();
         await expect(page.getByRole("checkbox").first()).toBeVisible();
+        await expect(page.locator("[data-slot=table-container]").getByText("검증 장소 1", { exact: true })).toBeInViewport({ ratio: 1 });
       }
       if (path === "/") await expect(page.getByRole("checkbox").first()).toBeVisible();
       // 목록 polling으로 표가 다시 그려지는 순간을 재지 않도록 안정될 때까지 다시 잰다(크기 결함은 계속 남는다).
@@ -511,6 +512,57 @@ for (const width of [390, 320] as const) {
       if (!box || Math.min(box.width, box.height) < 43.5) failures.push(`drawer "${await target.textContent()}" ${box?.width}x${box?.height}`);
     }
     await page.screenshot({ path: shot(info, `${width}-drawer`) });
+    expect(failures).toEqual([]);
+    await context.close();
+  });
+}
+
+// 태블릿처럼 손가락으로 쓰는 넓은 화면에서는 공용 단추와 입력 칸이 44px이 된다. 커진 만큼 표와 도구 줄이 넘치지 않아야 한다.
+for (const width of [820, 1100, 1440] as const) {
+  test(`넓은 터치 화면에서도 넘치지 않는다 ${width}`, async ({ browser }, info) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await mockApi(page);
+    await mockDetailAndStatus(page);
+    await login(page, "/jobs");
+    const failures: string[] = [];
+    for (const path of MOBILE_PAGES) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.locator("main").getByRole("button").first()).toBeVisible();
+      if (path === "/review") {
+        await page.getByRole("button", { name: "목록/관리", exact: true }).click();
+        const detail = page.getByRole("button", { name: "검증 장소 1 상세", exact: true });
+        const remove = page.getByRole("button", { name: "검증 장소 1 후보 삭제", exact: true });
+        await expect(remove).toBeVisible();
+        // 고르기가 커져도 첫 후보가 스크롤 없이 보인다.
+        await expect(page.locator("[data-slot=table-container]").getByText("검증 장소 1", { exact: true })).toBeInViewport({ ratio: 1 });
+        // 한 칸에 나란한 두 단추가 겹치거나 줄이 나뉘지 않는다.
+        const [a, b] = [(await detail.boundingBox())!, (await remove.boundingBox())!];
+        if (Math.min(a.height, b.height) < 43.5 || Math.abs(a.y - b.y) > 1 || a.x + a.width > b.x) failures.push(`검수 표 단추 ${JSON.stringify([a, b])}`);
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (overflow > 1) failures.push(`${path} 가로 넘침 ${overflow}px`);
+      // 문서 폭은 그대로여도 좁은 칸의 단추에서 글자만 삐져나올 수 있다. 보이는 글자의 자리를 단추와 견준다.
+      const spilled = await page.locator("main").getByRole("button").filter({ visible: true }).evaluateAll(els =>
+        els.filter(el => {
+          const box = el.getBoundingClientRect();
+          const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) {
+            // 화면 낭독기용 글자(1px)와 말줄임으로 잘린 글자는 보이지 않으므로 뺀다.
+            const parent = texts.currentNode.parentElement!;
+            if (parent !== el && getComputedStyle(parent).overflowX !== "visible") continue;
+            const range = document.createRange();
+            range.selectNodeContents(texts.currentNode);
+            const text = range.getBoundingClientRect();
+            if (text.width > 0 && (text.left < box.left - 1 || text.right > box.right + 1)) return true;
+          }
+          return false;
+        }).map(el => el.textContent?.trim()));
+      if (spilled.length) failures.push(`${path} 단추 밖으로 나온 글자 ${JSON.stringify(spilled)}`);
+      await page.screenshot({ path: shot(info, `touch-${width}-${path === "/" ? "home" : path.slice(1).replace(/[^a-z0-9-]/g, "_")}`), fullPage: true });
+    }
     expect(failures).toEqual([]);
     await context.close();
   });

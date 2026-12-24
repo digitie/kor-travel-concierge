@@ -71,7 +71,7 @@ export function PanelHeader({
 }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+      <h2 className="flex shrink-0 items-center gap-2 text-sm font-semibold text-text-primary">
         {icon}
         {title}
       </h2>

@@ -442,7 +442,7 @@ function RunPlacesTable({
                   onClick={() => onOpenPlace(place)}
                   className="ml-auto block text-[12px] font-medium text-primary hover:underline"
                 >
-                  {place.status === "confirmed" ? "결과" : "검수"}
+                  {place.status === "confirmed" ? "장소" : "검수"}
                 </button>
               </>
             ),

@@ -290,7 +290,7 @@ export function DestinationWorkspace() {
         </div>
       ) : null}
       {/* 장소(지도 왼쪽, 좁은 칼럼) + 지도 */}
-      <div className="grid h-full min-h-[30rem] flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[0.72fr_1.6fr] lg:overflow-hidden">
+      <div className="grid h-full min-h-[30rem] flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[minmax(22rem,0.72fr)_1.6fr] lg:overflow-hidden">
         {/* 좁은 화면(스택): 지도가 위, 리스트가 아래(order). 데스크톱(lg): 좌 리스트 / 우 지도 유지. */}
         <div className="order-2 flex min-h-[22rem] flex-col overflow-y-auto bg-card lg:order-none lg:min-h-0 lg:overflow-hidden lg:border-r">
           <DestinationCursorList
@@ -458,10 +458,10 @@ function DestinationList({
   return (
     <section
       aria-label="장소 목록"
-      className="flex flex-col gap-4 p-4 lg:min-h-0 lg:flex-1 lg:p-5"
+      className="flex flex-col gap-4 p-4 lg:min-h-0 lg:flex-1 xl:p-5"
     >
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-auto">
           <PanelHeader
             title="장소"
             count={`${places.length.toLocaleString()}개 표시 · 기준 ${total.toLocaleString()}개`}
@@ -802,9 +802,10 @@ function DestinationCategoryFilters({
           onCategoryFilterChange(value === "all" ? null : value)
         }
       >
-        <SelectTrigger className="w-full" aria-label="카테고리 필터">
+        {/* 고른 값이 칸보다 길면 말줄임하고, 전체 이름은 title로 보인다. */}
+        <SelectTrigger className="w-full" aria-label="카테고리 필터" title={categoryFilter ?? undefined}>
           <SelectValue>
-            {categoryFilter ? categoryFilter : "카테고리 전체"}
+            <span className="truncate">{categoryFilter ? categoryFilter : "카테고리 전체"}</span>
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -824,9 +825,9 @@ function DestinationCategoryFilters({
           onDistrictFilterChange(value === "all" ? null : value)
         }
       >
-        <SelectTrigger className="w-full" aria-label="시군구 필터">
+        <SelectTrigger className="w-full" aria-label="시군구 필터" title={districtFilterLabel ?? undefined}>
           <SelectValue>
-            {districtFilter ? districtFilterLabel : "시군구 전체"}
+            <span className="truncate">{districtFilter ? districtFilterLabel : "시군구 전체"}</span>
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -881,9 +882,13 @@ function DestinationSourceFilters({
           value={groupValue ?? ""}
           onValueChange={(value) => onGroupChange(groupDim, value || null)}
         >
-          <SelectTrigger className="w-full" aria-label="그룹 값 선택">
+          <SelectTrigger
+            className="w-full"
+            aria-label="그룹 값 선택"
+            title={groupValueLabel(groupDim, groupValue, facets) || undefined}
+          >
             <SelectValue placeholder={`${groupDimLabel(groupDim)} 선택`}>
-              {groupValueLabel(groupDim, groupValue, facets)}
+              {groupValue ? <span className="truncate">{groupValueLabel(groupDim, groupValue, facets)}</span> : null}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -1021,7 +1026,7 @@ function DestinationRows({
                 rowRefs.current.delete(place.place_id);
               }
             }}
-            className="grid grid-cols-[auto_1fr_auto] items-start gap-2 rounded-control border border-border bg-card p-2 max-md:pl-3.5 transition-[color,background-color,border-color] duration-fast data-[selected=true]:border-brand data-[selected=true]:bg-brand-tint"
+            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 rounded-control border border-border bg-card p-2 max-md:pl-3.5 transition-[color,background-color,border-color] duration-fast data-[selected=true]:border-brand data-[selected=true]:bg-brand-tint"
             data-selected={isSelected}
           >
             <Checkbox
@@ -1036,8 +1041,9 @@ function DestinationRows({
               onClick={() => onSelect(place.place_id)}
               type="button"
             >
-              <span className="flex min-w-0 items-center justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-2">
+              {/* 이름은 줄이지 않는다. 한 줄에 다 들어가지 않으면 분류와 횟수가 아래 줄로 내려간다. */}
+              <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="flex min-w-0 max-w-full items-start gap-2">
                   <span
                     aria-hidden="true"
                     data-marker-number={number}
@@ -1049,11 +1055,11 @@ function DestinationRows({
                   >
                     {number}
                   </span>
-                  <span className="truncate text-sm font-medium">
+                  <span className="min-w-0 text-sm font-medium break-words">
                     {place.name}
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-1">
+                <span className="flex max-w-full flex-wrap items-center gap-1">
                   <Badge variant={place.is_geocoded ? "secondary" : "outline"}>
                     {place.category ?? "미분류"}
                   </Badge>

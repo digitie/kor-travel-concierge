@@ -8,7 +8,7 @@ import {
   expectCallTimeline,
   expectInboundCall,
 } from "../vendor/common-ui/ops-browser-test";
-import { candidates, envelope, login, mockApi } from "./common-ui-fixtures";
+import { candidates, envelope, login, mockApi, places } from "./common-ui-fixtures";
 
 test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적용한다", async ({ page }) => {
   await mockApi(page);
@@ -299,7 +299,7 @@ test("viewport 고정은 lg 이상에만 적용하고 모바일 하단 입력은
 });
 
 const SHELL_PAGES = [
-  { path: "/", heading: "개요 - 결과" },
+  { path: "/", heading: "홈", description: "수집해 확정한 장소 목록과 지도" },
   { path: "/collect", heading: "수집 파이프라인 - 수집" },
   { path: "/jobs", heading: "수집 파이프라인 - 작업" },
   { path: "/jobs/common-ui-run", heading: "수집 파이프라인 - 작업 상세", description: "작업 ID common-ui-run" },
@@ -343,6 +343,135 @@ for (const width of [1280, 390]) {
     await page.goto("/login");
     await expect(page.locator('[data-slot="admin-shell"]')).toHaveCount(0);
     await context.close();
+  });
+}
+
+for (const width of [390, 1100, 1440]) {
+  test("로그인 화면과 메뉴가 같은 색을 쓰고 첫 메뉴는 홈이다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockApi(page);
+    const color = (target: ReturnType<Page["locator"]>) => target.evaluate(el => getComputedStyle(el).backgroundColor);
+    await page.goto("/login");
+    const submit = page.getByRole("button", { name: "로그인", exact: true });
+    await expect(submit).toHaveAttribute("data-kt-service", "concierge");
+    await expect(page.getByText("Travel Concierge", { exact: true }).filter({ visible: true })).toBeVisible();
+    const loginColor = await color(submit);
+    await expectAdminShellWidth(page, { tolerance: 1 });
+    await page.screenshot({ path: info.outputPath(`login-${width}.png`) });
+
+    await login(page, "/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("홈");
+    const description = page.locator('[data-slot="admin-shell-description"]');
+    await expect(description).toHaveText("수집해 확정한 장소 목록과 지도");
+    // 가장 좁은 화면에서도 설명이 잘리지 않는다.
+    expect(await description.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`home-${width}.png`) });
+    if (width < 1024) await page.locator('[data-slot="admin-shell-menu-button"]').click();
+    const menu = width < 1024 ? page.getByRole("dialog", { name: "주요 메뉴" }) : page.locator('[data-slot="admin-shell-rail"]');
+    const first = menu.locator('[data-slot="app-menu-link"]').first();
+    await expect(first).toHaveText("홈");
+    await expect(first).toHaveAttribute("aria-current", "page");
+    // 이름이 정해진 항목까지 모두 아이콘이 있다.
+    const links = menu.locator('[data-slot="app-menu-link"]');
+    await expect(links.locator("svg")).toHaveCount(await links.count());
+    expect(await color(menu)).toBe(loginColor);
+    await page.screenshot({ path: info.outputPath(`menu-${width}.png`) });
+  });
+}
+
+for (const width of [390, 1024, 1100, 1280, 1440]) {
+  test("홈 목록은 어느 폭에서도 장소 이름과 고르기를 다 보인다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    // 운영에서 볼 만한 긴 이름, 긴 분류, 네 자리 개수. 띄어쓰기가 없는 이름도 줄을 바꿔 다 보여야 한다.
+    const names = [
+      "경복궁", "국립중앙박물관 어린이박물관과 상설전시관 뒤뜰 산책길",
+      "아주긴이름이띄어쓰기없이이어지는전통시장먹자골목원조할머니손칼국수본점",
+    ];
+    const items = names.map((name, index) => ({
+      ...places[0], place_id: 21 + index, name, category: index ? "문화시설·박물관·미술관" : "고궁", mention_count: 128,
+      longitude: 126.97 + index / 100, road_address: "서울특별시 종로구 사직로 161 (세종로)",
+    }));
+    await page.route(/\/api\/v1\/destinations(\?|$)/, route => route.fulfill({
+      json: { ...envelope(items), total: 1234, has_more: true, next_cursor: "next" },
+    }));
+    await login(page, "/");
+    const list = page.getByRole("region", { name: "장소 목록", exact: true });
+    for (const name of names) {
+      const text = list.getByText(name, { exact: true });
+      await text.scrollIntoViewIfNeeded();
+      // 말줄임이나 가려짐 없이 줄 안에 글자가 모두 있다.
+      expect(await text.evaluate(el => {
+        const row = el.closest("[data-selected]")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rects = [...range.getClientRects()];
+        return el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === "inline"
+          ? rects.length > 0 && rects.every(box => box.width > 0 && box.left >= row.left && box.right <= row.right)
+          : false;
+      }), name).toBe(true);
+    }
+    // 제목은 한 줄이고, 고르기와 단추의 글자는 잘리지 않는다.
+    const title = list.getByRole("heading", { name: "장소", exact: true });
+    expect(await title.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size;
+    })).toBe(1);
+    const controls = list.locator('[data-slot="select-trigger"], [data-slot="select-value"], [data-slot="select-value"] span, button:not([data-selected] button)');
+    expect(await controls.evaluateAll(nodes => nodes.filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline")
+      .map(el => el.textContent))).toEqual([]);
+    expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await expectAdminShellWidth(page, { tolerance: 1 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (width < 1024) await list.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`home-list-${width}.png`), fullPage: width < 1024 });
+  });
+}
+
+for (const width of [390, 1100]) {
+  test("홈 고르기에서 고른 긴 값은 title과 펼친 목록에서 다 보인다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    const category = "문화시설·박물관·미술관·전시관·기념관·공연장과 그 주변 산책길";
+    const district = "경상남도 창원시 마산합포구 구산면 해양드라마세트장 주변";
+    const channel = "우리나라 구석구석 시장과 골목을 천천히 걷는 여행 이야기 채널";
+    await page.route("**/api/v1/destinations/facets", route => route.fulfill({ json: {
+      channels: [{ id: "channel", title: channel, place_count: 12 }], playlists: [], keywords: [],
+      categories: [{ value: category, place_count: 12 }], districts: [{ value: "48125", label: district, place_count: 12 }],
+    } }));
+    await login(page, "/");
+    const list = page.getByRole("region", { name: "장소 목록", exact: true });
+    const pick = async (label: string, value: string, title = value) => {
+      const trigger = list.getByRole("combobox", { name: label, exact: true });
+      await expect(trigger).not.toHaveAttribute("title");
+      await trigger.click();
+      const option = page.getByRole("option", { name: `${value} (12)`, exact: true });
+      await expect(option).toBeVisible();
+      // 펼친 목록에서는 글자가 화면과 목록 밖으로 나가지 않는다.
+      expect(await option.evaluate(el => {
+        const box = el.closest('[data-slot="select-content"]')!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return [...range.getClientRects()].every(rect => rect.left >= Math.max(0, box.left) && rect.right <= Math.min(innerWidth, box.right));
+      }), label).toBe(true);
+      await page.screenshot({ path: info.outputPath(`home-pick-${width}-${label.replaceAll(" ", "-")}.png`) });
+      await option.click();
+      await expect(trigger).toHaveAttribute("title", title);
+      // 칸보다 긴 값은 글자 중간에서 끊지 않고 말줄임표로 줄인다.
+      const shown = trigger.locator('[data-slot="select-value"] span');
+      await expect(shown).toHaveText(title);
+      expect(await shown.evaluate(el => [getComputedStyle(el).textOverflow, el.scrollWidth > el.clientWidth])).toEqual(["ellipsis", true]);
+    };
+    await pick("카테고리 필터", category);
+    await pick("시군구 필터", district);
+    await list.getByRole("combobox", { name: "결과 그룹 기준", exact: true }).click();
+    await page.getByRole("option", { name: "유튜버별", exact: true }).click();
+    await pick("그룹 값 선택", channel, `${channel} (12)`);
+    await page.screenshot({ path: info.outputPath(`home-picked-${width}.png`) });
+    expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await expectAdminShellWidth(page, { tolerance: 1 });
   });
 }
 
@@ -432,7 +561,7 @@ test("identity 응답에 roles가 없으면 셸·로그아웃은 두고 권한 �
   await context.close();
 });
 
-test("검수에서 결과로 메뉴 이동하면 장소 목록이 로딩 중에 멈추지 않는다", async ({ browser }) => {
+test("검수에서 홈으로 메뉴 이동하면 장소 목록이 로딩 중에 멈추지 않는다", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -440,7 +569,7 @@ test("검수에서 결과로 메뉴 이동하면 장소 목록이 로딩 중에 
   const calls = await mockApi(page);
   await login(page, "/review");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/검수/);
-  await page.getByRole("navigation").getByRole("link", { name: "결과", exact: true }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "홈", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText("키 없는 지도 검증 장소 1").first()).toBeVisible();
   await expect(page.getByText("로딩 중", { exact: true })).toHaveCount(0);
@@ -649,9 +778,10 @@ test("지도 키는 실행 env에서 로그인한 화면으로만 오고 로그�
   await context.close();
 });
 
-for (const width of [390, 1440]) {
-  test("인바운드 요청 JSON과 같은 요청의 타임라인 " + width, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
+for (const [width, touch] of [[390, false], [1440, false], [1440, true]] as const) {
+  test(`인바운드 요청 JSON과 같은 요청의 타임라인 ${width}${touch ? " 터치" : ""}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: touch, isMobile: touch });
+    const page = await context.newPage();
     await mockApi(page);
     const requestId = "77777777-2222-4333-8444-555555555555";
     const at = "2026-12-14T09:00:00+09:00";
@@ -691,7 +821,13 @@ for (const width of [390, 1440]) {
     const link = await expectInboundCall(page, {
       requestId, href, expected: "/api/v1/runs", forbidden: /private-(query|fragment|actor|client|body)/,
     });
+    if (touch) {
+      // 넓은 터치 화면에서도 손가락으로 누를 만큼 높다.
+      const json = page.getByRole("button", { name: `요청 ${requestId} JSON 보기`, exact: true });
+      expect((await json.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
     await expectCallTimeline(page, link, href, "Concierge inbound trace");
+    await context.close();
   });
 }
 
@@ -722,7 +858,7 @@ function recurringCollection() {
   };
 }
 
-for (const width of [390, 1440]) {
+for (const width of [390, 1100, 1440]) {
   test("반복 수집은 수집 일정에서 보기만 한다 " + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await mockApi(page);
@@ -755,13 +891,15 @@ for (const width of [390, 1440]) {
     };
     await login(page, "/ops/collections");
     const main = page.getByRole("main");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("수집 일정");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("수집 파이프라인 - 수집 일정");
     await expect(main.getByText("6시간~7일마다").filter({ visible: true }).first()).toBeVisible();
     await expect(main.getByText(/24/).filter({ visible: true }).first()).toBeVisible();
     await expect(main.getByRole("button", { name: /바꾸기/ })).toHaveCount(0);
     await fits();
     await page.screenshot({ path: info.outputPath(`collections-list-${width}.png`), fullPage: true });
-    if (width === 1440) {
+    // 좁은 화면과 메뉴가 보이는 중간 폭에서는 표 대신 카드로 보인다.
+    await expect(main.getByRole("table").filter({ visible: true })).toHaveCount(width === 1440 ? 1 : 0);
+    if (width >= 1024) {
       await expect(page.locator('[data-slot="app-menu-link"][aria-current="page"]')).toHaveText("수집 일정");
     }
     await main.getByRole("link", { name: "반복 수집" }).filter({ visible: true }).click();

@@ -66,7 +66,7 @@ export function SearchResultsPanel({
         <Button
           type="button"
           variant="outline"
-          className="w-full"
+          className="h-auto min-h-control w-full py-1 break-keep whitespace-normal"
           disabled={selectableHitCount === 0}
           onClick={onRequestOpinion}
         >

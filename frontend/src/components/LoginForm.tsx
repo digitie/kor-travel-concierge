@@ -5,12 +5,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AdminLoginPage } from "@kor-travel/ui/login-form";
 
+import { ADMIN_BRAND, ADMIN_SURFACE_CLASS } from "@/lib/admin-brand";
+
 export function LoginForm({ nextPath = "/" }: { nextPath?: string }) {
   const queryClient = useQueryClient();
   return (
     <AdminLoginPage
-      brand="Travel Concierge"
-      surfaceClassName="concierge-admin-shell"
+      {...ADMIN_BRAND}
+      surfaceClassName={ADMIN_SURFACE_CLASS}
       defaultUsername="admin"
       nextPath={nextPath}
       timeoutMs={10_000}

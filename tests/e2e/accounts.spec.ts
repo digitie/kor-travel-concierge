@@ -30,7 +30,7 @@ async function mock(page: Page, options?: Parameters<typeof mockApi>[1]) {
   } }));
 }
 
-for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
+for (const [width, height] of [[1440, 1000], [1100, 900], [390, 844]] as const) {
   test(`계정을 더하고 임시 비밀번호로 로그인해 새 비밀번호를 정한다 (${width}px)`, async ({ page, browser }) => {
     const password = process.env.KTC_COMMON_UI_TEST_PASSWORD!;
     const username = `reviewer-${width}`;
@@ -69,6 +69,9 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await second.locator("[data-slot=login-password]").fill(temporary);
       await second.getByRole("button", { name: "로그인", exact: true }).click();
       await expect(second.getByRole("heading", { name: "새 비밀번호를 정하세요" })).toBeVisible();
+      // 첫 비밀번호 화면도 메뉴와 같은 이름과 색을 쓴다.
+      await expect(second.getByText("Travel Concierge", { exact: true }).filter({ visible: true })).toBeVisible();
+      await expect(second.locator('[data-slot=admin-first-password] button[type=submit]')).toHaveAttribute("data-kt-service", "concierge");
       await shoot(second, "4-first-password");
       await second.goto("/jobs");
       await expect(second).toHaveURL(/\/password$/);
