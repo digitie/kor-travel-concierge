@@ -544,6 +544,23 @@ for (const width of [820, 1100, 1440] as const) {
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (overflow > 1) failures.push(`${path} 가로 넘침 ${overflow}px`);
+      // 문서 폭은 그대로여도 좁은 칸의 단추에서 글자만 삐져나올 수 있다. 보이는 글자의 자리를 단추와 견준다.
+      const spilled = await page.locator("main").getByRole("button").filter({ visible: true }).evaluateAll(els =>
+        els.filter(el => {
+          const box = el.getBoundingClientRect();
+          const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) {
+            // 화면 낭독기용 글자(1px)와 말줄임으로 잘린 글자는 보이지 않으므로 뺀다.
+            const parent = texts.currentNode.parentElement!;
+            if (parent !== el && getComputedStyle(parent).overflowX !== "visible") continue;
+            const range = document.createRange();
+            range.selectNodeContents(texts.currentNode);
+            const text = range.getBoundingClientRect();
+            if (text.width > 0 && (text.left < box.left - 1 || text.right > box.right + 1)) return true;
+          }
+          return false;
+        }).map(el => el.textContent?.trim()));
+      if (spilled.length) failures.push(`${path} 단추 밖으로 나온 글자 ${JSON.stringify(spilled)}`);
       await page.screenshot({ path: shot(info, `touch-${width}-${path === "/" ? "home" : path.slice(1).replace(/[^a-z0-9-]/g, "_")}`), fullPage: true });
     }
     expect(failures).toEqual([]);
