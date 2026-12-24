@@ -24,9 +24,10 @@ function PendingNotice() {
     const timer = setTimeout(() => setShown(true), SHOW_AFTER_MS);
     return () => clearTimeout(timer);
   }, []);
+  // 영역을 먼저 두고 글을 나중에 넣어야 스크린리더가 읽는다. 글이 없으면 높이가 0이라 화면이 밀리지 않는다.
   return (
-    <p role="status" data-testid="concierge-roles-pending" className="m-0 px-4 py-2 text-sm text-text-secondary empty:hidden">
-      {shown ? "권한을 확인하고 있습니다." : ""}
+    <p role="status" data-testid="concierge-roles-pending" className="m-0">
+      {shown ? <span className="block px-4 py-2 text-sm text-text-secondary">권한을 확인하고 있습니다.</span> : null}
     </p>
   );
 }

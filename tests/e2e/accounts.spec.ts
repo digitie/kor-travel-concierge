@@ -93,6 +93,7 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await shoot(second, "5-operator");
       await second.goto("/collect");
       await expect(second.getByText("공통 반복 대상").first()).toBeVisible();
+      await expect(second.getByTestId("concierge-roles-pending")).toHaveCount(0);
       await expect(second.getByRole("button", { name: /삭제$/ })).toHaveCount(0);
       await second.goto("/review?mode=table");
       await expect(second.getByRole("button", { name: "선택 제외" })).toBeVisible();
