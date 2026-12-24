@@ -138,7 +138,7 @@ Dagster·daemon에만 DB read key를 주입하는 운영 전환을 완료했다.
 인증 정보로 교체한 뒤 제거했다. snapshot/changes 전체 순회와 실제 Dagster 가져오기 결과, read 공급
 GET 200·write/내부 GET 403, 구 admin key 401을 n150에서 검증했다.
 
-관리자 UI는 단일 관리자 계정으로 로그인한 뒤 httpOnly `SameSite=Strict` 세션 쿠키로
+관리자 UI는 관리자 계정([ADR-56](decisions.md))으로 로그인한 뒤 httpOnly `SameSite=Strict` 세션 쿠키로
 보호한다(ADR-32). 브라우저는 백엔드 관리자 API를 직접 호출하지 않고 same-origin
 Next BFF만 호출한다. BFF는 세션을 검증한 뒤 서버 전용 `KTC_ADMIN_PROXY_SECRET`과
 actor header를 주입하고, FastAPI는 trusted proxy peer CIDR과 shared secret이 모두

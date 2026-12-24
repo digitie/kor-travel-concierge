@@ -287,7 +287,7 @@ venv에서 백엔드를 직접 실행할 때만 `localhost:5432`로 override합�
 2. `api`, `mcp`, `scheduler`, `frontend` 이미지를 빌드합니다(`SKIP_BUILD=1`로 생략 가능).
 3. `rustfs`, `api`, `mcp`, `scheduler`, `frontend`를 단일 프로젝트(`kor-travel-concierge-verify`)로 실행합니다.
 4. `http://127.0.0.1:12101/health/live`, `http://127.0.0.1:12601/health`, `http://127.0.0.1:12605` 응답을 확인합니다(dev는 내부 주소 `127.0.0.1` + 고정 12xxx 포트: API `12601`→컨테이너 `8000`, Web `12605`→컨테이너 `3000`, 외부 RustFS 서비스 `12101`/`12105`). API health(`/health`)는 버전 프리픽스 없이 노출되며, 검증 컨텍스트는 무인증입니다.
-5. MCP `streamable-http` 포트(`12602`)가 리스닝 중인지 확인합니다. MCP endpoint는 일반 브라우저 GET이 아니라 MCP client protocol로 접근해야 합니다.
+5. MCP가 떠 있는지 `curl http://127.0.0.1:12602/health`로 확인합니다. 인증 없이 `{"status":"ok"}`만 답합니다. MCP endpoint는 일반 브라우저 GET이 아니라 MCP client protocol로 접근해야 합니다.
 6. `api` 컨테이너 안에서 `scripts/verify_rustfs.py`를 실행해 `kor-travel-concierge` 버킷 생성과 `features/healthcheck/t014-smoke.txt` 객체 업로드·조회를 확인합니다.
 7. 기본적으로 `docker compose down`으로 컨테이너를 정리합니다.
 

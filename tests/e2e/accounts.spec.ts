@@ -68,9 +68,9 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await shoot(second, "4-first-password");
       await second.goto("/jobs");
       await expect(second).toHaveURL(/\/password$/);
-      const fields = second.locator("[data-slot=admin-first-password] input[type=password]");
-      const values = (await fields.count()) === 3 ? [temporary, next, next] : [next, next];
-      for (const [index, value] of values.entries()) await fields.nth(index).fill(value);
+      await second.getByLabel("임시 비밀번호", { exact: true }).fill(temporary);
+      await second.getByLabel("새 비밀번호", { exact: true }).fill(next);
+      await second.getByLabel("새 비밀번호 확인", { exact: true }).fill(next);
       await second.locator("[data-slot=admin-first-password] button[type=submit]").click();
       await expect(second).toHaveURL(/\/$/);
 
