@@ -14,14 +14,17 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import { ExternalLinkIcon, Loader2Icon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AdminOnly } from "@/components/AdminOnly";
 import { DetailSection } from "@/components/detail";
 import { Metric } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  AI_SEARCH_KEY,
   ApiRequestError,
   deletePlace,
+  getAiSearchSettings,
   getPlaceDetail,
   getRun,
   getVideoTranscript,
@@ -183,11 +186,13 @@ export function PlaceDetailView({
         />
       ) : null}
 
-      <PlaceLifecycleActions
-        confirmDelete={confirmDelete}
-        deleteMutation={deleteMutation}
-        setConfirmDelete={setConfirmDelete}
-      />
+      <AdminOnly>
+        <PlaceLifecycleActions
+          confirmDelete={confirmDelete}
+          deleteMutation={deleteMutation}
+          setConfirmDelete={setConfirmDelete}
+        />
+      </AdminOnly>
     </div>
   );
 }
@@ -203,13 +208,33 @@ function researchStatus(run: CrawlRunSummary | null | undefined) {
   return "done";
 }
 
-function PlaceResearch({
-  placeId,
-  content,
-}: {
+interface PlaceResearchProps {
   placeId: number;
   content: string | null;
-}) {
+}
+
+/** 유료 모델은 첫 계정만 쓴다. 설정을 읽지 못하면 단추를 두고 서버가 판단한다. */
+function PlaceResearch(props: PlaceResearchProps) {
+  const { data } = useQuery({
+    queryKey: AI_SEARCH_KEY,
+    queryFn: getAiSearchSettings,
+  });
+  if (!data || data.model === "default" || data.can_edit) {
+    return <PlaceResearchPanel {...props} />;
+  }
+  return (
+    <DetailSection divided title="AI 검색">
+      <p className="text-xs text-muted-foreground">
+        지금 고른 심층 조사 모델은 첫 관리자 계정만 쓸 수 있습니다.
+      </p>
+      {props.content ? (
+        <p className="text-xs whitespace-pre-wrap">{props.content}</p>
+      ) : null}
+    </DetailSection>
+  );
+}
+
+function PlaceResearchPanel({ placeId, content }: PlaceResearchProps) {
   const queryClient = useQueryClient();
   // 응답 유실 시 같은 요청 키로 복구한다. 접수 뒤에는 작업 ID만 보관한다.
   const [resume, setResume] = usePersistedState<{

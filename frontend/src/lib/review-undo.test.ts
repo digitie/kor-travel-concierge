@@ -219,6 +219,16 @@ describe("undo 409/5xx 권위 상태 판정", () => {
     ).toBe("restored");
   });
 
+  it("403이면 다시 시도하지 않고 권한을 안내한다", () => {
+    expect(
+      classifyReviewUndoOutcome({
+        request: { kind: "error", status: 403 },
+        authoritative: authoritative("matched"),
+        expectedReviewState: "matched",
+      }),
+    ).toBe("forbidden");
+  });
+
   it("5xx 뒤 같은 post-action 상태면 재시도하고 다른 상태면 stale로 닫는다", () => {
     expect(
       classifyReviewUndoOutcome({

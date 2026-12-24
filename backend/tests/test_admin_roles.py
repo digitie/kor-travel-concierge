@@ -12,7 +12,7 @@ from kortravelcommon.ops.dagster_actions import DAGSTER_TARGETS
 from kortravelcommon.ops.failure_actions import FAILURE_TARGETS
 
 from ktc.api import ops_access
-from ktc.core.admin_roles import ROLES_ENV, ROLES_HEADER_NAME, method_role, request_roles
+from ktc.core.admin_roles import ROLES_HEADER_NAME, method_role, request_roles
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.services import audit_service, settings_service
@@ -32,7 +32,6 @@ def _prod() -> Settings:
 
 
 def test_identifiers_follow_common_prefix():
-    assert ROLES_ENV == "KTC_ADMIN_SESSION_ROLES"
     assert ROLES_HEADER_NAME == "X-KTC-Roles"
 
 
@@ -81,6 +80,20 @@ def test_ops_policy_intersects_session_roles():
     assert admin.actions == frozenset({*FAILURE_TARGETS, *DAGSTER_TARGETS})
 
 
+def test_ops_policy_for_accounts_not_listed():
+    """관리 화면에서 만든 계정은 설정에 적지 않아도 계정의 권한만큼 운영 콘솔을 쓴다(ADR-56)."""
+    settings = Settings(KTC_OPS_USER_ROLES={"listed": ["viewer"]})
+    operator = ops_access.policy(settings, "second", ("viewer", "operator"))
+    assert operator.scopes == {"ops:read", "ops:logs", "ops:metrics"}
+    assert "run.cancel" in operator.actions and "run.force_terminate" not in operator.actions
+    assert "run.force_terminate" in ops_access.policy(settings, "third", ("viewer", "operator", "admin")).actions
+    assert ops_access.policy(settings, "fourth", ("viewer",)).actions == frozenset()
+    assert ops_access.policy(settings, "fifth", ()).scopes == frozenset()
+    # 적은 계정은 관리자여도 적은 역할만 쓰고, 설정이 비면 아무도 쓰지 못한다.
+    assert ops_access.policy(settings, "listed", ("viewer", "operator", "admin")).actions == frozenset()
+    assert ops_access.policy(Settings(KTC_OPS_USER_ROLES={}), "second", ("admin",)).scopes == frozenset()
+
+
 @pytest.fixture
 def make_client(session_factory):
     def factory(settings: Settings) -> AsyncClient:
@@ -125,7 +138,7 @@ async def test_settings_reject_admin_api_key_and_require_admin_role_to_write(mak
         )
         assert saved.status_code == 200
     logs = [log for log in await audit_service.list_recent(session) if log.action == "settings.update"]
-    assert json.loads(logs[0].payload_json) == {"ai_preprompt": "규칙"}
+    assert json.loads(logs[0].payload_json) == {"actor": "admin", "ai_preprompt": "규칙"}
 
 
 async def test_settings_are_not_saved_without_audit_log(make_client, session, monkeypatch):

@@ -7,6 +7,7 @@ import { ListChecksIcon, PencilIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AdminOnly } from "@/components/AdminOnly";
 import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { HarvestConsole } from "@/components/HarvestConsole";
 import { JobDetailDialog } from "@/components/JobDetailDialog";
@@ -578,24 +579,26 @@ function JobsPanel({
                         <PencilIcon data-icon="inline-start" />
                         수정
                       </Button>
-                      <ConfirmActionButton
-                        title={`${target.target_label ?? target.display_name ?? target.source_value} 반복 작업을 삭제할까요?`}
-                        description="예약된 반복 수집이 중단됩니다. 이미 수집한 영상과 장소는 남습니다."
-                        onConfirm={() => onDeleteTarget(target.id)}
-                        trigger={
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="destructive"
-                            className={ACTION_BUTTON_WIDTH_CLASS}
-                            disabled={isDeleting}
-                            aria-label={`${target.target_label ?? target.display_name ?? target.source_value} 반복 삭제`}
-                          >
-                            <Trash2Icon data-icon="inline-start" />
-                            삭제
-                          </Button>
-                        }
-                      />
+                      <AdminOnly>
+                        <ConfirmActionButton
+                          title={`${target.target_label ?? target.display_name ?? target.source_value} 반복 작업을 삭제할까요?`}
+                          description="예약된 반복 수집이 중단됩니다. 이미 수집한 영상과 장소는 남습니다."
+                          onConfirm={() => onDeleteTarget(target.id)}
+                          trigger={
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="destructive"
+                              className={ACTION_BUTTON_WIDTH_CLASS}
+                              disabled={isDeleting}
+                              aria-label={`${target.target_label ?? target.display_name ?? target.source_value} 반복 삭제`}
+                            >
+                              <Trash2Icon data-icon="inline-start" />
+                              삭제
+                            </Button>
+                          }
+                        />
+                      </AdminOnly>
                     </div>
                   </>
                 ),

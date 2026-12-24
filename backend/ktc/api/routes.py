@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktc import telemetry
 from ktc.core import ops_console
-from ktc.core.admin_roles import AdminRole
+from ktc.core.admin_roles import AdminRole, is_admin_session, require_admin_session
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.security import (
@@ -73,6 +73,7 @@ from ktc.models import (
     MatchStatus,
     MediaAsset,
     ReviewBulkAction,
+    ReviewBulkOperation,
     RunAttention,
     RunSource,
     RunState,
@@ -266,7 +267,6 @@ class ResolveCandidateRequest(BaseModel):
     selected_hit: SelectedPlaceHitRequest | None = None
     duplicate_resolution: Literal["merge_existing", "create_new"] | None = None
     duplicate_place_id: int | None = Field(default=None, gt=0)
-    reviewed_by: str = "web"
     review_note: str | None = None
 
 
@@ -598,8 +598,9 @@ class ReprocessRequest(BaseModel):
     # auto 게이트(`TRANSCRIPT_WHISPER_ENABLED`)를 우회하고 CPU 무거운 batch 레인으로
     # enqueue하며, transcript 단계부터 다시 처리한다.
     force_whisper: bool = False
-    # whisper 모델 크기(예: "small"/"medium"). 비우면 config `WHISPER_MANUAL_MODEL_SIZE`.
-    whisper_model: str | None = None
+    # whisper 모델 크기. 비우면 config `WHISPER_MANUAL_MODEL_SIZE`. `WhisperModel`은 다른 문자열을 모델 저장소 이름이나
+    # 서버 경로로 읽으므로 크기만 받는다.
+    whisper_model: Literal["tiny", "base", "small", "medium"] | None = None
 
 
 @router.post("/destinations/reprocess")
@@ -628,10 +629,7 @@ async def reprocess_videos(
         # T-163). whisper는 transcript 단계에서만 돌므로 항상 transcript부터 재처리한다.
         lane = LANE_BATCH
         start_stage = "transcript"
-        model_size = (
-            (payload.whisper_model or "").strip()
-            or settings.WHISPER_MANUAL_MODEL_SIZE
-        )
+        model_size = payload.whisper_model or settings.WHISPER_MANUAL_MODEL_SIZE
         extra_payload = {"force_whisper": True, "whisper_model": model_size}
         # duration cap: 1건당 상한 — 유일한 per-item 상한이라 우회를 허용하면 안 된다.
         # whisper는 wall-clock 타임아웃도, to_thread 협조 취소도 없어 수 시간짜리 단일
@@ -1621,7 +1619,7 @@ async def run_source_target_now(
     }
 
 
-@router.get("/audit-logs")
+@router.get("/audit-logs", dependencies=[Depends(require_admin_session)])
 async def list_audit_logs(
     limit: int = 20,
     session: AsyncSession = Depends(get_session),
@@ -1872,10 +1870,13 @@ async def list_unmatched_candidates(
 @router.post("/destinations/unmatched/bulk/preview")
 async def preview_unmatched_candidates_bulk(
     payload: ReviewBulkPreviewRequest,
+    request: Request,
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """명시 ID 또는 서버 filter의 exact membership을 확인·동결한다."""
+    """명시 ID 또는 서버 filter의 exact membership을 확인·동결한다. 삭제와 장소가 지워지는 되돌리기는 관리자만 한다."""
+    if payload.action == ReviewBulkAction.DELETE:
+        await require_admin_session(request)
     candidate_ids: list[int] | None = None
     filter_values: dict[str, Any] | None = None
     if isinstance(payload.scope, ReviewBulkSelectionScope):
@@ -1891,8 +1892,11 @@ async def preview_unmatched_candidates_bulk(
             actor=actor,
             candidate_ids=candidate_ids,
             filter_values=filter_values,
+            can_delete_places=is_admin_session(request),
             commit=False,
         )
+    except place_service.PlaceDeleteForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except place_service.ReviewBulkLimitExceededError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except place_service.ReviewBulkValidationError as exc:
@@ -1910,10 +1914,19 @@ async def preview_unmatched_candidates_bulk(
 @router.post("/destinations/unmatched/bulk/execute")
 async def execute_unmatched_candidates_bulk(
     payload: ReviewBulkExecuteRequest,
+    request: Request,
     actor: str = Depends(require_admin_proxy),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다."""
+    """confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다. 삭제와 장소가 지워지는 되돌리기는 관리자만 한다."""
+    # 미리보기 뒤에 권한이 바뀔 수 있어 다시 본다. 작업의 종류는 만든 뒤 바뀌지 않는다.
+    action = await session.scalar(
+        select(ReviewBulkOperation.action).where(
+            ReviewBulkOperation.operation_id == payload.operation_id
+        )
+    )
+    if action == ReviewBulkAction.DELETE:
+        await require_admin_session(request)
     try:
         result = await place_service.execute_review_bulk_operation(
             session,
@@ -1922,8 +1935,11 @@ async def execute_unmatched_candidates_bulk(
             actor=actor,
             request_id=payload.request_id,
             cursor=payload.cursor,
+            can_delete_places=is_admin_session(request),
             commit=False,
         )
+    except place_service.PlaceDeleteForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except place_service.ReviewBulkOperationNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except place_service.ReviewBulkTokenError as exc:
@@ -2229,13 +2245,16 @@ async def reopen_unmatched_candidate(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """서버 발급 token이 고정한 삭제·제외·확정 후보를 검수 대기로 복귀한다."""
+    """서버 발급 token이 고정한 삭제·제외·확정 후보를 검수 대기로 복귀한다. 장소가 지워지는 것은 관리자만 한다."""
     try:
         result = await place_service.reopen_candidate(
             session,
             candidate_id=candidate_id,
             undo_token=payload.undo_token,
+            can_delete_places=is_admin_session(request),
         )
+    except place_service.PlaceDeleteForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except place_service.InvalidCandidateUndoToken as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except place_service.CandidateRevisionConflictError as exc:
@@ -2709,7 +2728,9 @@ class ExcludeVideoRequest(BaseModel):
     reason: str | None = None
 
 
-@router.post("/destinations/videos/{video_id}/exclude")
+@router.post(
+    "/destinations/videos/{video_id}/exclude", dependencies=[Depends(require_admin_session)]
+)
 async def exclude_video(
     video_id: str,
     payload: ExcludeVideoRequest | None = None,

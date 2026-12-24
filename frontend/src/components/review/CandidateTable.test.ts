@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import userEvent from "@testing-library/user-event";
@@ -47,7 +48,7 @@ describe("CandidateTable 키보드 선택", () => {
       const root = createRoot(container);
       const user = userEvent.setup();
       try {
-        await act(async () => root.render(createElement(Harness)));
+        await act(async () => root.render(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(Harness))));
         const checkbox = container.querySelector<HTMLElement>('[role="checkbox"][aria-label="' + name + '"]')!;
         checkbox.focus();
         expect(document.activeElement).toBe(checkbox);

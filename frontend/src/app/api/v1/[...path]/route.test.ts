@@ -1,12 +1,11 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const auth = vi.hoisted(() => ({
-  requestSessionStatus: vi.fn(async () => "valid"),
+vi.mock("@/lib/auth", async (original) => ({
+  ...await original<typeof import("@/lib/auth")>(),
+  requestAdmin: vi.fn(async () => ({ status: "valid", actor: "unit-admin", roles: "operator" })),
   requestHasSameOrigin: (request: Request) => request.headers.get("origin") === "http://localhost",
-  adminUsernameFromEnv: () => "unit-admin",
 }));
-vi.mock("@/lib/auth", () => auth);
 
 import { DELETE, GET, PATCH, POST, PUT } from "./route";
 
@@ -27,7 +26,7 @@ it("내부 /api/v1/ 경로로 보내고 브라우저 요청 ID·위조 헤더 �
   const browserId = "browser-supplied-request-id";
   const response = await GET(new NextRequest("http://localhost/api/v1/destinations/7?limit=2", {
     headers: {
-      "X-Request-ID": browserId, "X-KTC-Actor": "forged", "X-KTC-Admin-Proxy-Secret": "forged",
+      "X-Request-ID": browserId, "X-KTC-Actor": "forged", "X-KTC-Roles": "admin", "X-KTC-Admin-Proxy-Secret": "forged",
       "X-API-Key": "forged", Cookie: "ktc_ui_session=unit", Accept: "application/json",
     },
   }), context(["destinations", "7"]));
@@ -38,6 +37,7 @@ it("내부 /api/v1/ 경로로 보내고 브라우저 요청 ID·위조 헤더 �
   expect(headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   expect(headers.get("x-request-id")).not.toBe(browserId);
   expect(headers.get("x-ktc-actor")).toBe("unit-admin");
+  expect(headers.get("x-ktc-roles")).toBe("operator");
   expect(headers.get("x-ktc-admin-proxy-secret")).toBe("unit-proxy-secret");
   expect(headers.get("x-api-key")).toBe("unit-api-key");
   expect(headers.has("cookie")).toBe(false);

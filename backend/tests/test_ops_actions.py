@@ -35,12 +35,12 @@ def client_for(roles):
 
 
 @pytest.mark.parametrize("roles", [
-    {}, {"admin": []}, {"*": ["viewer"]}, {"other": ["viewer"]},
+    {}, {"admin": []},
     {"admin": ["destructive_admin", "failure_operator"]},
 ])
-def test_deny_unlisted_or_missing_viewer(roles):
+def test_deny_empty_policy_or_missing_viewer(roles):
     with client_for(roles) as client:
-        client.headers.update({"X-KTC-Roles": "viewer,destructive_admin", "X-Ops-Scopes": "ops:read"})
+        client.headers.update({"X-KTC-Roles": "admin", "X-Ops-Scopes": "ops:read"})
         for path in ("/capabilities", "/dagster/catalog", "/failures", "/resources", "/actions/" + KEY):
             assert client.get(PREFIX + path).status_code == 403
         assert client.post(PREFIX + "/actions", json=FORCE).status_code == 403
@@ -55,7 +55,7 @@ def test_server_env_policy_is_opt_in(monkeypatch):
     caller = ops_access.policy(settings, "ops-example")
     assert caller.scopes == {"ops:read"} and caller.permits("failure.ack")
     assert not caller.permits("run.cancel")
-    assert not ops_access.policy(settings, "OPS-EXAMPLE").scopes
+    assert ops_access.policy(settings, "OPS-EXAMPLE").permits("run.cancel"), "이름이 다르면 적지 않은 계정이다"
 
 
 def test_unknown_role_is_invalid():
@@ -109,15 +109,24 @@ def test_live_session_hello_subscription_poll_and_audit_rest_agree(monkeypatch, 
         scopes=["ops:read", "ops:logs", "ops:metrics"],
     )
     subs = [{"sub_id": "run", "topic": "dagster.run", "since": "0"},
-            {"sub_id": "audit", "topic": "action", "since": "0"}]
+            {"sub_id": "logs", "topic": "log.tail", "since": "0"}]
+    actions = [{"sub_id": "action", "topic": "action", "since": "0"}]
+
+    def poll(client, wanted):
+        encoded = base64.urlsafe_b64encode(json.dumps(wanted).encode()).decode().rstrip("=")
+        return client.get(PREFIX + "/live/events", params={"subs": encoded})
+
     with TestClient(app, client=("127.0.0.1", 40000), headers=HEADERS) as client:
         caps = client.get(PREFIX + "/capabilities").json()["data"]
         assert "failure.ack" in caps["actions"]
-        assert ("action" in caps["topics"]) == audit
+        assert ("log.tail" in caps["topics"]) == audit and "action" not in caps["topics"]
         session = client.get(PREFIX + "/live/session")
         assert session.headers["cache-control"] == "no-store"
         assert session.json()["scopes"] == (["ops:logs", "ops:read"] if audit else ["ops:read"])
-        assert client.get(PREFIX + "/live/session", headers={"X-KTC-Actor": "removed"}).status_code == 403
+        # 적지 않은 계정은 계정의 권한에 맞는 범위를 받는다.
+        for roles, scopes in (("viewer", ["ops:read"]), ("operator", ["ops:logs", "ops:metrics", "ops:read"])):
+            other = client.get(PREFIX + "/live/session", headers={"X-KTC-Actor": "second", "X-KTC-Roles": roles})
+            assert other.status_code == 200 and other.json()["scopes"] == scopes
         with client.websocket_connect(
             PREFIX + "/live", subprotocols=["kt-ops-live.v1", ticket], headers={"Origin": ORIGIN},
         ) as ws:
@@ -126,9 +135,19 @@ def test_live_session_hello_subscription_poll_and_audit_rest_agree(monkeypatch, 
             if not audit:
                 ws.send_json({"type": "subscribe", "id": "try", "subs": subs})
                 assert ws.receive_json()["code"] == "SCOPE_DENIED"
+            # 운영 동작에는 다른 계정의 이름이 있어 실시간으로 내보내지 않는다. 대신 읽는 주소도 같다.
+            ws.send_json({"type": "subscribe", "id": "actions", "subs": actions})
+            assert ws.receive_json()["code"] == "UNKNOWN_TOPIC"
+        assert poll(client, actions).json()["code"] == "UNKNOWN_TOPIC"
+        # 적지 않은 계정의 ticket은 서명된 범위만 연다.
+        other = issue_ticket(ops.ticket_keys(settings)[0], aud=ops.AUDIENCE, origin=ORIGIN, sub="unlisted", scopes=["ops:read"])
+        with client.websocket_connect(
+            PREFIX + "/live", subprotocols=["kt-ops-live.v1", other], headers={"Origin": ORIGIN},
+        ) as ws:
+            topics = ws.receive_json()["topics_allowed"]
+            assert "dagster.run" in topics and "action" not in topics
         if not audit:
-            encoded = base64.urlsafe_b64encode(json.dumps(subs).encode()).decode().rstrip("=")
-            denied = client.get(PREFIX + "/live/events", params={"subs": encoded})
+            denied = poll(client, subs)
             assert denied.status_code == 403 and denied.json()["code"] == "SCOPE_DENIED"
             assert client.get(PREFIX + "/logs?source=audit").status_code == 403
             assert client.get(PREFIX + "/timeline/" + RUN).status_code == 403
@@ -139,11 +158,13 @@ def test_ticket_only_narrows_signed_scopes_and_poll_requires_viewer(monkeypatch)
     app, runtime = _app(settings)
     sub = sha256(b"concierge-admin:admin").hexdigest()[:24]
     assert ops_access.ticket_scopes(settings, sub) == {"ops:read"}
-    assert not ops_access.ticket_scopes(settings, "admin")
     claim = AsyncMock(return_value=True)
     monkeypatch.setattr(runtime.hub, "claim_nonce", claim)
+    # 적지 않은 계정의 범위는 BFF가 ticket에 서명한 것이 전부다. 콘솔을 끄면 그것도 받지 않는다.
+    assert ops_access.ticket_scopes(settings, "unlisted") == {"ops:read", "ops:logs", "ops:metrics"}
+    assert not ops_access.ticket_scopes(_settings(KTC_OPS_USER_ROLES={}), "unlisted")
     with TestClient(app, client=("127.0.0.1", 40000)) as client:
-        for subject, scopes in [(sub, ["ops:logs"]), ("unknown", ["ops:read"])]:
+        for subject, scopes in [(sub, ["ops:logs"]), ("unlisted", ["ops:logs"])]:
             ticket = issue_ticket(ops.ticket_keys(settings)[0], aud=ops.AUDIENCE,
                                   sub=subject, scopes=scopes, origin=ORIGIN)
             with client.websocket_connect(
@@ -151,8 +172,8 @@ def test_ticket_only_narrows_signed_scopes_and_poll_requires_viewer(monkeypatch)
             ) as ws, pytest.raises(WebSocketDisconnect) as exc:
                 ws.receive_json()
             assert exc.value.code == 4403
-        assert all(not c.args[0].scopes for c in claim.await_args_list)
-        headers = {**HEADERS, "X-KTC-Actor": "unknown"}
+        assert all("ops:read" not in c.args[0].scopes for c in claim.await_args_list)
+        headers = {**HEADERS, "X-KTC-Actor": "second", "X-KTC-Roles": ""}
         assert client.get(PREFIX + "/live/events", headers=headers).status_code == 403
 
 

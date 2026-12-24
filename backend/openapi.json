@@ -3979,6 +3979,12 @@
           "whisper_model": {
             "anyOf": [
               {
+                "enum": [
+                  "tiny",
+                  "base",
+                  "small",
+                  "medium"
+                ],
                 "type": "string"
               },
               {
@@ -4163,11 +4169,6 @@
               }
             ],
             "title": "Review Note"
-          },
-          "reviewed_by": {
-            "default": "web",
-            "title": "Reviewed By",
-            "type": "string"
           },
           "road_address": {
             "anyOf": [
@@ -5099,7 +5100,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -5177,7 +5178,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -5265,7 +5266,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -5343,7 +5344,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -6301,7 +6302,7 @@
               },
               "application/problem+json": {}
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "content": {
@@ -8209,7 +8210,7 @@
     },
     "/api/v1/destinations/unmatched/bulk/execute": {
       "post": {
-        "description": "confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다.",
+        "description": "confirmation token이 승인한 operation의 다음 100건 이하 chunk를 실행한다. 삭제와 장소가 지워지는 되돌리기는 관리자만 한다.",
         "operationId": "execute_unmatched_candidates_bulk_api_v1_destinations_unmatched_bulk_execute_post",
         "parameters": [
           {
@@ -8273,7 +8274,7 @@
     },
     "/api/v1/destinations/unmatched/bulk/preview": {
       "post": {
-        "description": "명시 ID 또는 서버 filter의 exact membership을 확인·동결한다.",
+        "description": "명시 ID 또는 서버 filter의 exact membership을 확인·동결한다. 삭제와 장소가 지워지는 되돌리기는 관리자만 한다.",
         "operationId": "preview_unmatched_candidates_bulk_api_v1_destinations_unmatched_bulk_preview_post",
         "parameters": [
           {
@@ -8337,7 +8338,7 @@
     },
     "/api/v1/destinations/unmatched/{candidate_id}/reopen": {
       "post": {
-        "description": "서버 발급 token이 고정한 삭제·제외·확정 후보를 검수 대기로 복귀한다.",
+        "description": "서버 발급 token이 고정한 삭제·제외·확정 후보를 검수 대기로 복귀한다. 장소가 지워지는 것은 관리자만 한다.",
         "operationId": "reopen_unmatched_candidate_api_v1_destinations_unmatched__candidate_id__reopen_post",
         "parameters": [
           {

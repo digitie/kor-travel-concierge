@@ -12,6 +12,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { AdminOnly } from "@/components/AdminOnly";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -604,21 +605,23 @@ function BulkSelectionToolbar({
               >
                 선택 제외
               </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="destructive"
-                disabled={selectedActionsDisabled}
-                onClick={(event) =>
-                  requestPreview(event, {
-                    action: "delete",
-                    scope: "selection",
-                  })
-                }
-              >
-                <Trash2Icon data-icon="inline-start" />
-                선택 삭제
-              </Button>
+              <AdminOnly>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="destructive"
+                  disabled={selectedActionsDisabled}
+                  onClick={(event) =>
+                    requestPreview(event, {
+                      action: "delete",
+                      scope: "selection",
+                    })
+                  }
+                >
+                  <Trash2Icon data-icon="inline-start" />
+                  선택 삭제
+                </Button>
+              </AdminOnly>
             </>
           ) : (
             <Button

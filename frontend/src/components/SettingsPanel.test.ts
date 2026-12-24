@@ -27,7 +27,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(saveStatus: number, identity: unknown = { actor: "admin", roles: ["viewer", "operator", "admin"] }, view?: "audit") {
+async function render(saveStatus: number, identity: unknown = { actor: "admin", roles: ["viewer", "operator", "admin"] }, view?: "audit" | "credentials") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class {
     observe = vi.fn();
@@ -47,6 +47,11 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
     if (url.endsWith("/api/v1/settings")) return Response.json(settings);
     if (url.endsWith("/api/v1/settings/provider-keys")) return Response.json({ writable: true, provider_keys: [] });
     if (url.endsWith("/api/v1/admin/public-api-keys")) return Response.json([]);
+    if (url === "/api/auth/accounts") return Response.json({
+      state: "ready", roles: ["admin", "operator"], events: [],
+      accounts: [{ username: "admin", roles: ["admin", "operator"], state: "active", temporary_expires_at: null,
+        last_login_at: null, failures_24h: 0, self: true, first: true }],
+    });
     if (url.endsWith("/api/v1/admin/me")) return Response.json({ actor: "admin", roles: ["viewer", "operator", "admin"] });
     if (url.includes("/api/v1/audit-logs")) return Response.json([]);
     if (url.includes("/api/v1/admin/login-events")) return Response.json([]);
@@ -77,6 +82,7 @@ async function render(saveStatus: number, identity: unknown = { actor: "admin", 
   await vi.waitFor(async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     if (view === "audit") expect(host.textContent).toContain("로그인 기록");
+    else if (view) expect(host.textContent).toContain("외부에 발급한 키");
     else expect(aiSection()).toBeDefined();
   });
   return client;
@@ -98,7 +104,7 @@ async function save() {
 
 it("저장에 성공하면 구역 저장 막대에 완료 안내를 띄운다", async () => {
   await render(200);
-  expect(document.body.textContent).toContain("관리자 비밀번호");
+  expect(document.body.textContent).toContain("내 비밀번호");
   const groups = [...document.querySelectorAll("[data-section]")];
   expect(groups.map(group => group.getAttribute("data-section"))).toEqual(["general", "providers", "credentials", "audit"]);
   expect(groups[0].contains(aiSection()!)).toBe(true);
@@ -123,7 +129,6 @@ it("저장에 실패하면 완료 안내 대신 오류를 보인다", async () =
 it("identity 응답에 roles가 없으면 관리자로 보지 않고 편집을 잠근다(Common AC-17)", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   await render(200, { actor: "admin" });
-  expect(document.body.textContent).not.toContain("관리자 비밀번호");
   const button = aiSection()?.querySelector<HTMLButtonElement>('[data-slot="settings-save-bar"] button');
   expect(button == null || button.disabled).toBe(true);
   expect(aiSection()?.querySelector("select, [role=combobox]")?.hasAttribute("disabled") ?? true).toBe(true);
@@ -149,7 +154,6 @@ it("역할 변경과 세션 폐기는 이전 폼과 로그인 기록을 버린�
     await new Promise(resolve => setTimeout(resolve, 0));
   });
   expect(prompt?.isConnected).toBe(false);
-  expect(document.body.textContent).not.toContain("관리자 비밀번호");
   expect(document.body.textContent).not.toContain("로그인 기록");
   await act(async () => { window.dispatchEvent(new Event("concierge:logout")); });
   expect(aiSection()).toBeUndefined();
@@ -240,4 +244,18 @@ it("암호화 키가 없으면 입력을 막고 지우기만 남긴다", async (
   expect(providerKeySection()!.querySelector("input")).toBeNull();
   expect(providerKeySection()!.textContent).toContain("암호화 키가 없어");
   expect([...providerKeySection()!.querySelectorAll("button")].map(b => b.textContent)).toContain("저장한 값 지우기");
+});
+
+const headings = () => [...document.querySelectorAll("[role=heading],h1,h2,h3")].map(node => node.textContent?.trim());
+
+it("비밀번호·키 화면은 관리자에게 계정 목록을, 운영자에게 자기 비밀번호만 보인다", async () => {
+  await render(200, undefined, "credentials");
+  await vi.waitFor(() => expect(headings()).toContain("관리자 계정"));
+  expect(aiSection()).toBeUndefined();
+  expect(headings().filter(title => title === "내 비밀번호")).toHaveLength(1);
+  await act(async () => unmount());
+  await render(200, { actor: "second", roles: ["viewer", "operator"] }, "credentials");
+  expect(headings()).not.toContain("관리자 계정");
+  expect(headings().filter(title => title === "내 비밀번호")).toHaveLength(1);
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/auth/accounts")).toBe(false);
 });

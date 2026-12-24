@@ -156,6 +156,19 @@ test("장소 심층 조사는 직접 요청한 결과를 출처 유무와 관계
   expect(jobs).toEqual([{ max_sources: 8 }, { max_sources: 8 }]);
 });
 
+test("유료 심층 조사를 쓸 수 없는 계정에는 단추 대신 이유를 보인다", async ({ page }) => {
+  await mockApi(page);
+  await page.route("**/api/v1/settings/ai-search", route => route.fulfill({ json: { ...aiSearch, model: "gpt-6-luna" } }));
+  await page.route("**/api/v1/destinations/7/detail", route => route.fulfill({ json: {
+    place: { place_id: 7, name: "검증 장소", detailed_research_content: "이전 조사" },
+    stats: { mention_count: 0, video_count: 0, channel_count: 0 }, source_videos: [],
+  } }));
+  await login(page, "/place/7");
+  await expect(page.getByText("지금 고른 심층 조사 모델은 첫 관리자 계정만 쓸 수 있습니다.")).toBeVisible();
+  await expect(page.getByText("이전 조사")).toBeVisible();
+  await expect(page.getByRole("button", { name: "심층 조사", exact: true })).toHaveCount(0);
+});
+
 test("심층 조사 실패·취소·오래된 결과는 적용하지 않고 장소별로 분리한다", async ({ page }) => {
   await mockApi(page);
   await page.route(/\/api\/v1\/destinations\/[78]\/detail$/, route => {

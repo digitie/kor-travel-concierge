@@ -25,6 +25,7 @@ import {
 } from "@/lib/review-list-state";
 import {
   classifyReviewUndoOutcome,
+  REVIEW_UNDO_FORBIDDEN_MESSAGE,
   REVIEW_UNDO_HANDOFF_STORAGE_KEY,
   serializeReviewUndoHandoff,
 } from "@/lib/review-undo";
@@ -98,7 +99,9 @@ export default function CandidateDetailPage() {
       setRestoreError(
         classification === "stale"
           ? "다른 작업으로 후보 상태가 바뀌어 이 복구 요청을 사용할 수 없습니다. 최신 검수 큐에서 확인해 주세요."
-          : "복구 결과를 확인하지 못했습니다. 같은 버튼으로 다시 시도해 주세요.",
+          : classification === "forbidden"
+            ? REVIEW_UNDO_FORBIDDEN_MESSAGE
+            : "복구 결과를 확인하지 못했습니다. 같은 버튼으로 다시 시도해 주세요.",
       );
     },
     onError: () => {

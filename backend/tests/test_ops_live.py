@@ -156,7 +156,7 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert data["ops_contract"] == 1
     assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources", "live"]
     assert set(data["topics"]) == {
-        "dagster.run", "dagster.step", "failure.signature", "action", "log.tail", "x.concierge.crawl_run",
+        "dagster.run", "dagster.step", "failure.signature", "log.tail", "x.concierge.crawl_run",
     }
     assert data["actions"] == []
 
@@ -414,6 +414,46 @@ async def test_ops_read_pages_are_scoped_signed_and_redacted(ops_db):
 
 
 
+async def test_operator_sees_only_own_actions_and_name(ops_db):
+    """운영 동작은 자기 것만, 요청 기록의 이름도 자기 것만 보인다. 관리자는 모두 본다(ADR-56)."""
+    request_id = "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a78"
+    prefix = "/api/v1/admin/ops"
+    async with ops_db.begin() as conn:
+        for number, actor in enumerate(("kim", "lee")):
+            await conn.execute(text("""
+                INSERT INTO ops_console.ops_action
+                  (action_id, actor, action, tier, target_kind, target_id, request_fingerprint, state, result, http_status,
+                   request_id, attempt_token)
+                VALUES (gen_random_uuid(), :actor, 'sensor.stop', 1, 'sensor', 'test-sensor', 'hash', 'done',
+                        'accepted', 202, :rid, gen_random_uuid())
+            """), {"actor": actor, "rid": request_id})
+            await conn.execute(text("""
+                INSERT INTO ops_console.ops_request_log
+                  (request_log_id, request_id, at, method, route, status, duration_ms, actor)
+                VALUES (:id, :rid, now(), 'POST', '/test', 403, 1, :actor)
+            """), {"id": f"req-{number}", "rid": request_id, "actor": actor})
+
+    app, _ = _app(_settings(KTC_OPS_USER_ROLES={"owner": ["viewer"]}))
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        def names(role: str, path: str) -> tuple[int, set[str | None]]:
+            headers = {**_admin_headers(), "X-KTC-Actor": "kim", "X-KTC-Roles": role}
+            response = client.get(prefix + path, headers=headers)
+            assert response.status_code == 200, response.text
+            items = response.json()["data"]["items"]
+            return len(items), {item.get("actor") for item in items}
+
+        # 기간을 주면 다른 조회기를 쓴다. 둘 다 본다.
+        for period in ("", "&minutes=60"):
+            assert names("operator", f"/logs?source=audit{period}") == (1, {"kim"})
+            assert names("operator", f"/logs?source=all{period}") == (3, {"kim", None})
+            assert names("admin", f"/logs?source=audit{period}") == (2, {"kim", "lee"})
+            assert names("admin", f"/logs?source=all{period}") == (4, {"kim", "lee"})
+        assert names("operator", "/calls/inbound") == (2, {"kim", None})
+        assert names("admin", "/calls/inbound") == (2, {"kim", "lee"})
+        assert names("operator", f"/timeline/{request_id}")[0] == 3
+        assert names("admin", f"/timeline/{request_id}")[0] == 4
+
+
 async def test_ops_failure_list_and_details_are_admin_scoped(ops_db):
     from time import time
 
@@ -655,7 +695,9 @@ def test_capabilities_recheck_role_revocation_without_hiding_aggregates():
         assert data["capabilities"] == ["calls", "dagster", "failures", "live"]
         assert not {"log.tail", "action"}.intersection(data["topics"])
         assert "x.concierge.crawl_run" in data["topics"] and data["actions"] == []
-        roles.pop("admin")
+        roles["admin"] = []
+        assert client.get(path).status_code == 403
+        roles.clear()
         assert client.get(path).status_code == 403
 
 

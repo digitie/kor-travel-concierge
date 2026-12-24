@@ -19,6 +19,7 @@ import {
   sourceKindLabel,
 } from "@/lib/display-labels";
 import { formatDateTimeShort } from "@/lib/format";
+import { AdminOnly } from "@/components/AdminOnly";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -285,17 +286,19 @@ const CandidateCell = memo(function CandidateCell({
                 복구
               </Button>
             ) : (
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="destructive"
-                disabled={actionsDisabled}
-                data-row-action="true"
-                aria-label={`${candidate.ai_place_name} 후보 삭제`}
-                onClick={() => onRequestDelete(candidate)}
-              >
-                <Trash2Icon className="size-4" />
-              </Button>
+              <AdminOnly>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="destructive"
+                  disabled={actionsDisabled}
+                  data-row-action="true"
+                  aria-label={`${candidate.ai_place_name} 후보 삭제`}
+                  onClick={() => onRequestDelete(candidate)}
+                >
+                  <Trash2Icon className="size-4" />
+                </Button>
+              </AdminOnly>
             )}
           </div>
         </>

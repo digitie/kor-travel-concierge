@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import JobDetailPage from "@/app/(admin)/jobs/[jobId]/page";
 import { CollectWorkspace } from "@/components/CollectWorkspace";
 import { JobsDashboard } from "@/components/JobsDashboard";
+import { ADMIN_IDENTITY_KEY } from "@/lib/admin-identity";
 import { RUN_QUEUE_QUERY_KEY } from "@/lib/api";
 import { JOB_HISTORY_STATE_ALL, JOB_HISTORY_TYPE_ALL } from "@/lib/jobs-history";
 
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(ADMIN_IDENTITY_KEY, { actor: "admin", roles: ["viewer", "operator", "admin"] });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });

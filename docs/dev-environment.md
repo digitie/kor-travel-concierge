@@ -14,7 +14,7 @@
 ### 앱 런타임/개발 (Linux 또는 WSL2)
 - **Docker Engine / Docker Compose**: 기본 실행 경로(단일 호스트 Compose). Windows 사용자는 Docker Desktop의 WSL2 backend 또는 WSL2 내부 Docker Engine을 사용합니다.
 - **Node.js**: v20.9 이상. Next.js 16 기준 Node.js 20.9 이상이 필요합니다. ([다운로드](https://nodejs.org/))
-- **Python**: v3.12(컨테이너 밖 로컬 개발 시). Linux/WSL의 `python3 -m venv`를 사용합니다.
+- **Python**: v3.14(컨테이너 밖 로컬 개발 시). Linux/WSL의 `python3 -m venv`를 사용합니다.
 - **PostgreSQL + PostGIS**: 로컬 개발은 `python-kraddr-geo`가 쓰는 PostgreSQL/PostGIS 서버를 재사용하되 별도 DB `kor_travel_concierge`를 사용합니다.
 - **Git**: Linux/WSL 패키지 관리자로 설치해 Linux bash에서 실행합니다.
 
@@ -287,7 +287,7 @@ venv에서 백엔드를 직접 실행할 때만 `localhost:5432`로 override합�
 2. `api`, `mcp`, `scheduler`, `frontend` 이미지를 빌드합니다(`SKIP_BUILD=1`로 생략 가능).
 3. `rustfs`, `api`, `mcp`, `scheduler`, `frontend`를 단일 프로젝트(`kor-travel-concierge-verify`)로 실행합니다.
 4. `http://127.0.0.1:12101/health/live`, `http://127.0.0.1:12601/health`, `http://127.0.0.1:12605` 응답을 확인합니다(dev는 내부 주소 `127.0.0.1` + 고정 12xxx 포트: API `12601`→컨테이너 `8000`, Web `12605`→컨테이너 `3000`, 외부 RustFS 서비스 `12101`/`12105`). API health(`/health`)는 버전 프리픽스 없이 노출되며, 검증 컨텍스트는 무인증입니다.
-5. MCP `streamable-http` 포트(`12602`)가 리스닝 중인지 확인합니다. MCP endpoint는 일반 브라우저 GET이 아니라 MCP client protocol로 접근해야 합니다.
+5. MCP가 떠 있는지 `curl http://127.0.0.1:12602/health`로 확인합니다. 인증 없이 `{"status":"ok"}`만 답합니다. MCP endpoint는 일반 브라우저 GET이 아니라 MCP client protocol로 접근해야 합니다.
 6. `api` 컨테이너 안에서 `scripts/verify_rustfs.py`를 실행해 `kor-travel-concierge` 버킷 생성과 `features/healthcheck/t014-smoke.txt` 객체 업로드·조회를 확인합니다.
 7. 기본적으로 `docker compose down`으로 컨테이너를 정리합니다.
 

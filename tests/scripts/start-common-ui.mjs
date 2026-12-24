@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // 사용: node scripts/start-common-ui.mjs [port] [map-key-env]
 // - port: 기본 13119(키 없는 지도). 같은 build를 다른 port로 한 번 더 띄울 수 있다.
@@ -22,7 +22,13 @@ const hash = pbkdf2Sync(process.env.KTC_COMMON_UI_TEST_PASSWORD, salt, 310_000, 
 // 배포 이미지와 같은 파일로 띄운다(frontend/Dockerfile의 runner 단계와 같은 배치).
 // 저장소 밖에서 띄운다. 안에서 띄우면 빠진 모듈을 위쪽 node_modules에서 찾아 시험이 통과한다.
 const app = mkdtempSync(join(tmpdir(), "concierge-web-"));
-process.on("exit", () => rmSync(app, { recursive: true, force: true }));
+// 계정을 여럿 두는 비밀번호 저장소. 띄울 때마다 새로 만든다.
+const accounts = mkdtempSync(join(tmpdir(), "concierge-accounts-"));
+const { initializePasswordStore } = await import(
+  pathToFileURL(join(frontend, "node_modules/@kor-travel/ui/dist/admin-password-rotation.js")).href
+);
+initializePasswordStore(join(accounts, "password.sqlite"), "test-operator");
+process.on("exit", () => { for (const path of [app, accounts]) rmSync(path, { recursive: true, force: true }); });
 cpSync(join(frontend, ".next/standalone"), app, { recursive: true, verbatimSymlinks: true });
 cpSync(join(frontend, "public"), join(app, "public"), { recursive: true });
 cpSync(join(frontend, ".next/static"), join(app, ".next/static"), { recursive: true });
@@ -36,6 +42,7 @@ const child = spawn(process.execPath, ["server.js"], {
     KTC_ADMIN_USERNAME: "test-operator",
     KTC_ADMIN_PASSWORD_HASH: ["pbkdf2_sha256", "310000", salt.toString("base64url"), hash.toString("base64url")].join("$"),
     KTC_UI_SESSION_SECRET: randomBytes(48).toString("hex"),
+    KTC_UI_PASSWORD_DB: join(accounts, "password.sqlite"),
     KTC_UI_SESSION_STATE_DIR: sessionStateDirectory,
     KTC_VWORLD_BROWSER_KEY: mapKeyEnv ? (process.env[mapKeyEnv] ?? "") : "",
   },

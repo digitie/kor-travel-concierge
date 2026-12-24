@@ -122,3 +122,24 @@ async def test_real_mcp2_asgi_initialization_and_readonly_tool_list(monkeypatch)
         assert result["isError"] is False
         assert result["structuredContent"] == expected
         assert json.loads(result["content"][0]["text"]) == expected
+
+
+@pytest.mark.parametrize("transport", ["streamable-http", "sse"])
+async def test_health_answers_any_host_without_auth_or_details(monkeypatch, transport):
+    """Manager는 서버 주소로 부른다. `/rpc-test`와 달리 Host를 가리지 않아야 한다."""
+    import httpx2
+
+    def no_db():
+        raise AssertionError("상태 확인에서 DB session을 열면 안 된다")
+    monkeypatch.setattr(module, "get_settings", lambda: settings(transport=transport, write=True))
+    server = module.build_server(session_factory=no_db)
+    app = (server.sse_app(host="127.0.0.1") if transport == "sse"
+           else server.streamable_http_app(streamable_http_path="/rpc-test", host="127.0.0.1"))
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://server.example.test:17777",
+    ) as client:
+        response = await client.get("/health")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+        assert response.headers["cache-control"] == "no-store"
+        assert (await client.post("/health")).status_code == 405
