@@ -16,7 +16,7 @@ from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.core.request_actor import request_actor
 from ktc.core.security import require_admin_role
-from ktc.models import AuditLog, MatchStatus, YoutubeVideo
+from ktc.models import AuditLog, CrawlRun, MatchStatus, TravelPlace, YoutubeVideo
 from ktc.services import audit_service
 from main import app
 from tests.test_review_bulk import _seed_candidates
@@ -132,6 +132,54 @@ async def test_only_admin_excludes_video_and_reads_audit_logs(client, session):
     assert (first["action"], first["payload"]["actor"]) == ("video.exclude", "lee")
     # 서버 키는 지금처럼 쓴다.
     assert (await client.get(logs, headers={"X-API-Key": STATIC_KEY})).status_code == 200
+
+
+async def test_operator_body_cannot_widen_a_job(client, session):
+    """작업을 만드는 API는 본문에서 정한 항목만 작업에 넘긴다. 모르는 항목은 버린다."""
+    session.add_all([
+        YoutubeVideo(video_id="body-video", title="재전사", url="https://example.test/v", channel_id="accounts",
+                     duration_seconds=60),
+        place := TravelPlace(name="해운대", latitude=35.1587, longitude=129.1604),
+    ])
+    await session.commit()
+    extra = {"actor": "admin", "run_config": {"ops": {}}, "tags": {"x": "y"}, "job_type": "deep_research"}
+    paid = {"search_model": "gpt-6-luna", "model": "gpt-6-luna"}
+
+    async def run_payload(path: str, body: dict) -> dict:
+        response = await client.post(V1 + path, headers=_as("kim", "operator"), json={**body, **extra, **paid})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        run_id = result["job_ids"][0] if "job_ids" in result else result["job_id"]
+        payload = await session.scalar(select(CrawlRun.payload_json).where(CrawlRun.id == int(run_id)))
+        return json.loads(payload)
+
+    whisper = {"video_ids": ["body-video"], "force_whisper": True}
+    for path, body in (
+        ("/harvest", {"query": "부산"}),
+        ("/destinations/reprocess", {**whisper, "whisper_model": "small"}),
+        (f"/destinations/{place.place_id}/deep-research", {}),
+    ):
+        assert not (await run_payload(path, body)).keys() & {*extra, *paid}, path
+
+    # 전사 모델은 크기만 받는다. 저장소 이름이나 서버 경로는 받지 않는다.
+    for model in ("someone/other-model", "/tmp/model", "large-v3", ""):
+        response = await client.post(
+            f"{V1}/destinations/reprocess", headers=_as("kim", "operator"), json={**whisper, "whisper_model": model}
+        )
+        assert response.status_code == 422, model
+
+
+async def test_reviewer_is_the_signed_in_account(client, session):
+    (candidate_id,) = await _seed_candidates(session, prefix="accounts-reviewer", states=[MatchStatus.NEEDS_REVIEW])
+    response = await client.post(
+        f"{V1}/destinations/unmatched/{candidate_id}/resolve", headers=_as("kim", "operator"),
+        json={"client_operation_id": str(uuid4()), "expected_revision": 1, "action": "ignore",
+              "reviewed_by": "lee", "actor": "lee"},
+    )
+    assert response.status_code == 200, response.text
+    log = await session.scalar(select(AuditLog.payload_json).where(AuditLog.action == "candidate.resolve"))
+    assert json.loads(log)["actor"] == "kim"
+    assert "lee" not in log
 
 
 async def test_audit_logs_name_each_account(client, session):

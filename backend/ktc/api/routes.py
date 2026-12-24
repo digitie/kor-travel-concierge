@@ -267,7 +267,6 @@ class ResolveCandidateRequest(BaseModel):
     selected_hit: SelectedPlaceHitRequest | None = None
     duplicate_resolution: Literal["merge_existing", "create_new"] | None = None
     duplicate_place_id: int | None = Field(default=None, gt=0)
-    reviewed_by: str = "web"
     review_note: str | None = None
 
 
@@ -599,8 +598,9 @@ class ReprocessRequest(BaseModel):
     # auto 게이트(`TRANSCRIPT_WHISPER_ENABLED`)를 우회하고 CPU 무거운 batch 레인으로
     # enqueue하며, transcript 단계부터 다시 처리한다.
     force_whisper: bool = False
-    # whisper 모델 크기(예: "small"/"medium"). 비우면 config `WHISPER_MANUAL_MODEL_SIZE`.
-    whisper_model: str | None = None
+    # whisper 모델 크기. 비우면 config `WHISPER_MANUAL_MODEL_SIZE`. `WhisperModel`은 다른 문자열을 모델 저장소 이름이나
+    # 서버 경로로 읽으므로 크기만 받는다.
+    whisper_model: Literal["tiny", "base", "small", "medium"] | None = None
 
 
 @router.post("/destinations/reprocess")
@@ -629,10 +629,7 @@ async def reprocess_videos(
         # T-163). whisper는 transcript 단계에서만 돌므로 항상 transcript부터 재처리한다.
         lane = LANE_BATCH
         start_stage = "transcript"
-        model_size = (
-            (payload.whisper_model or "").strip()
-            or settings.WHISPER_MANUAL_MODEL_SIZE
-        )
+        model_size = payload.whisper_model or settings.WHISPER_MANUAL_MODEL_SIZE
         extra_payload = {"force_whisper": True, "whisper_model": model_size}
         # duration cap: 1건당 상한 — 유일한 per-item 상한이라 우회를 허용하면 안 된다.
         # whisper는 wall-clock 타임아웃도, to_thread 협조 취소도 없어 수 시간짜리 단일

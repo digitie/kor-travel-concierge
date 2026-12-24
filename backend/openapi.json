@@ -3979,6 +3979,12 @@
           "whisper_model": {
             "anyOf": [
               {
+                "enum": [
+                  "tiny",
+                  "base",
+                  "small",
+                  "medium"
+                ],
                 "type": "string"
               },
               {
@@ -4163,11 +4169,6 @@
               }
             ],
             "title": "Review Note"
-          },
-          "reviewed_by": {
-            "default": "web",
-            "title": "Reviewed By",
-            "type": "string"
           },
           "road_address": {
             "anyOf": [
