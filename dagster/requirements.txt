@@ -5,4 +5,4 @@ dagster-pipes==1.13.35
 dagster-shared==1.13.35
 # 현재 Dagster/Common gRPC health 교집합. 실제 health positive/negative는 native에서 유지한다.
 protobuf==7.37.1
-kor-travel-common[dagster,http,ops,pg,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@8fb7e957931e29d9c5170296eb411e240a078da8#subdirectory=packages/py/kor-travel-common
+kor-travel-common[dagster,http,ops,pg,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@2580ed42f08d5945f4e1ebc45ff9ff69bedc0b29#subdirectory=packages/py/kor-travel-common

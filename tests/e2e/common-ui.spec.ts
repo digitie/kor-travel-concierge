@@ -778,9 +778,10 @@ test("지도 키는 실행 env에서 로그인한 화면으로만 오고 로그�
   await context.close();
 });
 
-for (const width of [390, 1440]) {
-  test("인바운드 요청 JSON과 같은 요청의 타임라인 " + width, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
+for (const [width, touch] of [[390, false], [1440, false], [1440, true]] as const) {
+  test(`인바운드 요청 JSON과 같은 요청의 타임라인 ${width}${touch ? " 터치" : ""}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: touch, isMobile: touch });
+    const page = await context.newPage();
     await mockApi(page);
     const requestId = "77777777-2222-4333-8444-555555555555";
     const at = "2026-12-14T09:00:00+09:00";
@@ -820,7 +821,13 @@ for (const width of [390, 1440]) {
     const link = await expectInboundCall(page, {
       requestId, href, expected: "/api/v1/runs", forbidden: /private-(query|fragment|actor|client|body)/,
     });
+    if (touch) {
+      // 넓은 터치 화면에서도 손가락으로 누를 만큼 높다.
+      const json = page.getByRole("button", { name: `요청 ${requestId} JSON 보기`, exact: true });
+      expect((await json.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
     await expectCallTimeline(page, link, href, "Concierge inbound trace");
+    await context.close();
   });
 }
 
