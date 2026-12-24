@@ -92,6 +92,7 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 
 ## 진행 중
 
+- [ ] **터치 화면의 작업 이력 표**: 820px과 1100px 터치 화면에서 액션 칸이 조금 잘려 표를 옆으로 밀어야 한다(#376 리뷰). "시간"이나 "진행" 칸을 좁혀 1100px에서 세 단추가 모두 보이게 하고, 시험으로 확인한다.
 - [ ] **T-222 n150 live UI 러너 의존성 재사용**: 설치 키 + 트리 검사로 `npm ci`를 lockfile이 바뀐 실행에만, 설치는 nice/ionice·--prefer-offline. 남은 일: 리뷰·merge → n150 첫 실행이 stamp를 쓰고 다음 실행부터 `live_e2e_npm=reuse` 확인.
 - [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common` 핀은 main의 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)를 쓰고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
 
