@@ -299,7 +299,7 @@ test("viewport 고정은 lg 이상에만 적용하고 모바일 하단 입력은
 });
 
 const SHELL_PAGES = [
-  { path: "/", heading: "개요 - 결과" },
+  { path: "/", heading: "홈", description: "수집해 확정한 장소 목록과 지도" },
   { path: "/collect", heading: "수집 파이프라인 - 수집" },
   { path: "/jobs", heading: "수집 파이프라인 - 작업" },
   { path: "/jobs/common-ui-run", heading: "수집 파이프라인 - 작업 상세", description: "작업 ID common-ui-run" },
@@ -343,6 +343,40 @@ for (const width of [1280, 390]) {
     await page.goto("/login");
     await expect(page.locator('[data-slot="admin-shell"]')).toHaveCount(0);
     await context.close();
+  });
+}
+
+for (const width of [390, 1100, 1440]) {
+  test("로그인 화면과 메뉴가 같은 색을 쓰고 첫 메뉴는 홈이다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockApi(page);
+    const color = (target: ReturnType<Page["locator"]>) => target.evaluate(el => getComputedStyle(el).backgroundColor);
+    await page.goto("/login");
+    const submit = page.getByRole("button", { name: "로그인", exact: true });
+    await expect(submit).toHaveAttribute("data-kt-service", "concierge");
+    await expect(page.getByText("Travel Concierge", { exact: true }).filter({ visible: true })).toBeVisible();
+    const loginColor = await color(submit);
+    await expectAdminShellWidth(page, { tolerance: 1 });
+    await page.screenshot({ path: info.outputPath(`login-${width}.png`) });
+
+    await login(page, "/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("홈");
+    const description = page.locator('[data-slot="admin-shell-description"]');
+    await expect(description).toHaveText("수집해 확정한 장소 목록과 지도");
+    // 가장 좁은 화면에서도 설명이 잘리지 않는다.
+    expect(await description.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`home-${width}.png`) });
+    if (width < 1024) await page.locator('[data-slot="admin-shell-menu-button"]').click();
+    const menu = width < 1024 ? page.getByRole("dialog", { name: "주요 메뉴" }) : page.locator('[data-slot="admin-shell-rail"]');
+    const first = menu.locator('[data-slot="app-menu-link"]').first();
+    await expect(first).toHaveText("홈");
+    await expect(first).toHaveAttribute("aria-current", "page");
+    // 이름이 정해진 항목까지 모두 아이콘이 있다.
+    const links = menu.locator('[data-slot="app-menu-link"]');
+    await expect(links.locator("svg")).toHaveCount(await links.count());
+    expect(await color(menu)).toBe(loginColor);
+    await page.screenshot({ path: info.outputPath(`menu-${width}.png`) });
   });
 }
 
@@ -432,7 +466,7 @@ test("identity 응답에 roles가 없으면 셸·로그아웃은 두고 권한 �
   await context.close();
 });
 
-test("검수에서 결과로 메뉴 이동하면 장소 목록이 로딩 중에 멈추지 않는다", async ({ browser }) => {
+test("검수에서 홈으로 메뉴 이동하면 장소 목록이 로딩 중에 멈추지 않는다", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -440,7 +474,7 @@ test("검수에서 결과로 메뉴 이동하면 장소 목록이 로딩 중에 
   const calls = await mockApi(page);
   await login(page, "/review");
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/검수/);
-  await page.getByRole("navigation").getByRole("link", { name: "결과", exact: true }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "홈", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText("키 없는 지도 검증 장소 1").first()).toBeVisible();
   await expect(page.getByText("로딩 중", { exact: true })).toHaveCount(0);
@@ -722,7 +756,7 @@ function recurringCollection() {
   };
 }
 
-for (const width of [390, 1440]) {
+for (const width of [390, 1100, 1440]) {
   test("반복 수집은 수집 일정에서 보기만 한다 " + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await mockApi(page);
@@ -761,7 +795,9 @@ for (const width of [390, 1440]) {
     await expect(main.getByRole("button", { name: /바꾸기/ })).toHaveCount(0);
     await fits();
     await page.screenshot({ path: info.outputPath(`collections-list-${width}.png`), fullPage: true });
-    if (width === 1440) {
+    // 좁은 화면과 메뉴가 보이는 중간 폭에서는 표 대신 카드로 보인다.
+    await expect(main.getByRole("table").filter({ visible: true })).toHaveCount(width === 1440 ? 1 : 0);
+    if (width >= 1024) {
       await expect(page.locator('[data-slot="app-menu-link"][aria-current="page"]')).toHaveText("수집 일정");
     }
     await main.getByRole("link", { name: "반복 수집" }).filter({ visible: true }).click();

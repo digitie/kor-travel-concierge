@@ -1,7 +1,5 @@
 import { activeOpsMenuId, OPS_COLLECTIONS_LABEL, opsMenuGroups, opsNavLabel, type OpsMenuRoutes } from "@kor-travel/ui/ops";
 
-import { Activity, Bell, CalendarClock, ChartNoAxesCombined, FileText, Network, Workflow } from "lucide-react";
-
 export const routes = {
   overview: "/ops/overview",
   dagster: "/ops?view=dagster",
@@ -25,11 +23,6 @@ export function opsGroups(capabilities: readonly string[]) {
     // 앱 전용 링크 그룹(id `ops-extensions`, Common 기본 이름 "운영 도구")의 이름. 지금은 넘기는 링크가 없어
     // 그룹이 그려지지 않는다 — 수집 화면 성격에 맞춘 이름만 미리 정해 둔다(Common consumers §11).
     extensionsLabel: "수집 도구",
-    icons: {
-      overview: <ChartNoAxesCombined size={16} />, dagster: <Workflow size={16} />,
-      failures: <Bell size={16} />, schedules: <CalendarClock size={16} />,
-      resources: <Activity size={16} />, calls: <Network size={16} />, logs: <FileText size={16} />,
-    },
   });
 }
 

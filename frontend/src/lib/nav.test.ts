@@ -43,6 +43,8 @@ describe("pickActiveNavHref", () => {
 
 describe("adminRouteLayout", () => {
   it("인덱스와 상세 경로의 셸 제목을 구분한다", () => {
+    expect(adminRouteLayout("/")).toMatchObject({ title: "홈", description: "수집해 확정한 장소 목록과 지도" });
+    expect(adminRouteLayout("/jobs").description).toBeUndefined();
     expect(adminRouteLayout("/jobs").title).toBe("작업");
     expect(adminRouteLayout("/jobs/run-1").title).toBe("작업 상세");
     expect(adminRouteLayout("/review").title).toBe("검수 큐");

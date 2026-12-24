@@ -19,7 +19,7 @@ export default function PlaceDetailPage() {
           className="inline-flex items-center gap-1.5 text-sm font-bold text-text-secondary transition-colors hover:text-brand"
         >
           <ArrowLeftIcon className="size-4" />
-          결과로
+          홈으로
         </Link>
         <div className="mt-4 rounded-panel border border-border bg-card p-4">
           {Number.isFinite(id) ? (

@@ -48,7 +48,7 @@ for (const mobile of [false,true]) {
     expect((await response).status()).toBe(200);
     if (mobile) {
       await expect(page).toHaveURL(new RegExp(`/place/${item.place_id}$`)); await expect(page.locator('#main-content')).toContainText(item.name);
-      await page.getByRole('link', { name: '결과로', exact: true }).click(); await expect(list(page)).toBeVisible();
+      await page.getByRole('link', { name: '홈으로', exact: true }).click(); await expect(list(page)).toBeVisible();
     } else {
       await expect(page.getByRole('dialog', { name: '장소 상세' })).toContainText(item.name);
       await page.screenshot({ path: info.outputPath('place-detail.png') });

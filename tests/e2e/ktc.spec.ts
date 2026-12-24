@@ -20,7 +20,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     seedE2EData();
   });
 
-  test('결과 화면이 장소 목록·지도·작업 상태·내비를 렌더링한다', async ({ page }) => {
+  test('홈 화면이 장소 목록·지도·작업 상태·내비를 렌더링한다', async ({ page }) => {
     const errors = collectConsoleErrors(page);
 
     await expectSeedReady(page);
@@ -30,7 +30,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     await expect(
       page.getByRole('link', { name: 'Travel Concierge Admin UI' }),
     ).toBeVisible();
-    // 결과(/) = 확정 장소 목록 + 지도 + 헤더 작업 상태(상세는 /status로 분리, T-097+)
+    // 홈(/) = 확정 장소 목록 + 지도 + 헤더 작업 상태(상세는 /status로 분리, T-097+)
     const placesRegion = page.getByRole('region', { name: '장소 목록' });
     await expect(placesRegion).toBeVisible();
     // 장소 행 버튼(이름 포함)과 ⓘ "월정리 해변 상세" 버튼 둘 다 매칭되므로 행 버튼(first)만.
@@ -43,7 +43,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
       'fallback',
     );
     await expect(page.getByRole('link', { name: /작업 상태/ })).toBeVisible();
-    // 멀티페이지 내비(결과/수집/검수/작업) 링크를 접근성 role로 확인한다(T-192 IA 재편).
+    // 멀티페이지 내비(홈/수집/검수/작업) 링크를 접근성 role로 확인한다(T-192 IA 재편).
     const nav = page.getByRole('navigation');
     await expect(nav.getByRole('link', { name: '수집' })).toBeVisible();
     await expect(nav.getByRole('link', { name: '검수' })).toBeVisible();
@@ -641,7 +641,7 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     // 결과 화면 복귀 즉시 facet을 다시 읽는다.
     await page
       .getByRole('navigation')
-      .getByRole('link', { name: '결과', exact: true })
+      .getByRole('link', { name: '홈', exact: true })
       .click();
     await expect(page).toHaveURL(/\/$/);
     await expect

@@ -6,13 +6,12 @@ import { session, subscribeRemoteLogout } from "@/lib/ops-read";
 import { Toast } from "@kor-travel/toast";
 import { AdminIdentity, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
 import { AdminRolesNotice } from "@kor-travel/ui/admin-roles-notice";
-import { buildAdminMenu } from "@kor-travel/ui/admin-menu";
+import { ADMIN_HOME_MENU_LABEL, adminHomeItem, buildAdminMenu } from "@kor-travel/ui/admin-menu";
 import { AdminBrandLink, AdminLogoutButton, AdminShell, type AdminShellSlotState } from "@kor-travel/ui/admin-shell";
 import { AppMenu, type AppMenuGroup, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ActivityIcon, ClipboardCheckIcon, DownloadCloudIcon, ListChecksIcon,
-  MapIcon, PlugIcon, SettingsIcon, type LucideIcon,
+  ClipboardCheckIcon, DownloadCloudIcon, ListChecksIcon, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -23,6 +22,7 @@ import { JobStatusLink } from "@/components/JobStatusLink";
 import { OpsLiveIndicator } from "@/components/OpsLive";
 import { RolesPending } from "@/components/RolesPending";
 import { Button } from "@/components/ui/button";
+import { ADMIN_BRAND } from "@/lib/admin-brand";
 import { useAdminIdentity } from "@/lib/admin-identity";
 import { adminRouteLayout, pickActiveNavHref } from "@/lib/nav";
 import { currentOpsPage, opsGroups } from "@/lib/ops-menu";
@@ -36,27 +36,31 @@ type NavItem = {
 
 // 공용 관리자 메뉴 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 전용 링크(운영 도구) → 시스템, 공용 AC-1)를
 // Concierge의 실제 route에 맞춘다. 존재하지 않는 route는 추가하지 않는다.
-const HOME: NavItem = { href: "/", label: "결과", icon: MapIcon };
+// 이름이 정해진 항목(홈, 시스템, 보안·감사)의 이름과 아이콘은 공용이 채우므로 경로만 둔다.
+const HOME = "/";
 const REVIEW: NavItem = { href: "/review", label: "검수", icon: ClipboardCheckIcon };
 const PIPELINE: readonly NavItem[] = [
   { href: "/collect", label: "수집", icon: DownloadCloudIcon },
   { href: "/jobs", label: "작업", icon: ListChecksIcon },
 ];
-const AUDIT: NavItem = { href: "/settings/audit", label: "로그인·관리자 감사", icon: ActivityIcon };
-const CREDENTIALS: NavItem = { href: "/settings/credentials", label: "비밀번호·키", icon: SettingsIcon };
-const SETTINGS: NavItem = { href: "/settings", label: "설정", icon: SettingsIcon };
-const API_CHECK: NavItem = { href: "/api-test", label: "API 점검", icon: PlugIcon };
-const STATUS: NavItem = { href: "/status", label: "시스템 상태", icon: ActivityIcon };
-const HOME_AREA = "개요";
+const AUDIT = "/settings/audit";
+const CREDENTIALS = "/settings/credentials";
+const SETTINGS = "/settings";
+const API_CHECK = "/api-test";
+const STATUS = "/status";
 /** identity 응답을 기다리는 동안의 표시(역할이 아니다 — 권한 판단에는 쓰지 않는다). */
 const ROLES_PENDING = { key: "pending", label: "확인 중" } as const;
 const PIPELINE_LABEL = "수집 파이프라인";
 
 function menuItem(item: NavItem) {
   return {
-    id: item.href, href: item.href, label: item.label, exact: item.href === "/",
+    id: item.href, href: item.href, label: item.label, exact: false,
     icon: <item.icon className="size-4" />,
   };
+}
+
+function standardItem(href: string) {
+  return { id: href, href, exact: false };
 }
 
 function buildMenu(groups: ReturnType<typeof opsGroups>): AppMenuGroup[] {
@@ -68,15 +72,15 @@ function buildMenu(groups: ReturnType<typeof opsGroups>): AppMenuGroup[] {
     items: [...(pipeline?.items ?? []), ...PIPELINE.map(menuItem)],
   };
   return buildAdminMenu({
-    home: [menuItem(HOME)],
+    home: [adminHomeItem({ id: HOME, href: HOME })],
     domains: [{ id: "review", label: REVIEW.label, items: [menuItem(REVIEW)] }],
     ops: [merged, ...groups.filter(group => group !== pipeline)],
-    system: { settings: menuItem(SETTINGS), apiCheck: menuItem(API_CHECK), status: menuItem(STATUS) },
-    security: { audit: menuItem(AUDIT), credentials: menuItem(CREDENTIALS) },
+    system: { settings: standardItem(SETTINGS), apiCheck: standardItem(API_CHECK), status: standardItem(STATUS) },
+    security: { audit: standardItem(AUDIT), credentials: standardItem(CREDENTIALS) },
   });
 }
 
-const navItems = [HOME, REVIEW, ...PIPELINE, SETTINGS, API_CHECK, STATUS, AUDIT, CREDENTIALS];
+const navHrefs = [HOME, REVIEW.href, ...PIPELINE.map(item => item.href), SETTINGS, API_CHECK, STATUS, AUDIT, CREDENTIALS];
 const SIDEBAR_COLLAPSED_KEY = "kor-travel-concierge:sidebar-collapsed";
 const MAIN_CONTENT_ID = "main-content";
 
@@ -126,9 +130,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const groups = useMemo(() => opsGroups(capabilities), [capabilities]);
   const menuGroups = useMemo(() => buildMenu(groups), [groups]);
   const ops = currentOpsPage(pathname + "?" + search.toString(), groups);
-  const activeHref = pickActiveNavHref(pathname === "/ops/x/jobs" ? "/jobs" : pathname, navItems.map((item) => item.href));
+  const activeHref = pickActiveNavHref(pathname === "/ops/x/jobs" ? "/jobs" : pathname, navHrefs);
   const activeGroup = menuGroups.find((group) => group.items.some((item) => item.id === activeHref));
-  const activeArea = activeGroup?.id === "home" ? HOME_AREA : activeGroup?.label;
+  const activeArea = activeGroup?.id === "home" ? ADMIN_HOME_MENU_LABEL : activeGroup?.label;
   const route = adminRouteLayout(pathname);
 
   function finishLogout(source: "local" | "remote") {
@@ -177,11 +181,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     <AdminShell
       area={ops.group?.label ?? activeArea ?? "운영"}
       title={ops.title ?? route.title}
+      description={route.description}
       brand={({ collapsed }) => (
         <AdminBrandLink
           linkComponent={Link}
           href="/"
-          brand="Travel Concierge"
+          brand={ADMIN_BRAND.brand}
           compact="tca"
           collapsed={collapsed}
           ariaLabel="Travel Concierge Admin UI"
@@ -194,7 +199,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기", menu: "주요 메뉴" }}
       className={cn("concierge-admin-shell", route.viewportLocked && "concierge-viewport-locked")}
       railTone="brand"
-      railService="concierge"
+      railService={ADMIN_BRAND.railService}
       mainClassName={route.viewportLocked ? "flex min-h-0 flex-1 flex-col p-0" : "px-4 py-5 lg:px-6 lg:py-6"}
       menu={
         <div className="concierge-common-menu">

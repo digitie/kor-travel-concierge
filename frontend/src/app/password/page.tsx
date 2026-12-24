@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 kor-travel-concierge contributors
 import { AdminFirstPasswordPage } from "@kor-travel/ui/settings-accounts";
 
+import { ADMIN_BRAND } from "@/lib/admin-brand";
+
 /** 임시 비밀번호로 로그인한 계정이 먼저 오는 화면. 공개 경로가 아니다. */
 export default function PasswordPage() {
-  return <AdminFirstPasswordPage />;
+  return <AdminFirstPasswordPage {...ADMIN_BRAND} />;
 }
