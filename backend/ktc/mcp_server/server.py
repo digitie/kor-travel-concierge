@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
 from ktc.core.access_log import install_log_redaction
 from ktc.core.config import get_settings
 from ktc.core.database import async_session_factory, init_db
@@ -29,6 +32,12 @@ def build_server(*, session_factory: Any = async_session_factory):
         write_enabled=settings.MCP_WRITE_ENABLED,
     )
     register_mcp_tools(server, runtime)
+
+    @server.custom_route("/health", methods=["GET"])
+    async def health(_request: Request) -> JSONResponse:
+        """HTTP로 뜬 프로세스가 답하는지만 알린다. 인증을 받지 않으므로 내부 정보를 싣지 않는다."""
+        return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
+
     return server
 
 

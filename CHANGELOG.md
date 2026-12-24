@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added: 관리자 계정을 여럿 만든다. "비밀번호·키" 화면에서 계정을 더하고, 권한(관리자, 운영자)을 바꾸고, 비밀번호를 초기화하고, 사용을 중지한다. 지금 쓰는 계정과 비밀번호가 첫 관리자 계정이고 로그인도 유지된다. 작업 기록에 로그인한 계정의 이름이 남는다. DB migration은 없다.
+- Changed: 운영자는 조회, 수집, 검수, 작업 실행을 하고 계정, 설정, 키, 삭제는 관리자만 한다. `KTC_ADMIN_SESSION_ROLES`는 없앴다. 권한은 계정에서 읽는다. 관리자의 비밀번호 변경은 "설정"에서 "비밀번호·키"로 옮겼다.
+- Changed: 운영 콘솔은 `KTC_OPS_USER_ROLES`에 이름을 적지 않은 계정도 계정의 권한만큼 쓴다. 설정이 비어 있으면 지금처럼 닫혀 있다.
+- Added: MCP에 인증 없는 `GET /health`를 더했다. 프로세스가 답하는지만 알린다.
 - Changed: 공용 UI 1.10.0·Common Python 1.12.0·Dagster 1.13.35·`cryptography` 51.0.1·Node 26.15.1로 올렸다. Dagster 코드 서버는 공용 Dagster가 1.13.35 이상이어야 한다. 관리 화면에서 뒤로 가기로 열린 창을 닫을 수 있다.
 - Changed: 설정 화면의 외부 API 키를 Common 공용 저장소로 옮겼다. 표가 `provider_api_keys`로 바뀐다(migration 0041, 암호문을 그대로 옮기고 옛 행은 남긴다). 화면에 값의 출처와 저장한 때와 사람이 보이고 저장한 값을 지울 수 있다. 바꾼 값은 30초 안에 API, MCP, Dagster에 닿는다. API는 `GET·PATCH /api/v1/settings/provider-keys`이고 `POST /api/v1/settings`는 키를 받지 않는다.
 - Changed: `ktcctl rotate-provider-keys`와 `clear-provider-key`를 `ktcctl provider-keys rotate`와 `provider-keys clear <이름>`으로 바꿨다. `status`와 `rotate --check`를 더했다. 저장, 지우기, 교체는 감사 기록과 함께 저장되거나 함께 취소된다.

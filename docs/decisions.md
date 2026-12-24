@@ -2175,7 +2175,7 @@ bytecode cache를 쓰지 못해 프로세스마다 앱 소스를 다시 컴파�
 관리 세션에는 역할이 없었고 운영 콘솔만 사용자별 `KTC_OPS_USER_ROLES`를 썼다.
 
 결정:
-- 기준 역할은 Common `kortravelcommon.admin_roles`의 `viewer` ⊂ `operator` ⊂ `admin`이다. BFF 서버가
+- (`KTC_ADMIN_SESSION_ROLES`는 ADR-56이 계정의 권한으로 바꿨다.) 기준 역할은 Common `kortravelcommon.admin_roles`의 `viewer` ⊂ `operator` ⊂ `admin`이다. BFF 서버가
   `KTC_ADMIN_SESSION_ROLES`(쉼표 구분, 변수가 없으면 `admin`, 빈 값은 역할 없음)를 읽어 `X-KTC-Roles`로 넘기고
   브라우저가 보낸 같은 헤더는 버린다. API는 관리자 proxy 비밀을 통과한 요청에서만 이 헤더를 읽는다.
 - 인증이 필요한 환경(`Settings.auth_required`)에서 헤더가 없거나 비었거나 형식이 틀리면 403이다. 로컬은 헤더가 없을 때만 admin이다.
@@ -2187,3 +2187,25 @@ bytecode cache를 쓰지 못해 프로세스마다 앱 소스를 다시 컴파�
   (`run.force_terminate`)은 admin이다.
 - 화면은 `GET /api/v1/admin/me`(`{actor, roles}`)로 rail 하단 `AdminIdentity`와 설정 편집 가능 여부를 정한다.
 - 감사 기록의 비밀 가림은 Common `redact_secrets`를 쓴다. 대체 문자열은 `***`에서 `[REDACTED]`로 바뀐다.
+
+## ADR-56: 관리자 계정을 여럿 두고 권한은 계정에서 읽는다
+
+- 상태: accepted
+- 날짜: 2026-12-24
+- 결정자: human(공용 로그인의 여러 계정, Common ADR-028), Claude
+
+배경: 관리 화면의 계정이 하나라 누가 무엇을 했는지 구별할 수 없었다. Common UI 1.10.0에 여러 계정이 들어갔다.
+
+결정:
+- 계정은 관리 웹의 비밀번호 저장소(`KTC_UI_PASSWORD_DB`)에 둔다. 저장, 로그인, 계정 관리 화면은 Common 것을 그대로 쓴다.
+  첫 계정은 지금의 관리자(`KTC_ADMIN_USERNAME`)이고 비밀번호와 로그인해 둔 세션이 그대로다. DB migration은 없다.
+- 권한은 관리자(`admin`)와 운영자(`operator`) 둘이다. 할 수 있는 일은 ADR-55의 등급을 그대로 쓴다. 운영자는 조회, 수집, 검수, 작업
+  실행을 하고, 계정, 설정, 키, 삭제, 로그인 기록은 관리자만 한다.
+- BFF는 `X-KTC-Actor`에 로그인한 계정의 이름을, `X-KTC-Roles`에 그 계정의 권한을 넣는다. 요청마다 저장소에서 읽으므로 권한을
+  바꾸거나 계정을 멈추면 다음 요청부터 적용된다. ADR-55의 `KTC_ADMIN_SESSION_ROLES`는 없앤다.
+- 운영 콘솔은 `KTC_OPS_USER_ROLES`에 적지 않은 계정에 기준 역할에 맞는 역할을 준다. 운영자와 관리자는 조회, 로그, 자원, 실패 처리,
+  실행 조작을 쓰고 강제 종료는 관리자만 한다. 이름을 적은 계정은 적은 역할만 쓴다. 설정이 비면 지금처럼 아무도 쓰지 못한다.
+- 심층 조사의 모델 변경과 유료 조사는 지금처럼 첫 계정(`KTC_ADMIN_USERNAME`)만 한다.
+
+결과: 작업 기록과 로그인 기록에 사람마다 다른 이름이 남는다. 이전 이미지로 되돌리면 첫 계정만 로그인되고, 더한 계정은 저장소에
+남아 다시 올리면 쓸 수 있다. 계정 정보가 API의 DB에 없으므로 작업 기록은 이름으로만 계정을 가리킨다. 이름은 바꾸거나 다시 쓸 수 없다.

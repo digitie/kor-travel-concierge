@@ -16,8 +16,7 @@ import {
 import { isStateChangingMethod } from "@kor-travel/ui/admin-request";
 import { type NextRequest } from "next/server";
 
-import { ADMIN_ROLES_HEADER, sessionRolesHeader } from "@/lib/admin-roles";
-import { adminUsernameFromEnv, requestHasSameOrigin, requestSessionStatus } from "@/lib/auth";
+import { ADMIN_ROLES_HEADER, adminDenied, requestAdmin, requestHasSameOrigin } from "@/lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,11 +33,8 @@ const proxy = createBffHandler({
   // 운영 콘솔 Dagster 화면이 원본 UI 링크(`Link: <…>; rel="alternate"`)를 읽는다.
   responseHeaders: [...DEFAULT_BFF_RESPONSE_HEADERS, "link"],
   authorize: async (request) => {
-    const status = await requestSessionStatus(request as NextRequest);
-    if (status === "invalid") return Response.json({ error: "AUTH_REQUIRED" }, { status: 401, headers: NO_STORE });
-    if (status !== "valid") {
-      return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "1" } });
-    }
+    const admin = await requestAdmin(request as NextRequest);
+    if (admin.status !== "valid") return adminDenied(admin.status);
     // 값을 바꾸는 요청은 로그인·비밀번호 route와 같은 출처 규칙을 따른다.
     if (isStateChangingMethod(request.method) && !requestHasSameOrigin(request)) {
       return Response.json({ error: "INVALID_ORIGIN" }, { status: 403, headers: NO_STORE });
@@ -48,10 +44,10 @@ const proxy = createBffHandler({
       headers: {
         // 비어 있으면(로컬/E2E 무인증) 붙이지 않는다.
         "X-API-Key": process.env.BACKEND_API_KEY || null,
-        "X-KTC-Actor": proxySecret ? adminUsernameFromEnv() : null,
+        "X-KTC-Actor": proxySecret ? admin.actor : null,
         "X-KTC-Admin-Proxy-Secret": proxySecret || null,
-        // 세션 역할. 백엔드가 조회 viewer·운영 operator·설정과 삭제 admin으로 가른다(ADR-024).
-        [ADMIN_ROLES_HEADER]: proxySecret ? sessionRolesHeader() : null,
+        // 계정의 역할. 백엔드가 조회 viewer·운영 operator·설정과 삭제 admin으로 가른다(ADR-024).
+        [ADMIN_ROLES_HEADER]: proxySecret ? admin.roles : null,
       },
     };
   },

@@ -6,8 +6,7 @@
 - ``operator``: 수집 실행·운영 조작(수집 시작·재시도·중지, 검수 처리, Dagster 일정 조작)
 - ``admin``: 설정·provider 키·공개 API 키 쓰기와 삭제·강제 종료 같은 파괴적 작업
 
-역할은 관리 웹(Next.js BFF) 서버가 ``KTC_ADMIN_SESSION_ROLES``(쉼표 구분, 없으면 ``admin``)에서 읽어
-``X-KTC-Roles`` 헤더로 넘긴다. 이 헤더는 관리자 proxy 비밀(``X-KTC-Admin-Proxy-Secret``)을 통과한
+관리 웹(Next.js BFF) 서버가 로그인한 계정의 권한을 ``X-KTC-Roles`` 헤더로 넘긴다(ADR-56). 이 헤더는 관리자 proxy 비밀(``X-KTC-Admin-Proxy-Secret``)을 통과한
 요청에서만 읽는다. 인증이 필요한 환경(``Settings.auth_required``)에서 헤더가 없거나 비었거나 형식이
 틀리면 403이다(fail-closed). 로컬 환경에서 헤더가 없을 때만 기존 단일 관리자처럼 ``admin``이다.
 """
@@ -25,7 +24,6 @@ from kortravelcommon.admin_roles import (
     expand_roles,
     has_role,
     parse_roles_header,
-    roles_env_name,
     roles_header_name,
 )
 
@@ -33,8 +31,6 @@ from ktc.core.config import Settings
 
 AdminRole = Literal["viewer", "operator", "admin"]
 
-#: BFF 서버가 읽는 세션 역할 환경 변수(`KTC_ADMIN_SESSION_ROLES`).
-ROLES_ENV = roles_env_name("KTC_")
 #: 신뢰 프록시가 넘기는 역할 헤더(`X-KTC-Roles`, OpenAPI M8.1 형식).
 ROLES_HEADER_NAME = roles_header_name("KTC")
 _MAX_HEADER_LENGTH = 128

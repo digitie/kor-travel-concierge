@@ -4,9 +4,11 @@
 // - audience `kor-travel-concierge-ui`, payload `v` 2, 쿠키 `ktc_ui_session`. 바꾸면 모두 다시 로그인해야 한다.
 // - 서명 비밀은 `KTC_UI_SESSION_SECRET` 자체를 먼저 확인한 뒤 `${비밀}:${nonce}`를 쓴다(합친 값만 보면 미설정을
 //   잡지 못한다). nonce·폐기 표식은 파일 저장소(`auth-session-store.ts`)가 정본이다.
+// - 계정은 비밀번호 저장소(SQLite)에 여럿 둔다. 첫 계정이 `KTC_ADMIN_USERNAME`이고 비밀번호를 지금 자리에서 읽는다(ADR-56).
 // - 접속 주소는 신뢰하는 프록시의 단 수만큼 XFF 오른쪽에서 고른다.
+import { createAdminAccounts } from "@kor-travel/ui/admin-accounts";
 import type { AdminAuthOptions } from "@kor-travel/ui/admin-auth";
-import { createPasswordRotation } from "@kor-travel/ui/admin-password-rotation";
+import { createAdminLoginLimit } from "@kor-travel/ui/admin-login-limit";
 import {
   isSameOriginRequest,
   parseOriginList,
@@ -28,6 +30,8 @@ import { revokeSession, sessionIsRevoked, sessionSigningSecret } from "./auth-se
 export const SESSION_COOKIE_NAME = "ktc_ui_session";
 export const SESSION_AUDIENCE = "kor-travel-concierge-ui";
 export const SESSION_VERSION = 2;
+/** 백엔드가 관리자 proxy 비밀과 함께만 믿는 역할 헤더. 로그인한 계정의 권한을 넣는다. */
+export const ADMIN_ROLES_HEADER = "X-KTC-Roles";
 
 const ADMIN_USERNAME_ENV = "KTC_ADMIN_USERNAME";
 const ADMIN_PASSWORD_HASH_ENV = "KTC_ADMIN_PASSWORD_HASH";
@@ -44,17 +48,13 @@ export function adminUsernameFromEnv(env: Env = process.env): string {
   return (env[ADMIN_USERNAME_ENV] ?? "admin").trim() || "admin";
 }
 
-export function adminPasswordRotation(env: Env = process.env) {
-  return createPasswordRotation({
+/** 관리자 계정. 저장소 파일은 부를 때마다 열고 닫으므로 요청마다 만들어도 된다. 경로가 빈 값이면 로그인을 막는다. */
+export function adminAccounts(env: Env = process.env) {
+  return createAdminAccounts({
     path: env.KTC_UI_PASSWORD_DB,
-    actor: adminUsernameFromEnv(env),
+    username: adminUsernameFromEnv(env),
     bootstrapHash: env[ADMIN_PASSWORD_HASH_ENV]?.trim(),
   });
-}
-
-/** 비밀번호 설정이 하나라도 있는가. 저장소 경로를 적었으면 초기 해시가 없어도 된다. */
-export function adminPasswordConfigured(env: Env = process.env): boolean {
-  return Boolean(env[ADMIN_PASSWORD_HASH_ENV]?.trim()) || env.KTC_UI_PASSWORD_DB !== undefined;
 }
 
 /** 파일 폐기 표식을 공용 `SessionRevocationStore` 계약으로 감싼다. 예외는 세션 판정 `unavailable`이 된다. */
@@ -76,9 +76,9 @@ export function createConciergeSession(env: Env = process.env, now: () => number
       if (!isStrongSessionSecret(secret)) return undefined;
       return sessionSigningSecret(env);
     },
-    expectedSubject: () => adminUsernameFromEnv(env),
-    // 비밀번호를 바꾸면 그 전에 받은 다른 기기의 세션을 끝낸다.
-    validFrom: () => adminPasswordRotation(env).changedAt(),
+    // 비밀번호를 바꾸거나 계정을 멈추면 그 전에 받은 세션을 끝낸다.
+    validFrom: (username) => adminAccounts(env).session.validFrom(username),
+    passwordChangeRequired: (username) => adminAccounts(env).session.passwordChangeRequired(username),
     // 기존 동작과 같이 앞단 프록시의 X-Forwarded-Proto·Host를 믿는다(Secure 판정·Origin 재구성).
     https: { trustForwardedHeaders: true },
     revocations: fileRevocationStore(env, now),
@@ -105,6 +105,31 @@ export async function requestSessionStatus(
   return (await session.verifyRequest(request)).status;
 }
 
+export type AdminRequest =
+  | { status: "valid"; actor: string; roles: string }
+  | { status: Exclude<SessionStatus, "valid"> };
+
+/** 로그인한 계정의 이름과 `X-KTC-Roles` 값. 권한은 요청마다 저장소에서 읽는다. */
+export async function requestAdmin(request: CookieRequest, session: AdminSession = adminSession): Promise<AdminRequest> {
+  if (!session.readCookie(request)) return { status: "invalid" };
+  const verified = await session.verifyRequest(request);
+  if (verified.status !== "valid") return { status: verified.status };
+  try {
+    const account = adminAccounts().current(verified.subject);
+    return account ? { status: "valid", actor: account.username, roles: account.roles.join(",") } : { status: "invalid" };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+/** 로그인하지 않았거나 확인하지 못한 요청의 응답. BFF와 API route가 함께 쓴다. */
+export function adminDenied(status: Exclude<SessionStatus, "valid">): Response {
+  const headers = { "Cache-Control": "no-store" };
+  if (status === "invalid") return Response.json({ error: "AUTH_REQUIRED" }, { status: 401, headers });
+  if (status === "password_change") return Response.json({ error: "PASSWORD_CHANGE_REQUIRED" }, { status: 403, headers });
+  return Response.json({ error: "AUTH_UNAVAILABLE" }, { status: 503, headers: { ...headers, "Retry-After": "1" } });
+}
+
 function originOptions(env: Env = process.env) {
   // Origin이 없으면 거절한다(kor-travel-docker-manager require_frontend_origin과 같다).
   return { publicOrigins: parseOriginList(env[PUBLIC_ORIGINS_ENV]), trustForwardedHeaders: true };
@@ -124,8 +149,11 @@ export const sanitizeLocalPath = createLoginPathSanitizer({ decode: true });
 /** 로그인, 로그아웃, 비밀번호 변경 route와 화면 진입 검사(proxy)가 함께 쓴다. */
 export const adminAuth: AdminAuthOptions = {
   session: adminSession,
-  username: () => adminUsernameFromEnv(),
+  username: (attempted) => adminAccounts().login.username(attempted),
   origin: () => originOptions(),
   trustedProxyHops: () => trustedProxyHops(),
   record: recordAuthEvent,
 };
+
+/** 로그인과 계정 관리의 비밀번호 확인이 실패 횟수를 함께 센다. */
+export const loginLimit = createAdminLoginLimit({ key: SESSION_AUDIENCE, perAccount: true });

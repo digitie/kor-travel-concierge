@@ -17,6 +17,7 @@ import {
   providerKeyField,
   type AuthEventRow,
 } from "@kor-travel/ui/settings";
+import { AdminAccountsSection, type AdminRoleOption } from "@kor-travel/ui/settings-accounts";
 import { ExternalKeysScreen } from "@kor-travel/ui/public-api-keys";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -58,6 +59,12 @@ const PROVIDER_KEYS_KEY = ["provider-keys"] as const;
 const PUBLIC_KEYS_KEY = ["public-api-keys"] as const;
 const AI_SEARCH_KEY = ["ai-search-settings"] as const;
 
+// 백엔드가 나눈 권한(ADR-55)을 그대로 적는다. id는 서버의 계정 권한과 같아야 한다.
+const ACCOUNT_ROLES: readonly AdminRoleOption[] = [
+  { id: "admin", label: "관리자", description: "모든 화면. 계정, 설정, 키 변경과 삭제" },
+  { id: "operator", label: "운영자", description: "조회, 수집, 검수, 작업 실행" },
+];
+
 type SettingsView = { view?: "audit" | "credentials" };
 
 const CurrentSession = createContext<() => boolean>(() => false);
@@ -72,12 +79,16 @@ function useRequireSession() {
 export function SettingsPanel({ view }: SettingsView = {}) {
   const access = useSettingsSession();
   return (
-    <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
-      errorFallback={<Button variant="outline" onClick={access.retry}>권한 확인 다시 시도</Button>}>
-      <CurrentSession value={access.isCurrent}>
-        {access.sessionKey && <SessionSettings view={view} sessionKey={access.sessionKey} canEdit={access.isAdmin} />}
-      </CurrentSession>
-    </SettingsBoundary>
+    <div className="grid min-w-0 gap-4">
+      {/* 창에 돌아와도 열린 임시 비밀번호 창이 남도록 세션 경계 밖에 둔다. */}
+      {view === "credentials" ? <AdminAccountsSection session={access} roles={ACCOUNT_ROLES} /> : null}
+      <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
+        errorFallback={<Button variant="outline" onClick={access.retry}>권한 확인 다시 시도</Button>}>
+        <CurrentSession value={access.isCurrent}>
+          {access.sessionKey && <SessionSettings view={view} sessionKey={access.sessionKey} canEdit={access.isAdmin} />}
+        </CurrentSession>
+      </SettingsBoundary>
+    </div>
   );
 }
 
@@ -108,6 +119,8 @@ function auditSection(view: SettingsView["view"], canEdit: boolean, sessionKey: 
 function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { sessionKey: string; canEdit: boolean }) {
   // 감사 전용 URL에서는 일반 설정이나 키를 요청하지 않는다.
   const showSettings = view !== "audit";
+  // 관리자의 비밀번호는 계정 구역에 있다.
+  const ownPassword = view === "credentials" && !canEdit;
   const query = useQuery({
     queryKey: RUNTIME_SETTINGS_KEY,
     queryFn: getRuntimeSettings,
@@ -125,9 +138,9 @@ function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { session
         </SettingsBoundary>
       ),
       providers: showSettings && <ProviderKeySettings sessionKey={sessionKey} canEdit={canEdit} />,
-      credentials: showSettings && (canEdit || settings) && (
+      credentials: showSettings && (ownPassword || settings) && (
         <>
-          {canEdit ? <AdminPasswordSection sessionKey={sessionKey} /> : null}
+          {ownPassword ? <AdminPasswordSection sessionKey={sessionKey} title="내 비밀번호" /> : null}
           {settings && <PublicApiKeySettings canEdit={canEdit} />}
         </>
       ),

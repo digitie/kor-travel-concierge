@@ -12,7 +12,7 @@ from kortravelcommon.ops.dagster_actions import DAGSTER_TARGETS
 from kortravelcommon.ops.failure_actions import FAILURE_TARGETS
 
 from ktc.api import ops_access
-from ktc.core.admin_roles import ROLES_ENV, ROLES_HEADER_NAME, method_role, request_roles
+from ktc.core.admin_roles import ROLES_HEADER_NAME, method_role, request_roles
 from ktc.core.config import Settings, get_settings
 from ktc.core.database import get_repeatable_read_session, get_session
 from ktc.services import audit_service, settings_service
@@ -32,7 +32,6 @@ def _prod() -> Settings:
 
 
 def test_identifiers_follow_common_prefix():
-    assert ROLES_ENV == "KTC_ADMIN_SESSION_ROLES"
     assert ROLES_HEADER_NAME == "X-KTC-Roles"
 
 

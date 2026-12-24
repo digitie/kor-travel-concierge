@@ -1,22 +1,14 @@
-import { createAdminLoginHandler, PasswordMisconfiguredError } from "@kor-travel/ui/admin-auth";
-import { createAdminLoginLimit } from "@kor-travel/ui/admin-login-limit";
+import { createAdminLoginHandler } from "@kor-travel/ui/admin-auth";
 
-import {
-  SESSION_AUDIENCE,
-  adminAuth,
-  adminPasswordConfigured,
-  adminPasswordRotation,
-  sanitizeLocalPath,
-} from "@/lib/auth";
+import { adminAccounts, adminAuth, loginLimit, sanitizeLocalPath } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
 export const POST = createAdminLoginHandler({
   ...adminAuth,
+  multipleAccounts: true,
   sanitizeNext: sanitizeLocalPath,
-  limit: createAdminLoginLimit({ key: SESSION_AUDIENCE }),
-  verifyPassword: async (password) => {
-    if (!adminPasswordConfigured()) throw new PasswordMisconfiguredError();
-    return adminPasswordRotation().verify(password);
-  },
+  limit: loginLimit,
+  verifyPassword: (password, username) => adminAccounts().login.verifyPassword(password, username),
+  onLogin: (username) => adminAccounts().login.onLogin(username),
 });

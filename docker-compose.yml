@@ -118,6 +118,13 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:12602/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 4
+      start_period: 30s
+      start_interval: 5s
 
   dagster-code-server:
     init: true
