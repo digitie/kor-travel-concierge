@@ -11,6 +11,14 @@ it("로그·지표와 두 원천이 필요한 개요는 해당 권한을 확인�
   expect(currentOpsPage("/ops/resources", viewer).id).toBeNull();
 });
 
+it("수집 일정은 서버가 제공할 때만 스케줄 다음에 보이고 상세에서도 같은 메뉴를 가리킨다", () => {
+  const shown = opsGroups(["dagster", "collections"]);
+  expect(shown.flatMap(g => g.items.map(item => item.label))).toEqual(["Dagster 카탈로그", "스케줄·센서", "수집 일정"]);
+  for (const url of ["/ops/collections", "/ops/collections/load", "/ops/collections/recurring_sources"]) {
+    expect(currentOpsPage(url, shown)).toMatchObject({ id: "ops-collections", title: "수집 일정" });
+  }
+});
+
 it("제공하는 운영 메뉴만 공용 순서로 표시한다", () => {
   expect(groups.flatMap(g => g.items.map(item => item.label))).toEqual([
     "운영 개요", "Dagster 카탈로그", "실패 알림", "스케줄·센서", "자원·실시간 지표",

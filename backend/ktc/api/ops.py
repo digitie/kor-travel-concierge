@@ -51,10 +51,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_en
 from sqlalchemy.pool import NullPool
 
 from ktc.api.ops_access import Viewer, ops_principal, ticket_scopes
-from ktc.api.ops_actions import ACTION_TARGETS, REPOSITORY, build_actions_router
+from ktc.api.ops_actions import ACTION_TARGETS, REPOSITORY, build_actions_router, dagster_graphql
+from ktc.api.ops_collections import build_collections_router
 from ktc.api.ops_dagster import build_dagster_router
 from ktc.api.ops_reads import build_reads_router
-from ktc.api.ops_resources import build_resources_router
+from ktc.api.ops_resources import build_resource_reader, build_resources_router
 from ktc.core import ops_console
 from ktc.core.config import Settings
 
@@ -277,7 +278,7 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
             {
                 "data": build_ops_capabilities(
                     access,
-                    capabilities=("logs", "calls", "dagster", "failures", "resources", "live"),
+                    capabilities=("logs", "calls", "dagster", "collections", "failures", "resources", "live"),
                     topics=TOPICS,
                     actions=sorted(ACTION_TARGETS),
                     live_enabled=runtime.live,
@@ -289,8 +290,11 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
 
     router.include_router(build_dagster_router(runtime.settings, runtime.dagster_http))
     router.include_router(build_reads_router(runtime.engine, runtime.settings.KTC_ADMIN_PROXY_SECRET))
-    router.include_router(build_actions_router(runtime.engine, runtime.dagster_http, runtime.settings))
-    router.include_router(build_resources_router(runtime.engine, runtime.settings))
+    graphql = dagster_graphql(runtime.dagster_http, runtime.settings)
+    router.include_router(build_actions_router(runtime.engine, graphql, runtime.settings))
+    resources = build_resource_reader(runtime.engine, runtime.settings)
+    router.include_router(build_resources_router(resources))
+    router.include_router(build_collections_router(runtime.engine, graphql, resources, runtime.settings))
     if runtime.hub is not None:
         @router.get("/live/session", include_in_schema=False)
         async def live_session(access: Viewer) -> JSONResponse:

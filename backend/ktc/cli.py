@@ -72,7 +72,7 @@ def _run_mcp() -> int:
 def _run_ops_purge() -> int:
     import asyncio
 
-    from ktc.core.ops_console import RETENTION, _telemetry_engine, purge_once
+    from ktc.core.ops_console import PURGED, _telemetry_engine, purge_once
 
     async def purge() -> int:
         engine = _telemetry_engine()
@@ -81,7 +81,7 @@ def _run_ops_purge() -> int:
         finally:
             await engine.dispose()
         print(result)
-        return 0 if result.keys() == {*RETENTION, "ops_event"} else 1
+        return 0 if result.keys() == PURGED else 1
 
     return asyncio.run(purge())
 

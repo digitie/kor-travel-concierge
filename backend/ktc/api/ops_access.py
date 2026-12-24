@@ -40,7 +40,7 @@ def policy(
         not actor or actor == "*" or actor != actor.strip() or "viewer" not in roles
         or not has_role(granted, VIEWER)
     ):
-        return ActionAccess(actor, frozenset(), frozenset())
+        return ActionAccess(actor, frozenset(), frozenset(), all_actors=False)
     scopes = {"ops:read"}
     actions: set[str] = set()
     if "log_reader" in roles:
@@ -58,7 +58,10 @@ def policy(
             name for name in actions
             if DEFAULT_ACTION_TIERS.get(name, DESTRUCTIVE_ACTION_TIER) < DESTRUCTIVE_ACTION_TIER
         }
-    return ActionAccess(actor, frozenset(scopes), frozenset(actions))
+    # 관리자가 아니면 자기 동작 기록만 본다.
+    return ActionAccess(
+        actor, frozenset(scopes), frozenset(actions), all_actors=has_role(granted, ADMIN)
+    )
 
 
 def ticket_scopes(settings: Settings, subject: str) -> frozenset[str]:
@@ -90,17 +93,6 @@ Viewer = Annotated[ActionAccess, Depends(require_viewer)]
 async def require_logs(access: Viewer) -> None:
     if not can_read_audit(access.scopes):
         raise HTTPException(403, detail="운영 로그 조회 권한이 필요합니다.")
-
-
-#: `record_scope`가 관리자에게 주는 값. 계정 이름으로 쓸 수 없는 글자다.
-ALL_RECORDS = "*"
-
-
-async def record_scope(
-    request: Request, access: Viewer, settings: Annotated[Settings, Depends(get_settings)]
-) -> str:
-    """누가 한 일인지 볼 수 있는 범위. 관리자는 모든 계정, 나머지는 자기 계정이다."""
-    return ALL_RECORDS if has_role(request_roles(request, settings), ADMIN) else access.actor
 
 
 async def ops_principal(access: Viewer) -> Principal:

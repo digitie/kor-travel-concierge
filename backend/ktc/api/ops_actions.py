@@ -5,6 +5,7 @@ from secrets import token_bytes
 
 import httpx
 from fastapi import APIRouter
+from kortravelcommon.dagster_ops import GraphQL
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.action_handler import (
     ActionAccess,
@@ -52,11 +53,8 @@ def _validate(req: OpsActionRequest) -> str | None:
     return validate_dagster_action(req)
 
 
-def build_actions_router(engine: AsyncEngine, client: httpx.AsyncClient, settings: Settings) -> APIRouter:
-    secret = settings.KTC_ADMIN_PROXY_SECRET.strip()
-    key = digest(secret.encode(), b"concierge-ops-action-fingerprint", "sha256") if secret else token_bytes(32)
-    store = ActionStore(engine, ops_console.LEDGER, fingerprint_key=key)
-    dagster = controls(settings)
+def dagster_graphql(client: httpx.AsyncClient, settings: Settings) -> GraphQL:
+    """Dagster 응답 본문 전체(`data`와 `errors`)를 돌려주는 공용 함수."""
 
     async def graphql(document, variables):
         operation = document.split()[1].split("(")[0]
@@ -69,6 +67,15 @@ def build_actions_router(engine: AsyncEngine, client: httpx.AsyncClient, setting
         )
         response.raise_for_status()
         return response.json()
+
+    return graphql
+
+
+def build_actions_router(engine: AsyncEngine, graphql: GraphQL, settings: Settings) -> APIRouter:
+    secret = settings.KTC_ADMIN_PROXY_SECRET.strip()
+    key = digest(secret.encode(), b"concierge-ops-action-fingerprint", "sha256") if secret else token_bytes(32)
+    store = ActionStore(engine, ops_console.LEDGER, fingerprint_key=key)
+    dagster = controls(settings)
 
     async def execute(caller: ActionAccess, req: OpsActionRequest) -> ActionDecision:
         if req.action in FAILURE_TARGETS:

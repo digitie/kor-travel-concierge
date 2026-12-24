@@ -695,6 +695,85 @@ for (const width of [390, 1440]) {
   });
 }
 
+// 서버의 `OpsCollectionList`·`OpsCollectionDetail`과 같은 모양이다(backend/tests/test_collections.py). 값은 가짜다.
+function recurringCollection() {
+  const hour = 3_600_000;
+  const now = Date.now();
+  const view = { cron: "", text: "대상마다 다름", notes: ["6시간~7일마다"] };
+  const started = new Date(now - 2 * hour).toISOString();
+  return {
+    schedule: "recurring_sources", label: "반복 수집", kind: "place", kind_label: "장소",
+    provides: "등록한 검색어, 채널, 재생목록, 영상에서 새 영상과 그 안의 장소",
+    current: view, default: view, recommended: { ...view, reason: "대상마다 앱에서 정합니다.", decided_by_owner: false },
+    matches_recommended: true, seasonal: false, cadence: null, enabled: true, next_run_at: null, next_run_may_skip: false,
+    last_run: { run_id: "77777777-2222-4333-8444-555555555555", status: "SUCCESS", started_at: started, seconds: 960 },
+    last_load: {
+      run_id: "77777777-2222-4333-8444-555555555555", started_at: started, seconds: 960, finished: true, cpu_seconds: 310,
+      peak_rss_bytes: 734_003_200, read_bytes: 52_428_800, write_bytes: 209_715_200, db_active_seconds: 12, db_lock_seconds: 0,
+      db_read_bytes: 1_048_576, db_wal_bytes: 4_194_304, together: 2, unusual: [],
+    },
+    crowded_runs: null, crowd: null, often: null, recent_together: 2,
+    targets: {
+      count: 24, due: 2, min_interval_seconds: 21_600, max_interval_seconds: 604_800,
+      next_check_at: new Date(now + 5 * hour).toISOString(),
+    },
+    edit: { editable: [], locked_reason: "대상마다 앱에서 정하는 간격", min_interval_seconds: null, max_interval_seconds: null },
+    revision: 0, applied: true, problem: null, allowed_actions: [],
+  };
+}
+
+for (const width of [390, 1440]) {
+  test("반복 수집은 수집 일정에서 보기만 한다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockApi(page);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const meta = { request_id: "r", duration_ms: 1, generated_at: new Date().toISOString() };
+    const ops = "**/api/v1/admin/ops";
+    const item = recurringCollection();
+    await page.route(ops + "/capabilities", route => route.fulfill({
+      json: { data: { capabilities: ["dagster", "collections"], actions: [], topics: [] }, meta },
+    }));
+    await page.route(ops + "/collections", route => route.fulfill({ json: { data: { items: [item] }, meta } }));
+    await page.route(ops + "/collections/" + item.schedule, route => route.fulfill({ json: {
+      data: {
+        collection: item, calls_yesterday: null, recommended_crowded_runs: null, loads: [item.last_load], usual: [], changes: [],
+        about: {
+          source: "YouTube", source_update: "대상마다 다름", terms: "YouTube API 서비스 약관", to_confirm: ["quota"],
+          apply: { state: "url", url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com" },
+          docs: { state: "url", url: "https://developers.google.com/youtube/v3/getting-started" },
+          quota: { state: "to_confirm", daily_limit: null, daily_share: null },
+        },
+      }, meta,
+    } }));
+    const fits = async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+      // 표의 마지막 칸까지 가로로 밀지 않고 보인다.
+      const hidden = await page.locator("main [data-slot=table-container]").evaluateAll(nodes =>
+        nodes.map(node => node.scrollWidth - node.clientWidth));
+      expect(hidden.filter(gap => gap > 1)).toEqual([]);
+    };
+    await login(page, "/ops/collections");
+    const main = page.getByRole("main");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("수집 일정");
+    await expect(main.getByText("6시간~7일마다").filter({ visible: true }).first()).toBeVisible();
+    await expect(main.getByText(/24/).filter({ visible: true }).first()).toBeVisible();
+    await expect(main.getByRole("button", { name: /바꾸기/ })).toHaveCount(0);
+    await fits();
+    await page.screenshot({ path: info.outputPath(`collections-list-${width}.png`), fullPage: true });
+    if (width === 1440) {
+      await expect(page.locator('[data-slot="app-menu-link"][aria-current="page"]')).toHaveText("수집 일정");
+    }
+    await main.getByRole("link", { name: "반복 수집" }).filter({ visible: true }).click();
+    await expect(page).toHaveURL(/\/ops\/collections\/recurring_sources$/);
+    await expect(main.getByText("YouTube API 서비스 약관")).toBeVisible();
+    await expect(main.getByRole("button", { name: /바꾸기/ })).toHaveCount(0);
+    await fits();
+    await page.screenshot({ path: info.outputPath(`collections-detail-${width}.png`), fullPage: true });
+    expect(errors).toEqual([]);
+  });
+}
+
 async function openReviewSearch(page: Page) {
   await login(page, "/review");
   await page.getByRole("button", { name: "목록/관리", exact: true }).click();

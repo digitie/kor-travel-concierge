@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from ktc.models.audit_log import AuditLog
 from ktc.models.base import Base, TimestampMixin, utcnow
+from ktc.models.collection import COLLECTION_LOADS, SCHEDULE_SETTINGS
 from ktc.models.crawl_run import (
     LANE_BATCH,
     LANE_INTERACTIVE,
@@ -101,8 +102,10 @@ __all__ = [
     "LlmRateState",
     "GeocodeCache",
     "LoginEvent",
+    "COLLECTION_LOADS",
     "PUBLIC_API_KEY_TABLES",
     "PublicApiKey",
+    "SCHEDULE_SETTINGS",
     "provider_api_keys",
     "ReviewBulkAction",
     "ReviewBulkItemStatus",

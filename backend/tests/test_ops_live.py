@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
+import json
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import pytest
 import uvicorn
@@ -154,7 +157,7 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["ops_contract"] == 1
-    assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources", "live"]
+    assert data["capabilities"] == ["logs", "calls", "dagster", "collections", "failures", "resources", "live"]
     assert set(data["topics"]) == {
         "dagster.run", "dagster.step", "failure.signature", "log.tail", "x.concierge.crawl_run",
     }
@@ -165,7 +168,7 @@ def test_live_routes_absent_when_disabled():
     app, _ = _app(_settings(KT_OPS_LIVE_ALLOWED_ORIGINS=""))
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         data = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["data"]
-        assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources"] and data["topics"] == []
+        assert data["capabilities"] == ["logs", "calls", "dagster", "collections", "failures", "resources"] and data["topics"] == []
         assert client.get("/api/v1/admin/ops/live/events", headers=_admin_headers()).status_code == 404
 
 
@@ -454,6 +457,57 @@ async def test_operator_sees_only_own_actions_and_name(ops_db):
         assert names("admin", f"/timeline/{request_id}")[0] == 4
 
 
+async def test_operator_opens_and_settles_only_own_actions(ops_db):
+    """결과를 모르는 동작의 상세와 확정은 자기 것만, 관리자의 확정은 모든 계정의 것까지다. 실시간에는 동작이 없다."""
+    ids = {actor: str(uuid4()) for actor in ("kim", "lee", "park")}
+    prefix = "/api/v1/admin/ops"
+    async with ops_db.begin() as conn:
+        for actor, action_id in ids.items():
+            await conn.execute(text("""
+                INSERT INTO ops_console.ops_action
+                  (action_id, actor, action, tier, target_kind, target_id, request_fingerprint, state, result, http_status,
+                   attempt_token)
+                VALUES (CAST(:id AS uuid), :actor, 'failure.ack', 0, 'failure_signature', 'test-failure', 'hash', 'done',
+                        'unknown', 202, gen_random_uuid())
+            """), {"id": action_id, "actor": actor})
+
+    async def results() -> dict[str, str]:
+        async with ops_db.connect() as conn:
+            rows = await conn.execute(text("SELECT actor, result FROM ops_console.ops_action"))
+            return {row.actor: row.result for row in rows}
+
+    app, _ = _app(_settings(KTC_OPS_USER_ROLES={"owner": ["viewer"]}))
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        def headers(role: str) -> dict[str, str]:
+            return {**_admin_headers(), "X-KTC-Actor": "kim", "X-KTC-Roles": role}
+
+        def settle(role: str, owner: str | None):
+            body = {"resolution": "applied", "reason": "대상 상태를 직접 확인했다."}
+            if owner:
+                body["actor"] = owner
+            return client.post(f"{prefix}/actions/{ids[owner or 'kim']}/resolve", json=body, headers=headers(role))
+
+        assert client.get(f"{prefix}/actions/{ids['kim']}", headers=headers("operator")).status_code == 200
+        other = client.get(f"{prefix}/actions/{ids['lee']}", headers=headers("operator"))
+        assert other.status_code == 404 and "lee" not in other.text
+
+        denied = settle("operator", "lee")
+        assert denied.status_code == 404 and "lee" not in denied.text
+        assert await results() == {"kim": "unknown", "lee": "unknown", "park": "unknown"}
+        assert settle("operator", None).status_code == 200
+        assert settle("admin", "lee").status_code == 200
+        assert await results() == {"kim": "accepted", "lee": "accepted", "park": "unknown"}
+
+        subs = json.dumps([{"sub_id": "action", "topic": "action", "since": "0"}]).encode()
+        for role in ("operator", "admin"):
+            topics = client.get(f"{prefix}/capabilities", headers=headers(role)).json()["data"]["topics"]
+            assert "failure.signature" in topics and "action" not in topics
+            live = client.get(f"{prefix}/live/events", headers=headers(role), params={
+                "subs": base64.urlsafe_b64encode(subs).decode().rstrip("="),
+            })
+            assert live.json()["code"] == "UNKNOWN_TOPIC"
+
+
 async def test_ops_failure_list_and_details_are_admin_scoped(ops_db):
     from time import time
 
@@ -692,7 +746,7 @@ def test_capabilities_recheck_role_revocation_without_hiding_aggregates():
         assert data["actions"] and all(a.startswith("failure.") for a in data["actions"])
         roles["admin"] = ["viewer"]
         data = client.get(path).json()["data"]
-        assert data["capabilities"] == ["calls", "dagster", "failures", "live"]
+        assert data["capabilities"] == ["calls", "dagster", "collections", "failures", "live"]
         assert not {"log.tail", "action"}.intersection(data["topics"])
         assert "x.concierge.crawl_run" in data["topics"] and data["actions"] == []
         roles["admin"] = []

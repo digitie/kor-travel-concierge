@@ -72,7 +72,7 @@ def test_viewer_reads_only_aggregates_and_no_free_text(monkeypatch):
     monkeypatch.setattr(ops_reads, "rows", AsyncMock(return_value=[row]))
     with client_for({"admin": ["viewer"]}) as client:
         data = client.get(PREFIX + "/capabilities").json()["data"]
-        assert data["actions"] == [] and data["capabilities"] == ["calls", "dagster", "failures"]
+        assert data["actions"] == [] and data["capabilities"] == ["calls", "dagster", "collections", "failures"]
         for path in ("/logs", "/calls/inbound", "/calls/outbound/records", "/calls/foo",
                      "/timeline/foo", "/resources", f"/dagster/runs/{RUN}/events"):
             assert client.get(PREFIX + path).status_code == 403

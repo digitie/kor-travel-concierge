@@ -5,6 +5,7 @@ import json
 import signal
 import time
 
+from kortravelcommon.collection_sampler import mark_current_run, start_collection_sampler
 from kortravelcommon.dagster import reconciliation_sensor
 from kortravelcommon.dagster_diagnostics import RecoveryObservation
 from kortravelcommon.dagster_retry import retry_in_op
@@ -27,6 +28,7 @@ from ktc.core.config import get_settings
 from ktc.dagster import runtime as rt
 from ktc.dagster.runtime import active
 from ktc.dagster.terminal_monitor import observe_terminal_runs
+from ktc.models.collection import COLLECTION_LOADS
 from ktc.services import provider_key_service
 from ktc.services.scheduler_control import admitted
 
@@ -72,6 +74,8 @@ def _step_key(context):
 
 async def observed(context, coro):
     """op 본문을 운영 콘솔 관측 기록 안에서 돈다 — 호출·경고 로그에 `run_id`·`step_key`가 붙는다(T-221)."""
+    # 코드 서버가 이 프로세스의 부하를 재서 "수집 일정" 화면에 보인다.
+    mark_current_run(context.run_id, context.job_name)
     async with ops_console.run_telemetry(run_id=context.run_id, step_key=_step_key(context)):
         return await coro
 
@@ -540,6 +544,9 @@ def concierge_maintenance(context):
 # provider 키 암호화 key 형식을 code server 기동(정의 적재) 때 검사한다 — API(main.py)와 같이, 틀린 key는 run마다
 # 늦게 실패하지 않고 여기서 `SecretKeyInvalid`로 바로 드러난다. key가 없는 것은 허용한다(저장 키를 읽는 run만 실패).
 provider_key_service.credential_cipher()
+
+# 코드 서버에서만 뜬다. 도는 실행이 없으면 DB에 연결하지 않는다.
+start_collection_sampler(rt.sampler_engine, COLLECTION_LOADS)
 
 defs = Definitions(
     jobs=JOBS, sensors=[concierge_dispatch, concierge_recovery, concierge_maintenance]
