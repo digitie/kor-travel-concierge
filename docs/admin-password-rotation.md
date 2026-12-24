@@ -49,6 +49,9 @@ KTC_UI_PASSWORD_DB=/var/lib/kor-travel/concierge-ui/auth/password.sqlite
 더한 계정은 그동안 로그인하지 못하고 저장소에 남는다. 배포한 뒤 `GET /api/auth/accounts`의 `state`가 `ready`인지 확인한다. 다른 값이면
 경로나 권한이 빠진 것이다.
 
+여러 계정을 쓰는 버전으로 올릴 때는 API를 먼저, 웹을 나중에 바꾼다. 되돌릴 때는 웹을 먼저, API를 나중에 바꾼다. 어느 조합이든 로그인은
+되지만, 이전 API는 관리자만 할 수 있는 동작을 모두 가리지 못한다. 한 번에 바꾸는 배포에서는 되돌리기 전에 웹을 멈춘다.
+
 관리자가 모두 들어오지 못하면 서버에서 Manager의 `ui-password reset concierge`로 첫 계정을 되살린다. 다른 계정은 그대로 남는다.
 
 DB에는 해시와 감사 기록, 계정 목록이 있다. 중지 상태에서 안전하게 백업하고 장애 시 같은 경로와 권한으로 복원한다.

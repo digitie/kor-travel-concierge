@@ -1638,6 +1638,7 @@ async def test_reopen_created_place_removes_only_orphan_and_preserves_evidence_m
         session,
         candidate_id=candidate.id,
         undo_token=token,
+        can_delete_places=True,
     )
     await session.commit()
 
@@ -1799,6 +1800,7 @@ async def test_reopen_last_shared_reference_collects_candidate_created_place(
         session,
         candidate_id=second.id,
         undo_token=second_token,
+        can_delete_places=True,
     )
     await session.commit()
     assert second_reopen.deleted_place_id == place_id

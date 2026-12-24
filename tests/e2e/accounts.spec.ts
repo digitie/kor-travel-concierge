@@ -74,8 +74,17 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await second.locator("[data-slot=admin-first-password] button[type=submit]").click();
       await expect(second).toHaveURL(/\/$/);
 
+      // 관리자만 읽는 기록은 운영자 화면에서 부르지 않는다. 새로 고침 단추도 같다.
+      const adminReads: string[] = [];
+      second.on("request", request => {
+        if (/\/(audit-logs|auth-events)(\?|$)/.test(request.url())) adminReads.push(request.url());
+      });
+      await second.goto("/status");
+      await expect(second.getByRole("heading", { name: "데이터" })).toBeVisible();
+      await second.getByRole("button", { name: "새로고침" }).click();
       await second.goto("/settings/credentials");
       await expect(second.getByRole("heading", { name: "내 비밀번호" })).toBeVisible();
+      expect(adminReads).toEqual([]);
       await expect(second.locator("[data-slot=admin-accounts]")).toHaveCount(0);
       await shoot(second, "5-operator");
       await second.goto("/collect");
@@ -103,6 +112,9 @@ for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
         { id: 2, actor_type: "web", action: "run.stop", target_type: "crawl_run", target_id: "7", payload: { actor: username }, created_at: "2026-12-24T00:00:00Z" },
         { id: 1, actor_type: "scheduler", action: "run.stop", target_type: "crawl_run", target_id: "6", payload: null, created_at: "2026-12-24T00:00:00Z" },
       ] }));
+      await page.goto("/status");
+      await expect(page.getByRole("heading", { name: "보안" })).toBeVisible();
+      await expect(page.getByText(`${username} · crawl run #7`)).toBeVisible();
       await page.goto("/settings/audit");
       await expect(page.getByText(`${username} · crawl run #7`)).toBeVisible();
       await expect(page.getByText("scheduler · crawl run #6")).toBeVisible();

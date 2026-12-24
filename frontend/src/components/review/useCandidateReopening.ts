@@ -16,6 +16,7 @@ import {
   classifyReviewUndoOutcome,
   dismissReviewUndo,
   isCurrentReviewUndoAttempt,
+  REVIEW_UNDO_FORBIDDEN_MESSAGE,
   type ReviewUndoState,
 } from "@/lib/review-undo";
 import type { QueryClient } from "@tanstack/react-query";
@@ -195,7 +196,9 @@ export function useCandidateReopening({
       const errorMessage =
         classification === "retryable"
           ? "복구 결과를 확인하지 못했습니다. 같은 되돌리기 버튼으로 다시 시도해 주세요."
-          : "복구 뒤 최신 후보 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+          : classification === "forbidden"
+            ? REVIEW_UNDO_FORBIDDEN_MESSAGE
+            : "복구 뒤 최신 후보 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";
       if (!completionWasCurrent) return;
       if (command.source === "snackbar") {
         setReviewUndoError(errorMessage);
