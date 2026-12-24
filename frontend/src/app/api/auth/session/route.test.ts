@@ -30,6 +30,7 @@ it("세션을 검증하고 기존 형식의 비교값만 반환하며 같은 계
 
 it.each([
   ["invalid", "sample", 401],
+  ["password_change", "sample", 403],
   ["unavailable", "sample", 503],
   ["misconfigured", "sample", 503],
   ["valid", undefined, 401],

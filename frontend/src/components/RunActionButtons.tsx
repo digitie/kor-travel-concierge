@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import { useRunActions, type RunActionFeedback } from "./useRunActions";
 
+import { AdminOnly } from "@/components/AdminOnly";
 import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { Button } from "@/components/ui/button";
 import { type CrawlRunSummary, type RestartRunResult } from "@/lib/api";
@@ -88,13 +89,15 @@ export function RunActionButtons({
               size={size}
               isPending={isPending}
             />
-            <DeleteRunAction
-              actionTargetLabel={actionTargetLabel}
-              run={run}
-              deleteMutation={deleteMutation}
-              size={size}
-              isPending={isPending}
-            />
+            <AdminOnly>
+              <DeleteRunAction
+                actionTargetLabel={actionTargetLabel}
+                run={run}
+                deleteMutation={deleteMutation}
+                size={size}
+                isPending={isPending}
+              />
+            </AdminOnly>
           </>
         ) : null}
       </div>

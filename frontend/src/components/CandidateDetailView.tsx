@@ -18,6 +18,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AdminOnly } from "@/components/AdminOnly";
 import { DetailRow, DetailSection } from "@/components/detail";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -499,43 +500,47 @@ function CandidateLifecycleActions({
           detail={detail}
           onRestoreRequested={onRestoreRequested}
         />
-      ) : confirmDelete ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-destructive">
-            정말 삭제할까요? 삭제 후 제외·삭제 목록에서 복구할 수 있습니다.
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            disabled={deleteMutation.isPending || destructiveActionsDisabled}
-            onClick={() => deleteMutation.mutate(candidateId)}
-          >
-            {deleteMutation.isPending ? (
-              <Loader2Icon data-icon="inline-start" className="animate-spin" />
-            ) : null}
-            삭제
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setConfirmDeleteCandidateId(null)}
-          >
-            취소
-          </Button>
-        </div>
       ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={destructiveActionsDisabled || deleteMutation.isPending}
-          onClick={() => setConfirmDeleteCandidateId(candidateId)}
-        >
-          <Trash2Icon data-icon="inline-start" />
-          후보 삭제
-        </Button>
+        <AdminOnly>
+          {confirmDelete ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-destructive">
+                정말 삭제할까요? 삭제 후 제외·삭제 목록에서 복구할 수 있습니다.
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={deleteMutation.isPending || destructiveActionsDisabled}
+                onClick={() => deleteMutation.mutate(candidateId)}
+              >
+                {deleteMutation.isPending ? (
+                  <Loader2Icon data-icon="inline-start" className="animate-spin" />
+                ) : null}
+                삭제
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setConfirmDeleteCandidateId(null)}
+              >
+                취소
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={destructiveActionsDisabled || deleteMutation.isPending}
+              onClick={() => setConfirmDeleteCandidateId(candidateId)}
+            >
+              <Trash2Icon data-icon="inline-start" />
+              후보 삭제
+            </Button>
+          )}
+        </AdminOnly>
       )}
       {deleteMutation.error ? (
         <p

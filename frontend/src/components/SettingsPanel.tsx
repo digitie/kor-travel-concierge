@@ -119,8 +119,8 @@ function auditSection(view: SettingsView["view"], canEdit: boolean, sessionKey: 
 function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { sessionKey: string; canEdit: boolean }) {
   // 감사 전용 URL에서는 일반 설정이나 키를 요청하지 않는다.
   const showSettings = view !== "audit";
-  // 관리자의 비밀번호는 계정 구역에 있다.
-  const ownPassword = view === "credentials" && !canEdit;
+  // "비밀번호·키"에서 관리자의 비밀번호는 위의 계정 구역에 있다.
+  const ownPassword = view !== "credentials" || !canEdit;
   const query = useQuery({
     queryKey: RUNTIME_SETTINGS_KEY,
     queryFn: getRuntimeSettings,

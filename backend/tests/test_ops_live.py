@@ -655,7 +655,9 @@ def test_capabilities_recheck_role_revocation_without_hiding_aggregates():
         assert data["capabilities"] == ["calls", "dagster", "failures", "live"]
         assert not {"log.tail", "action"}.intersection(data["topics"])
         assert "x.concierge.crawl_run" in data["topics"] and data["actions"] == []
-        roles.pop("admin")
+        roles["admin"] = []
+        assert client.get(path).status_code == 403
+        roles.clear()
         assert client.get(path).status_code == 403
 
 

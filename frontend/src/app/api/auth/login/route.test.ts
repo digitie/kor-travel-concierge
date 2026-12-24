@@ -42,7 +42,6 @@ beforeEach(() => {
   password = randomUUID();
   events = [];
   vi.stubEnv("KTC_ADMIN_USERNAME", actor);
-  vi.stubEnv("KTC_ADMIN_SESSION_ROLES", "admin");
   vi.stubEnv("KTC_ADMIN_PASSWORD_HASH", hashed(password));
   vi.stubEnv("KTC_UI_PASSWORD_DB", undefined);
   vi.stubEnv("KTC_UI_SESSION_SECRET", randomUUID() + randomUUID());
@@ -91,8 +90,8 @@ it("다른 출처와 Origin 없는 요청, 로그인한 채 다시 로그인하�
   expect(await requestSessionStatus(request("session", undefined, { cookie: second }))).toBe("valid");
 });
 
-it("접속 주소마다 다섯 번 틀리면 잠시 막고 다른 주소는 막지 않는다", async () => {
-  for (let i = 0; i < 5; i++) await signIn(i % 2 ? actor : `someone-${i}`, "wrong-password");
+it("한 접속 주소에서 같은 아이디로 다섯 번 틀리면 잠시 막고 다른 주소는 막지 않는다", async () => {
+  for (let i = 0; i < 5; i++) await signIn(actor, "wrong-password");
   const limited = await signIn();
   expect(limited.status).toBe(429);
   expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);

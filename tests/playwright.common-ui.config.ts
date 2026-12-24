@@ -7,7 +7,7 @@ process.env.KTC_COMMON_UI_TEST_PASSWORD ??= randomBytes(24).toString("hex");
 process.env.KTC_COMMON_UI_MAP_KEY ??= `ktc-runtime-map-key-${randomBytes(12).toString("hex")}`;
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: ["common-ui.spec.ts", "mobile-ui.spec.ts"],
+  testMatch: ["accounts.spec.ts", "common-ui.spec.ts", "mobile-ui.spec.ts"],
   workers: 1,
   retries: 0,
   timeout: 45_000,

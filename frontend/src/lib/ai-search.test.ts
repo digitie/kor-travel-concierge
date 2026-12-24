@@ -60,15 +60,13 @@ it.each([
   await expect(getAiSearchSettings()).rejects.toBeInstanceOf(MalformedResponseError);
 });
 
-vi.mock("./auth", () => ({
-  requestHasSameOrigin: () => true,
-  requestSessionStatus: vi.fn(),
-  adminUsernameFromEnv: () => "fixture-owner",
+vi.mock("./auth", async (original) => ({
+  ...await original<typeof import("./auth")>(), requestHasSameOrigin: () => true, requestAdmin: vi.fn(),
 }));
 
 it.each(["GET", "PUT", "POST"] as const)("BFF %s는 세션과 서버의 소유자 정보만 사용한다", async (method) => {
-  const { requestSessionStatus } = await import("./auth");
-  const session = vi.mocked(requestSessionStatus);
+  const { requestAdmin } = await import("./auth");
+  const session = vi.mocked(requestAdmin);
   vi.stubEnv("BACKEND_ORIGIN", "http://127.0.0.1:1");
   vi.stubEnv("KTC_ADMIN_PROXY_SECRET", crypto.randomUUID());
   vi.stubEnv("BACKEND_API_KEY", "");
@@ -87,10 +85,10 @@ it.each(["GET", "PUT", "POST"] as const)("BFF %s는 세션과 서버의 소유�
       method === "PUT" ? { model: "default" } : { max_sources: 8 },
     ),
   }), { params: Promise.resolve({ path: endpoint.split("/").slice(3) }) });
-  session.mockResolvedValue("invalid");
+  session.mockResolvedValue({ status: "invalid" });
   expect((await call()).status).toBe(401);
   expect(send).not.toHaveBeenCalled();
-  session.mockResolvedValue("valid");
+  session.mockResolvedValue({ status: "valid", actor: "fixture-owner", roles: "admin" });
   expect((await call()).status).toBe(403);
   const [url, init] = send.mock.calls[0];
   expect(String(url)).toBe("http://127.0.0.1:1" + endpoint);

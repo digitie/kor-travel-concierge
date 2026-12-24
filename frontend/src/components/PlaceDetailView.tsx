@@ -14,6 +14,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import { ExternalLinkIcon, Loader2Icon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AdminOnly } from "@/components/AdminOnly";
 import { DetailSection } from "@/components/detail";
 import { Metric } from "@/components/panels";
 import { Badge } from "@/components/ui/badge";
@@ -183,11 +184,13 @@ export function PlaceDetailView({
         />
       ) : null}
 
-      <PlaceLifecycleActions
-        confirmDelete={confirmDelete}
-        deleteMutation={deleteMutation}
-        setConfirmDelete={setConfirmDelete}
-      />
+      <AdminOnly>
+        <PlaceLifecycleActions
+          confirmDelete={confirmDelete}
+          deleteMutation={deleteMutation}
+          setConfirmDelete={setConfirmDelete}
+        />
+      </AdminOnly>
     </div>
   );
 }
