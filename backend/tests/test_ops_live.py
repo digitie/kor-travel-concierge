@@ -154,7 +154,7 @@ def test_capabilities_requires_admin_proxy_and_lists_live():
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["ops_contract"] == 1
-    assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources", "live"]
+    assert data["capabilities"] == ["logs", "calls", "dagster", "collections", "failures", "resources", "live"]
     assert set(data["topics"]) == {
         "dagster.run", "dagster.step", "failure.signature", "log.tail", "x.concierge.crawl_run",
     }
@@ -165,7 +165,7 @@ def test_live_routes_absent_when_disabled():
     app, _ = _app(_settings(KT_OPS_LIVE_ALLOWED_ORIGINS=""))
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         data = client.get("/api/v1/admin/ops/capabilities", headers=_admin_headers()).json()["data"]
-        assert data["capabilities"] == ["logs", "calls", "dagster", "failures", "resources"] and data["topics"] == []
+        assert data["capabilities"] == ["logs", "calls", "dagster", "collections", "failures", "resources"] and data["topics"] == []
         assert client.get("/api/v1/admin/ops/live/events", headers=_admin_headers()).status_code == 404
 
 
@@ -692,7 +692,7 @@ def test_capabilities_recheck_role_revocation_without_hiding_aggregates():
         assert data["actions"] and all(a.startswith("failure.") for a in data["actions"])
         roles["admin"] = ["viewer"]
         data = client.get(path).json()["data"]
-        assert data["capabilities"] == ["calls", "dagster", "failures", "live"]
+        assert data["capabilities"] == ["calls", "dagster", "collections", "failures", "live"]
         assert not {"log.tail", "action"}.intersection(data["topics"])
         assert "x.concierge.crawl_run" in data["topics"] and data["actions"] == []
         roles["admin"] = []

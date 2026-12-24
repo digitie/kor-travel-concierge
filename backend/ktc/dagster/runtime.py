@@ -11,6 +11,7 @@ import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, timedelta
+from functools import cache
 
 from kortravelcommon.backoff import exponential_delay
 from kortravelcommon.dagster import PROJECT_TAG, RecoveryPolicy
@@ -23,7 +24,7 @@ from kortravelcommon.dagster_deadline import (
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.deadline import call_with_deadline
 from kortravelcommon.provider_errors import Verdict, classify, pg_verdict
-from sqlalchemy import func, select, update
+from sqlalchemy import create_engine, func, make_url, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from dagster import DagsterRunStatus, Failure, RunsFilter
@@ -163,6 +164,19 @@ def _engine(*, pool_size):
             "command_timeout": 30,
             "server_settings": _server_settings(),
         },
+    )
+
+
+@cache
+def sampler_engine():
+    """부하 측정 스레드의 동기 연결 하나. 처음 실행이 돌 때 만든다."""
+    return create_engine(
+        make_url(get_settings().DATABASE_URL).set(drivername="postgresql+psycopg2"),
+        pool_size=1,
+        max_overflow=0,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        connect_args={"connect_timeout": 5, "application_name": "concierge-collection-load"},
     )
 
 

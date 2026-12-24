@@ -89,6 +89,11 @@ def test_ops_policy_for_accounts_not_listed():
     assert "run.force_terminate" in ops_access.policy(settings, "third", ("viewer", "operator", "admin")).actions
     assert ops_access.policy(settings, "fourth", ("viewer",)).actions == frozenset()
     assert ops_access.policy(settings, "fifth", ()).scopes == frozenset()
+    # 다른 계정의 동작 기록은 관리자만 본다. 실시간 `action`에 필요한 권한은 아무에게도 주지 않는다.
+    for roles, everyone in ((("viewer", "operator", "admin"), True), (("viewer", "operator"), False), ((), False)):
+        access = ops_access.policy(settings, "second", roles)
+        assert access.audit_actor == (None if everyone else "second")
+        assert "ops:audit" not in access.scopes
     # 적은 계정은 관리자여도 적은 역할만 쓰고, 설정이 비면 아무도 쓰지 못한다.
     assert ops_access.policy(settings, "listed", ("viewer", "operator", "admin")).actions == frozenset()
     assert ops_access.policy(Settings(KTC_OPS_USER_ROLES={}), "second", ("admin",)).scopes == frozenset()

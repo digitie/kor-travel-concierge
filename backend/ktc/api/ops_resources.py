@@ -6,26 +6,32 @@ from kortravelcommon.ops.resource_router import build_resource_router
 
 from ktc.api.ops_access import ops_principal
 
+#: 이 앱의 컨테이너가 도는 서버.
+HOST = "n150"
 _CONTAINERS = (
-    ("n150", "kor-travel-concierge-api-latest"),
-    ("n150", "kor-travel-concierge-mcp-latest"),
-    ("n150", "kor-travel-concierge-ui-latest"),
-    ("n150", "kor-travel-concierge-dagster-code-server-latest"),
-    ("n150", "kor-travel-dagster-webserver"),
-    ("n150", "kor-travel-dagster-daemon"),
+    (HOST, "kor-travel-concierge-api-latest"),
+    (HOST, "kor-travel-concierge-mcp-latest"),
+    (HOST, "kor-travel-concierge-ui-latest"),
+    (HOST, "kor-travel-concierge-dagster-code-server-latest"),
+    (HOST, "kor-travel-dagster-webserver"),
+    (HOST, "kor-travel-dagster-daemon"),
 )
 
 
-def build_resources_router(engine, settings):
+def build_resource_reader(engine, settings) -> ResourceReader:
+    return ResourceReader(
+        lambda: engine,
+        prometheus_url=settings.KT_OPS_PROMETHEUS_URL,
+        dagster_url=settings.KTC_DAGSTER_URL,
+        container_targets=_CONTAINERS,
+        shared_network_targets=_CONTAINERS,
+        psi_unsupported_hosts=("odroid",),
+    )
+
+
+def build_resources_router(reader: ResourceReader):
     return build_resource_router(
-        ResourceReader(
-            lambda: engine,
-            prometheus_url=settings.KT_OPS_PROMETHEUS_URL,
-            dagster_url=settings.KTC_DAGSTER_URL,
-            container_targets=_CONTAINERS,
-            shared_network_targets=_CONTAINERS,
-            psi_unsupported_hosts=("odroid",),
-        ),
+        reader,
         authenticate=ops_principal,
         request_id=lambda _: current_request_id() or "-",
         reject_query=False,

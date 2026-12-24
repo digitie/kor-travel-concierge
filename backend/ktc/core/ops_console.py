@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import requests
+from kortravelcommon.collection_load import delete_old_loads
 from kortravelcommon.ops.calllog import (
     AsyncCallLogTransport,
     QueueCallSink,
@@ -411,6 +412,13 @@ async def _purge_done_actions(engine: AsyncEngine, keep: timedelta, batch: int) 
         return (await conn.execute(sql, {"k": keep.total_seconds(), "b": batch})).rowcount
 
 
+async def _purge_run_loads(engine: AsyncEngine, batch: int) -> int:
+    from ktc.models.collection import COLLECTION_LOADS
+
+    async with engine.begin() as conn:
+        return await conn.run_sync(lambda c: delete_old_loads(c, COLLECTION_LOADS, batch=batch))
+
+
 async def purge_once(
     engine: AsyncEngine, *, batch: int = 5000, budget_seconds: float = 30.0
 ) -> dict[str, int]:
@@ -434,6 +442,8 @@ async def purge_once(
                 purge_older_than, engine, f"{SCHEMA}.{table}", column, keep,
                 batch=batch, budget_seconds=budget_seconds,
             )))
+    # 부하 기록은 90일과 작업마다 2,000번까지 남긴다(Common 기본값). 한 번에 한 배치만 지운다.
+    jobs.append(("collection_run_load", partial(_purge_run_loads, engine, batch)))
     totals, failed = await run_purge_jobs(("ops_event", ledger), jobs)
     if failed:
         _log.warning("ops console 보존 삭제 일부 실패: %s", ",".join(failed))

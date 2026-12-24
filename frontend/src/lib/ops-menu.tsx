@@ -1,4 +1,4 @@
-import { activeOpsMenuId, opsMenuGroups, opsNavLabel, type OpsMenuRoutes } from "@kor-travel/ui/ops";
+import { activeOpsMenuId, OPS_COLLECTIONS_LABEL, opsMenuGroups, opsNavLabel, type OpsMenuRoutes } from "@kor-travel/ui/ops";
 
 import { Activity, Bell, CalendarClock, ChartNoAxesCombined, FileText, Network, Workflow } from "lucide-react";
 
@@ -12,6 +12,8 @@ export const routes = {
   logs: "/ops",
 } satisfies OpsMenuRoutes;
 
+export const collectionsHref = "/ops/collections";
+
 export function opsGroups(capabilities: readonly string[]) {
   const enabled = new Set(capabilities);
   // 개요는 실행과 실패 두 목록을 함께 읽는다. 스케줄은 Common이 dagster로 판정한다.
@@ -19,6 +21,7 @@ export function opsGroups(capabilities: readonly string[]) {
   else enabled.delete("overview");
   return opsMenuGroups({
     capabilities: [...enabled], routes,
+    collections: enabled.has("collections") ? collectionsHref : undefined,
     // 앱 전용 링크 그룹(id `ops-extensions`, Common 기본 이름 "운영 도구")의 이름. 지금은 넘기는 링크가 없어
     // 그룹이 그려지지 않는다 — 수집 화면 성격에 맞춘 이름만 미리 정해 둔다(Common consumers §11).
     extensionsLabel: "수집 도구",
@@ -36,5 +39,6 @@ export function currentOpsPage(location: string, groups: ReturnType<typeof opsGr
     calls: ["/ops?view=call"], logs: ["/ops?view=timeline"],
   });
   const view = (Object.keys(routes) as (keyof typeof routes)[]).find(key => id === "ops-" + key);
-  return { id, title: view && opsNavLabel(view), group: groups.find(g => g.items.some(item => item.id === id)) };
+  const title = id === "ops-collections" ? OPS_COLLECTIONS_LABEL : view && opsNavLabel(view);
+  return { id, title, group: groups.find(g => g.items.some(item => item.id === id)) };
 }

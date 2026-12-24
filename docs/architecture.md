@@ -618,6 +618,14 @@ claim은 `runtime.claim`이 `scheduler_control` admission 아래 lane·retry·at
 - `public_api_keys_counters`: 키마다 한 행. 마지막 사용 시각과 지금 분·날의 호출 수
 - `public_api_keys_usage`: 키·날짜·API마다 호출 수와 한도에 걸린 수
 
+### 6.9.3 `dagster_schedule_settings`, `collection_run_load`, `collection_run_load_watch`
+
+운영 콘솔 "수집 일정"의 표다. 모양은 Common `schedule_settings`와 `collection_load`를 따른다.
+
+- `dagster_schedule_settings`: 화면에서 바꿀 수 있는 일정이 없어 비어 있다.
+- `collection_run_load`: Dagster 코드 서버가 실행마다 쓴 CPU, 메모리, 디스크, DB 양을 적는다. 90일 뒤 지운다.
+- `collection_run_load_watch`: 실시간 화면을 보는 중인지 적는 한 행. 보는 동안만 촘촘하게 잰다.
+
 ### 6.10 `audit_logs`
 
 - `id` (Integer, PK)

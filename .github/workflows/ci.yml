@@ -35,7 +35,7 @@ jobs:
 
   policy:
     # 의존성 버전, 문서, 작업 일지, 할 일, migration, 경보 규칙, 설치 계약. 설정은 kor-travel-common.policy.toml.
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@2f38430c0589c6b129690293b6e28e2030f37a3e
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@92194cff281b0cacd29203839490379c54f3a36b
 
   backend:
     # 이미지(Dockerfile.python)와 같은 requirements·constraints로 설치하고 실제 PostGIS에서 돈다.
@@ -94,6 +94,8 @@ jobs:
           python -m pip check
       - name: Check OpenAPI snapshot
         run: python backend/scripts/export_openapi.py --check
+      - name: Check collection catalog
+        run: python -m kortravelcommon.collection_spec ktc.services.collection_catalog:CATALOG
       - name: pytest
         working-directory: backend
         # 느린 시험 상위 목록을 남겨 다음 최적화(샤딩·고정 비용)의 근거로 쓴다.
@@ -152,7 +154,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@2f38430c0589c6b129690293b6e28e2030f37a3e
+      - uses: digitie/kor-travel-common/.github/actions/gate@92194cff281b0cacd29203839490379c54f3a36b
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |

@@ -23,7 +23,7 @@ def test_system_position_precedes_both_log_queries(monkeypatch, minutes):
             yield self
 
         async def execute(self, statement, params):
-            assert params == {"records": "*"}
+            assert params == {"audit_actor": None}
 
         @asynccontextmanager
         async def stream(self, statement, params):
