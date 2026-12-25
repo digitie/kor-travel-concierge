@@ -105,6 +105,8 @@ export function useReviewCandidatePicker({
           updatePendingCandidateAdvance(null);
           clearCandidateParam(true);
           initialSelectionDoneRef.current = true;
+          // 직접 후보를 옮기면 앞 후보에서 멈춘 이유를 지운다. 처리 뒤 자동으로 넘어갈 때는 남긴다.
+          ui.actions.setCandidateActionError(null);
         }
         const nextQuery = buildHintedQuery(candidate);
         selectedCandidateIdRef.current = candidate.id;

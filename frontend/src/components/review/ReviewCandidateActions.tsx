@@ -22,6 +22,19 @@ import {
   SquareIcon,
 } from "lucide-react";
 
+/** 처리 모드에는 후보 목록이 없어, 목록이 알리던 멈춘 이유를 편집 영역에 보인다. */
+export function ReviewStopReason({ show, reason }: { show: boolean; reason: string | null }) {
+  if (!show || !reason) return null;
+  return (
+    <p
+      className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
+      role="alert"
+    >
+      <ErrorText>{reason}</ErrorText>
+    </p>
+  );
+}
+
 function RemovedCandidateRecoveryPanel({
   candidate,
   authoritativeCandidate,
@@ -114,6 +127,7 @@ function ReviewCandidateConfirmation({
   resolveSelected,
   setNearbyConflict,
   submitResolveCommand,
+  candidateActionError,
 }: ReturnType<typeof reviewCandidateConfirmationProps>) {
   if (!selected) return null;
   return (
@@ -134,13 +148,16 @@ function ReviewCandidateConfirmation({
           : null
       }
       announceResolutionError={isTriage}
+      // 후보 목록이 없는 처리 모드에서는 목록에 뜨던 멈춘 이유를 누른 단추 아래에 보인다.
       resolutionError={
-        resolveMutation.error &&
-        resolveMutation.variables?.candidateId === selected.id &&
-        resolveMutation.variables.queueScope === queueScope &&
-        parseNearbyPlaceConflict(resolveMutation.error) == null
-          ? resolveMutation.error.message
-          : null
+        isTriage && candidateActionError
+          ? candidateActionError
+          : resolveMutation.error &&
+              resolveMutation.variables?.candidateId === selected.id &&
+              resolveMutation.variables.queueScope === queueScope &&
+              parseNearbyPlaceConflict(resolveMutation.error) == null
+            ? resolveMutation.error.message
+            : null
       }
       nearbyConflict={
         nearbyConflict
@@ -258,47 +275,58 @@ export function ReviewCandidateActions(
     requestOpinion,
     applyGemini,
     selectHit,
+    isTriage,
+    candidateActionError,
   } = model;
 
   if (!selected) return null;
 
+  // 저장 폼이 없는 상태에서도 처리 모드가 멈춘 이유를 알린다.
+  const stopReason = <ReviewStopReason show={isTriage} reason={candidateActionError} />;
+
   if (selected.review_state !== "needs_review") {
     return (
-      <RemovedCandidateRecoveryPanel
-        candidate={selected}
-        authoritativeCandidate={authoritativeRecoveryCandidate}
-        verificationPending={recoveryDetailQuery.isFetching}
-        verificationError={
-          recoveryDetailQuery.isError || recoveryDetailQuery.isRefetchError
-            ? (recoveryDetailQuery.error?.message ??
-              "최신 후보 상세를 확인하지 못했습니다.")
-            : recoveryDetailQuery.data != null &&
-                authoritativeRecoveryCandidate == null
-              ? "후보 상태가 바뀌었거나 복구 정보가 최신 상세와 일치하지 않습니다."
-              : null
-        }
-        pending={reopenMutation.isPending}
-        onRestore={restoreCandidateFromRemovedList}
-        onVerify={() => void recoveryDetailQuery.refetch()}
-      />
+      <>
+        {stopReason}
+        <RemovedCandidateRecoveryPanel
+          candidate={selected}
+          authoritativeCandidate={authoritativeRecoveryCandidate}
+          verificationPending={recoveryDetailQuery.isFetching}
+          verificationError={
+            recoveryDetailQuery.isError || recoveryDetailQuery.isRefetchError
+              ? (recoveryDetailQuery.error?.message ??
+                "최신 후보 상세를 확인하지 못했습니다.")
+              : recoveryDetailQuery.data != null &&
+                  authoritativeRecoveryCandidate == null
+                ? "후보 상태가 바뀌었거나 복구 정보가 최신 상세와 일치하지 않습니다."
+                : null
+          }
+          pending={reopenMutation.isPending}
+          onRestore={restoreCandidateFromRemovedList}
+          onVerify={() => void recoveryDetailQuery.refetch()}
+        />
+      </>
     );
   }
   if (!selectedActionable) {
     return (
-      <div className="flex flex-col items-start gap-2 rounded-control border border-warning bg-warning-tint p-4 text-sm">
-        <p role="status">
-          최신 후보 상태를 확인하지 못해 외부 검색과 검수 액션을 잠시
-          중지했습니다.
-        </p>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() => void retryCandidateLoad()}
-        >
-          최신 상태 다시 확인
-        </Button>
-      </div>
+      <>
+        {stopReason}
+        <div className="flex flex-col items-start gap-2 rounded-control border border-warning bg-warning-tint p-4 text-sm">
+          <p role="status">
+            최신 후보 상태를 확인하지 못해 외부 검색과 검수 액션을 잠시
+            중지했습니다.
+          </p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void retryCandidateLoad()}
+          >
+            최신 상태 다시 확인
+          </Button>
+        </div>
+      </>
     );
   }
   return (

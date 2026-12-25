@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { candidateReviewStateLabel } from "@/lib/display-labels";
 import { DEFAULT_REVIEW_LIST_STATE } from "@/lib/review-list-state";
 
-import { ReviewCandidateActions } from "./ReviewCandidateActions";
+import { ReviewCandidateActions, ReviewStopReason } from "./ReviewCandidateActions";
 import { ReviewCandidateSummary } from "./ReviewCandidateSummary";
 
 export function ReviewCandidateEditor(
@@ -69,6 +69,8 @@ function ReviewEmptySelection({
   deepLinkedCandidateId,
   restartCandidateSnapshot,
   retryCandidateAdvance,
+  isTriage,
+  candidateActionError,
 }: ReturnType<typeof reviewEmptySelectionProps>) {
   const { role, message } = reviewEmptySelectionStatus({
     candidateAdvancePending,
@@ -81,6 +83,7 @@ function ReviewEmptySelection({
 
   return (
     <div className="flex flex-col gap-2 text-sm text-muted-foreground">
+      <ReviewStopReason show={isTriage} reason={candidateActionError} />
       <p role={role} aria-live={candidateInitialLoading ? "polite" : undefined}>
         <ErrorText>{message}</ErrorText>
       </p>

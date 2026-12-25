@@ -157,6 +157,7 @@ export function reviewQueueSidebarProps(
 
 const reviewCandidateEditorKeys = [
   "isTriage",
+  "candidateActionError",
   "selected",
   "deepLinkedCandidateId",
   "deepLinkDetailQuery",
@@ -450,6 +451,7 @@ export function reviewCandidateSummaryProps(
 
 const reviewCandidateActionsKeys = [
   "isTriage",
+  "candidateActionError",
   "selected",
   "authoritativeRecoveryCandidate",
   "recoveryDetailQuery",
@@ -505,6 +507,8 @@ export function reviewCandidateActionsProps(
 }
 
 const reviewEmptySelectionKeys = [
+  "isTriage",
+  "candidateActionError",
   "candidateAdvancePending",
   "candidateInitialLoading",
   "candidateLoadError",
@@ -577,6 +581,7 @@ export function reviewPlaceSearchProps(
 
 const reviewCandidateConfirmationKeys = [
   "isTriage",
+  "candidateActionError",
   "form",
   "activeSelectedHit",
   "categoriesQuery",

@@ -242,7 +242,7 @@ export function useCandidateDeleteWorkflow({
         const details = result.failures
           .map(
             ({ id, reason }) =>
-              `#${id}: ${reason instanceof Error ? reason.message : "삭제 결과 불명"}`,
+              `${targets.find((candidate) => candidate.id === id)?.ai_place_name ?? `#${id}`}: ${reason instanceof Error ? reason.message : "삭제 결과 불명"}`,
           )
           .join(", ");
         setCandidateActionError(
@@ -409,7 +409,9 @@ export function useCandidateDeleteWorkflow({
     onError: async (error, targets, context) => {
       const candidateIds = targets.map((candidate) => candidate.id);
       setCandidateActionError(
-        `후보 삭제 결과를 확인하지 못했습니다: ${error.message}`,
+        targets.length === 1
+          ? `${targets[0].ai_place_name} 후보의 삭제 결과를 확인하지 못했습니다: ${error.message}`
+          : `후보 ${targets.length}개의 삭제 결과를 확인하지 못했습니다: ${error.message}`,
       );
       const activeCandidatesKey = candidatesKeyRef.current;
       const activeQueueScope = queueScopeRef.current;

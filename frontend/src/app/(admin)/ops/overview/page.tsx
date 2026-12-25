@@ -3,10 +3,12 @@
 import {
   OPS_STATUS_TABLE, OpsDashboard, type OpsFailureSignature, type OpsRunListItem,
 } from "@kor-travel/ui/ops";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useQuery } from "@tanstack/react-query";
 
 import { OpsAccess, useOpsAccess } from "@/components/OpsAccess";
 import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import { routes } from "@/lib/ops-menu";
 import { readOps, session } from "@/lib/ops-read";
 
@@ -35,7 +37,7 @@ function Overview() {
   const active = runs.isSuccess ? runs.data : undefined;
   const inbox = failures.isSuccess ? failures.data : undefined;
   const meta = active?.meta ?? inbox?.meta;
-  if (!meta) return <p role="alert">실행과 실패 알림을 조회하지 못했습니다. 30초마다 다시 확인합니다.</p>;
+  if (!meta) return <p role="alert"><ErrorText>{withErrorRequestId("실행과 실패 알림을 조회하지 못했습니다. 30초마다 다시 확인합니다.", runs.error, failures.error)}</ErrorText></p>;
   const partial = Boolean(active?.meta.page?.next_cursor);
   const items = active?.data.items;
   // 자원 API의 대기열은 인스턴스 전체 값이다. 이 앱의 실행 목록만 센다.
@@ -49,8 +51,8 @@ function Overview() {
   const store = inbox?.meta.sources ?? [];
   const runSources = dagster.map(s => s.name);
   return <div className="min-w-0 space-y-3" data-testid="concierge-overview">
-    {!active && <p role="alert">실행 목록을 조회하지 못했습니다.</p>}
-    {!inbox && <p role="alert">실패 알림을 조회하지 못했습니다.</p>}
+    {!active && <p role="alert"><ErrorText>{withErrorRequestId("실행 목록을 조회하지 못했습니다.", runs.error)}</ErrorText></p>}
+    {!inbox && <p role="alert"><ErrorText>{withErrorRequestId("실패 알림을 조회하지 못했습니다.", failures.error)}</ErrorText></p>}
     <OpsDashboard
       meta={{ ...meta, sources: [...dagster, ...store] }}
       sources={{ running: runSources, queued: runSources, runs: runSources, failures: store.map(s => s.name) }}
