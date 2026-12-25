@@ -196,7 +196,8 @@ export function ConfirmForm({
           </Button>
         </div>
         {resolutionError ? (
-          <p role="alert" className="text-xs text-destructive"><ErrorText>{resolutionError}</ErrorText></p>
+          // 같은 내용을 후보 목록의 알림이 읽어 준다. 여기에도 alert를 두면 두 번 읽힌다.
+          <p className="text-xs text-destructive"><ErrorText>{resolutionError}</ErrorText></p>
         ) : null}
       </div>
 

@@ -1,4 +1,5 @@
 import { createOpsLiveReaders, createOpsSessionEvents, opsCapabilitiesKey, type OpsCapabilities, type OpsGet, type OpsEnvelope } from "@kor-travel/ui/ops";
+import { readRequestId, withRequestId } from "@kor-travel/ui/request-id";
 
 export async function readOps<T>(path: string, signal: AbortSignal): Promise<OpsEnvelope<T>> {
   const response = await fetch("/api/v1/admin/ops" + path, { cache: "no-store", signal });
@@ -65,7 +66,7 @@ export function subscribeRemoteLogout(listener: () => void) {
 }
 
 export function responseError(response: Response) {
-  return Object.assign(new Error("운영 정보를 읽지 못했습니다 (HTTP " + response.status + ")"), { status: response.status });
+  return Object.assign(new Error(withRequestId("운영 정보를 읽지 못했습니다 (HTTP " + response.status + ")", readRequestId(null, response.headers))), { status: response.status });
 }
 
 export const getOps: OpsGet = <T>(path: string, params?: Parameters<OpsGet>[1], signal?: AbortSignal) => {

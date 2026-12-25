@@ -43,6 +43,8 @@ config = "alembic-lint.toml"
 [[deployed]]
 versions = "backend/alembic/versions"
 list = "backend/alembic/deployed.sha256"
+# 배포한 뒤 목록에 적는 것을 잊으면 여기서 걸린다.
+max-pending = 3
 
 [fragments]
 config = "docs/fragments.toml"

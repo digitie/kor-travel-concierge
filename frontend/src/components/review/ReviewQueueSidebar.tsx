@@ -1,6 +1,7 @@
 "use client";
 
 import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import {
   reviewQueueNewItemsProps,
   reviewQueueRefreshErrorProps,
@@ -124,7 +125,7 @@ export function ReviewQueueSidebar(
           >
             <RefreshCwIcon
               className={
-                candidatesQuery.isFetching ? "animate-spin" : undefined
+                candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage ? "animate-spin" : undefined
               }
             />
           </Button>
@@ -160,8 +161,7 @@ export function ReviewQueueSidebar(
           ) : null}
           {facetsQuery.isError ? (
             <p role="alert" className="px-1 text-xs text-destructive">
-              그룹 기준을 불러오지 못했습니다. 새로고침 버튼으로 다시 시도해
-              주세요.
+              <ErrorText>{withErrorRequestId("그룹 기준을 불러오지 못했습니다. 새로고침 버튼으로 다시 시도해 주세요.", facetsQuery.error)}</ErrorText>
             </p>
           ) : null}
           <ReviewQueueNewItems {...reviewQueueNewItemsProps(model)} />
@@ -318,7 +318,7 @@ function ReviewQueueNewItems({
     return (
       <div className="flex items-center justify-between gap-2 rounded-control border border-destructive px-2 py-1.5 text-xs text-destructive">
         <span role="alert">
-          새 후보 확인에 실패해 이전 확인값은 표시하지 않습니다.
+          <ErrorText>{withErrorRequestId("새 후보 확인에 실패해 이전 확인값은 표시하지 않습니다.", newCandidatesQuery.error)}</ErrorText>
         </span>
         <Button
           type="button"

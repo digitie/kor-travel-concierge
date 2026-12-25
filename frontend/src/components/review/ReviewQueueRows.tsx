@@ -152,9 +152,7 @@ function ReviewEmptyQueue({
     return (
       <div className="flex flex-col gap-2 rounded-lg border p-3 text-xs text-muted-foreground">
         <p role="status">
-          {candidateAdvanceError
-            ? candidateAdvanceError
-            : "다음 검수 후보를 불러오는 중…"}
+          <ErrorText>{candidateAdvanceError || "다음 검수 후보를 불러오는 중…"}</ErrorText>
         </p>
         {candidateAdvanceError ? (
           <Button

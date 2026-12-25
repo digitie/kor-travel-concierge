@@ -123,8 +123,8 @@ export function PlaceDetailView({
   }
   if (!detail) {
     return (
-      <p className="p-2 text-sm text-destructive">
-        {detailQuery.error?.message ?? "불러오지 못했습니다."}
+      <p role="alert" className="p-2 text-sm text-destructive">
+        <ErrorText>{detailQuery.error?.message ?? "불러오지 못했습니다."}</ErrorText>
       </p>
     );
   }

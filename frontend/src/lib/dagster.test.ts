@@ -17,6 +17,13 @@ describe("Dagster 공용 조회", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
     await expect(read()).rejects.toBeInstanceOf(DagsterAccessError);
   });
+  it.each([
+    Response.json({ detail: "x", request_id: "req-body" }, { status: 503, headers: { "X-Request-ID": "req-header" } }),
+    new Response("<html>", { status: 502, headers: { "X-Request-ID": "req-body" } }),
+  ])("실패한 요청의 번호를 문구 끝에 붙인다", async response => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    await expect(read()).rejects.toThrow("Dagster 조회 실패 (요청 번호 req-body)");
+  });
   it.each([undefined, null, {}, [null], [{ run_id: "1" }]])("손상된 응답을 거절한다 %s", async items => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ data: { items }, meta })));
     await expect(read()).rejects.toThrow();

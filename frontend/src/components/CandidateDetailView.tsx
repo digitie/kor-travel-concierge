@@ -1,6 +1,7 @@
 "use client";
 
 import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import type {
   CandidateDetail,
   CandidateTranscript,
@@ -229,7 +230,7 @@ export function CandidateDetailView({
       {detailQuery.data != null && detailQuery.isError ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive">
           <span role="alert">
-            최신 후보 상세를 다시 확인하지 못해 이전 정보를 표시합니다.
+            <ErrorText>{withErrorRequestId("최신 후보 상세를 다시 확인하지 못해 이전 정보를 표시합니다.", detailQuery.error)}</ErrorText>
           </span>
           <Button
             type="button"

@@ -21,7 +21,7 @@
   --ktc-text-disabled: #a8b0aa;
   --ktc-icon-default: #69776e;
   --ktc-line: #d5ddd3;
-  --ktc-control-line: #aab5ad;
+  --ktc-control-line: var(--kt-control-line);
   --ktc-focus: #6d28d9;
   --ktc-overlay: rgb(29 40 35 / 0.5);
   --ktc-info: #276ec5;
@@ -69,7 +69,7 @@
   --ktc-text-disabled: #6f7d74;
   --ktc-icon-default: #abb8b0;
   --ktc-line: #36443a;
-  --ktc-control-line: #66756a;
+  --ktc-control-line: var(--kt-control-line);
   --ktc-focus: #c4b5fd;
   --ktc-overlay: rgb(5 8 6 / 0.68);
   --ktc-info: #84b8ff;

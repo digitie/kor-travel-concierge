@@ -72,7 +72,8 @@ export function DataLoadError({
       className="flex flex-col gap-2 rounded-control border border-destructive bg-destructive-tint p-3 text-sm text-destructive"
     >
       <p className="font-semibold">{fallback}</p>
-      <div className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">
+      {/* 복사 단추의 누르는 자리가 아래로 넘쳐도 스크롤 막대가 생기지 않게 그만큼 비운다. */}
+      <div className="max-h-40 overflow-auto pb-2 text-xs whitespace-pre-wrap pointer-coarse:pb-2.5">
         <ErrorText>{queryErrorMessage(error, fallback)}</ErrorText>
       </div>
       {onRetry ? (

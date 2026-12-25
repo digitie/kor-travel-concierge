@@ -196,7 +196,7 @@ function TriageProgressPanel({
           }}
         >
           <RefreshCwIcon
-            className={candidatesQuery.isFetching ? "animate-spin" : undefined}
+            className={candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage ? "animate-spin" : undefined}
           />
         </Button>
       </div>

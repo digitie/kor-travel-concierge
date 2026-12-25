@@ -53,6 +53,22 @@ test("장소 삭제가 실패하면 요청 번호를 보이고 초점은 누른 
   await expect(page).toHaveTitle("수집 파이프라인 - 작업");
 });
 
+test("읽지 못한 오류는 요청 번호를 나눠 보이고 상자에 스크롤이 생기지 않는다", async ({ page }) => {
+  await mockApi(page);
+  await page.route(/\/v1\/destinations\/11\/detail$/, route => route.fulfill({ status: 503, headers: { "X-Request-ID": "req-place-1" }, json: { detail: "장소를 읽지 못했습니다." } }));
+  await page.route(/\/v1\/runs\/missing-run(\?.*)?$/, route => route.fulfill({ status: 503, headers: { "X-Request-ID": "req-run-1" }, json: { detail: "작업을 읽지 못했습니다." } }));
+  await login(page, "/place/11");
+  await expect(page.getByRole("alert").getByText("req-place-1", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await page.goto("/jobs/missing-run");
+  const id = page.getByRole("alert").getByText("req-run-1", { exact: true }).first();
+  await expect(id).toBeVisible({ timeout: 20_000 });
+  const extra = await id.evaluate(node => {
+    const box = node.closest(".overflow-auto")!;
+    return box.scrollHeight - box.clientHeight;
+  });
+  expect(extra).toBe(0);
+});
+
 test("작업 공통 표는 셀·자막 확장·확인 취소 포커스·재실행을 보존한다", async ({ page }) => {
   const calls = await mockApi(page);
   const errors: string[] = [];

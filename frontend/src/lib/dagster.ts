@@ -1,4 +1,5 @@
 import type { OpsEnvelope } from "@kor-travel/ui/ops";
+import { readRequestId, withRequestId } from "@kor-travel/ui/request-id";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -38,7 +39,10 @@ export async function readDagster<T>(path: string, shape: z.ZodType, signal: Abo
   if ([401, 403, 404].includes(response.status)) {
     throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
   }
-  if (!response.ok) throw new Error("Dagster 조회 실패");
+  if (!response.ok) {
+    const failure: unknown = await response.json().catch(() => null);
+    throw new Error(withRequestId("Dagster 조회 실패", readRequestId(failure, response.headers)));
+  }
   const body: OpsEnvelope<T> = await response.json();
   // 공용 계약에 선택 필드가 추가되어도 보존하고 화면에 필요한 구조는 교체 전에 검사한다.
   z.object({ data: shape, meta: z.object({ request_id: id, duration_ms: z.number() }) }).parse(body);

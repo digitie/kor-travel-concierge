@@ -126,7 +126,7 @@ function RunActionStatus({
       {error && showFeedback ? (
         <p
           role="alert"
-          className="max-w-64 text-right text-2xs text-destructive"
+          className="max-w-64 text-right text-2xs text-destructive [&_[data-slot=request-id-note]]:justify-end"
         >
           <ErrorText>{error.message}</ErrorText>
         </p>

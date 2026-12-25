@@ -137,6 +137,16 @@ describe("공용 Dagster 화면", () => {
     expect(buttons()).toContain("센서 끄기");
   });
 
+  it.each([["", "/catalog", false], [id, id, false], ["", "/schedules", true]] as const)("읽지 못하면 요청 번호와 복사 단추를 보인다 %s%s", async (runId, failing, schedulesOnly) => {
+    vi.mocked(fetch).mockImplementation(async path => String(path).endsWith(failing)
+      ? Response.json({ detail: "x" }, { status: 503, headers: { "X-Request-ID": "req-dagster-1" } })
+      : response(String(path)));
+    await render(runId, schedulesOnly);
+    const alert = [...host.querySelectorAll('[role="alert"]')].find(node => node.textContent!.includes("Dagster 상태를 확인하지 못했습니다."))!;
+    expect(alert.querySelector("code")?.textContent).toBe("req-dagster-1");
+    expect(alert.querySelector('button[aria-label="요청 번호 복사"]')).not.toBeNull();
+    expect(alert.textContent).not.toContain("(요청 번호");
+  });
   it.each([401, 403, 404, 503])("상세 연결과 재조회 후 노출 범위를 지킨다 %s", async status => {
     await render(id);
     expect(host.querySelector('a[href="/jobs/15"]')).not.toBeNull();
