@@ -1,0 +1,1 @@
+# 운영에 배포한 migration의 SHA-256. common tools/deployed_migrations.py가 만들고 검사한다.
