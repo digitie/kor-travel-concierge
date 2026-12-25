@@ -8,6 +8,14 @@
 
 - [ ] **T-345 [향후] 지표 수집 인증을 Common PA-5에 맞춘다** — 중앙 Prometheus가 보낼 수 있는 인증은 Bearer 하나다. `/metrics`가 공용 `web.metrics_auth.bearer_metrics_dependency`로 지표 전용 토큰을 받게 한다. 순서: Manager의 Prometheus가 토큰을 먼저 보내게 하고, 수집을 확인한 뒤 앱이 토큰을 요구하게 한다. 토큰의 환경 변수 이름은 Manager 담당과 먼저 맞춘다. 끝나면 기존 전용 헤더 방식은 없앤다.
 
+## 2026-12-25 — [향후] yt-dlp의 JavaScript 실행기 넣기(T-346)
+
+- [ ] **T-346 [향후] Dagster 이미지에 `deno`와 `yt-dlp-ejs`를 넣는다** — yt-dlp는 유튜브를 온전히 지원하려면 [JavaScript 실행기가 필요하다](https://github.com/yt-dlp/yt-dlp/wiki/EJS)고 적고, 실행기 없이 쓰는 방식은 앞으로 없앨 예정(deprecated)이라고 경고한다. #378과 섞지 않고 별도 PR로 한다.
+  - 자막과 소리를 받는 `dagster` target에만 넣는다. API와 MCP 이미지는 그대로 둔다.
+  - 버전은 쓰는 yt-dlp의 `pyproject.toml`이 고정한 값을 따른다(yt-dlp 2026.12.12는 `deno==2.9.8`, `yt-dlp-ejs==0.9.0`). yt-dlp를 올릴 때 셋을 함께 올린다.
+  - 이미지는 약 93MB 커진다. deno의 보안 공지도 함께 살핀다.
+  - 수용 기준: 이미지 안의 일반 사용자로 yt-dlp가 deno를 알아본다. 영상 한 개로 결과와 요청 수를 넣기 전과 비교한다.
+
 ## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일(T-343)
 
 - [ ] **T-343 [향후] 베이스 이미지 통일·최적화** — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
