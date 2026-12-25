@@ -33,7 +33,7 @@ from ktc.etl.transcript import (
     TranscriptResult,
     TranscriptSegment,
 )
-from ktc.models import EvidenceSourceKind, ExtractedPlaceCandidate, YoutubeVideo
+from ktc.models import CrawlStatus, ExtractedPlaceCandidate, YoutubeVideo
 
 _RUNTIME = LlmRuntime(model="gemini-2.5-flash")
 
@@ -662,10 +662,10 @@ async def test_caption_fetcher_exception_is_isolated_and_reraised(session, monke
     assert ("transcript_fetch", "failure", "cerr01") in fetch_events
 
 
-async def test_whisper_fetcher_exception_falls_through_to_description(session, monkeypatch):
+async def test_whisper_fetcher_exception_fails_only_that_video(session, monkeypatch):
     """whisper_fetcher가 raise해도 배치 전체가 죽지 않고(Finding-1 fix), 해당 영상은
     구 순차 체인 `_run_provider`와 동일하게 분류된 whisper 실패 attempt를 얻어
-    description-fallback으로 이어진다(캡션 실패 후 whisper 예외 → parse_error)."""
+    실패로 남는다(캡션 실패 후 whisper 예외 → parse_error)."""
     video = YoutubeVideo(
         video_id="wexc0",
         title="설명 영상",
@@ -688,25 +688,6 @@ async def test_whisper_fetcher_exception_falls_through_to_description(session, m
     async def recorder(video_id, attempts):
         recorded[video_id] = [(a.provider, a.outcome, a.sequence) for a in attempts]
 
-    async def fake_extract(runtime, items, **kwargs):
-        alias = items[0][0]
-        return [
-            batch_poi.BatchExtractedPOI(
-                video_id=alias,
-                official_name="성심당 본점",
-                category_code="01050100",
-                is_domestic=True,
-                evidence_quote="성심당 본점에서 튀김소보로를 먹고",
-            )
-        ]
-
-    async def fake_geocode(session_, candidates, *, status_reporter=None):
-        return {"matched_places": 0, "needs_review_candidates": len(candidates)}
-
-    monkeypatch.setattr(transcript_correction, "correct_transcript", _passthrough_correct())
-    monkeypatch.setattr(batch_poi, "extract_batch", fake_extract)
-    monkeypatch.setattr(postprocess_service, "geocode_candidates", fake_geocode)
-
     # 예외 없이 완료된다(no batch-wide abort).
     summary = await batch_poi_service.process_video_batch(
         session,
@@ -718,16 +699,14 @@ async def test_whisper_fetcher_exception_falls_through_to_description(session, m
         attempt_recorder=recorder,
     )
 
-    assert summary["created_candidates"] == 1
-    assert summary["failed_videos"] == 0
+    assert summary["created_candidates"] == 0
+    assert summary["failed_videos"] == 1
     # raise된 whisper 예외가 분류된 whisper 실패 attempt로 흡수된다(RuntimeError→parse_error,
     # 구 _run_provider 예외 분기와 동일 매핑). caption None은 빈 attempts라 whisper 1건만.
     assert recorded["wexc0"] == [("whisper", "parse_error", 1)]
     refreshed = await session.get(YoutubeVideo, "wexc0")
     assert refreshed.transcript_source is None
     assert refreshed.transcript_failure_code == "parse_error"
-    # description-fallback 후보가 생성된다(자막·whisper 모두 실패 → 설명 단독 경로).
-    candidate = (
-        await session.execute(select(ExtractedPlaceCandidate))
-    ).scalar_one()
-    assert candidate.source_kind == EvidenceSourceKind.DESCRIPTION.value
+    # 다시 하면 될 수 있는 실패라, 설명이 길어도 설명만으로 끝내지 않는다.
+    assert refreshed.crawl_status == CrawlStatus.FAILED
+    assert (await session.execute(select(ExtractedPlaceCandidate))).first() is None
