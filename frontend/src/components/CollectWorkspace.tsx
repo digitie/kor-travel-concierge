@@ -427,6 +427,7 @@ function JobsPanel({
       {targets.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <LiveTable
+            ariaLabel="반복 작업"
             data={targets}
             getRowId={(target) => String(target.id)}
             columns={[

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CandidateDetail, UnmatchedCandidate } from "@/lib/api";
-import { recoveryCandidateAuthority, reviewCandidateActionStatus, reviewCoordinateValidation } from "./review-workspace-model";
+import { recoveryCandidateAuthority, reviewCandidateActionStatus, reviewCoordinateValidation, rowPendingCandidateId } from "./review-workspace-model";
 
 function candidate(id: number): UnmatchedCandidate {
   return {
@@ -150,5 +150,12 @@ describe("reviewCandidateActionStatus", () => {
         },
       }),
     ).toEqual({ candidateActionPending: false, pendingCandidateAction: null });
+  });
+
+  it("표의 삭제 단추는 저장이나 제외 중에 진행 중으로 보이지 않는다", () => {
+    expect(rowPendingCandidateId({ candidateId: 7, action: "ignore" }, false)).toBeNull();
+    expect(rowPendingCandidateId({ candidateId: 7, action: "delete" }, false)).toBe(7);
+    expect(rowPendingCandidateId({ candidateId: 7, action: "reopen" }, true)).toBe(7);
+    expect(rowPendingCandidateId(null, true)).toBeNull();
   });
 });

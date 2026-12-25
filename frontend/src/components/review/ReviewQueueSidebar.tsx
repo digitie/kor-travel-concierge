@@ -115,7 +115,7 @@ export function ReviewQueueSidebar(
             variant="ghost"
             aria-label="검수 후보 수동 새로고침"
             title="현재 조건을 첫 페이지부터 새로고침"
-            loading={candidatesQuery.isFetching}
+            loading={candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage}
             onClick={() => {
               void restartCandidateSnapshot();
               void facetsQuery.refetch();

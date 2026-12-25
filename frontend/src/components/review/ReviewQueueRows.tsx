@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { isReviewCandidateActionable } from "@/lib/review-list-state";
 
 import { type ReviewWorkspaceModel } from "./review-view-props";
+import { rowPendingCandidateId } from "./review-workspace-model";
 
 export function ReviewQueueRows(
   model: ReturnType<typeof reviewQueueRowsProps>,
@@ -104,7 +105,7 @@ function ReviewQueueContents({
       someLoadedCandidatesSelected={someLoadedCandidatesSelected}
       bulkSelectionLimitReached={bulkSelectionLimitReached}
       candidateActionPending={candidateActionPending}
-      pendingCandidateId={pendingCandidateAction?.candidateId ?? null}
+      pendingCandidateId={rowPendingCandidateId(pendingCandidateAction, isRemovedView)}
       removedMode={isRemovedView}
       isCandidateActionable={(candidate) =>
         isReviewCandidateActionable(

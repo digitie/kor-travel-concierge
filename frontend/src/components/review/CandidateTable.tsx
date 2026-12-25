@@ -159,6 +159,7 @@ export function CandidateTable({
   ];
   return (
     <VirtualTable
+      ariaLabel={removedMode ? "제외·삭제된 후보" : "검수 대기 후보"}
       data={[...candidates]}
       getRowId={(candidate) => String(candidate.id)}
       columns={columns}

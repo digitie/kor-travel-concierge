@@ -114,6 +114,7 @@ function ReviewCandidateConfirmation({
   if (!selected) return null;
   return (
     <ConfirmForm
+      candidateId={selected.id}
       form={form}
       selectedHit={activeSelectedHit}
       categories={categoriesQuery.data ?? []}

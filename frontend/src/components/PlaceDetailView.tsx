@@ -614,7 +614,7 @@ function PlaceLifecycleActions({
         }
       />
       {deleteMutation.error ? (
-        <p className="mt-1 text-xs text-destructive">
+        <p role="alert" className="mt-1 text-xs text-destructive">
           {deleteMutation.error.message}
         </p>
       ) : null}

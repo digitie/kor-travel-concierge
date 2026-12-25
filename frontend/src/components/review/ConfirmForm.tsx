@@ -37,6 +37,7 @@ import {
 } from "@/components/review/types";
 
 export type ConfirmFormProps = {
+  candidateId: number;
   form: ReviewResolutionForm;
   selectedHit: SelectedPlaceHit | null;
   categories: readonly CategoryOption[];
@@ -62,6 +63,7 @@ export type ConfirmFormProps = {
 };
 
 export function ConfirmForm({
+  candidateId,
   form,
   selectedHit,
   categories,
@@ -170,7 +172,8 @@ export function ConfirmForm({
             </SelectGroup>
           </SelectContent>
         </Select>
-        <div className="grid grid-cols-2 gap-2">
+        {/* 처리 중에도 초점을 지키는 단추다. 다음 후보로 넘어가면 새로 만들어, 이어 누른 Enter가 다음 후보를 처리하지 않게 한다. */}
+        <div key={candidateId} className="grid grid-cols-2 gap-2">
           <Button
             type="button"
             loading={pendingAction === "create_place"}

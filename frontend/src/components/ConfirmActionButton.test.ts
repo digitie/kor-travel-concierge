@@ -27,12 +27,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const render = (loading: boolean) =>
+const render = (loading: boolean, confirmDisabled = false) =>
   act(async () =>
     root.render(
       createElement(ConfirmActionButton, {
         title: "이 작업을 삭제할까요?",
         confirmLabel: "삭제",
+        confirmDisabled,
         onConfirm,
         trigger: createElement(Button, { type: "button", loading }, "작업 삭제"),
       }),
@@ -63,4 +64,17 @@ it("취소가 앞에 있고 먼저 초점을 받는다. 실행은 한 번만 한
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(dialog()).toBeNull();
+});
+
+it("창을 연 뒤 조건이 바뀌면 실행할 수 없고 취소만 된다", async () => {
+  await render(false);
+  await act(async () => { await userEvent.click(trigger()); });
+  await render(false, true);
+  const [cancel, confirm] = dialog()!.querySelectorAll("button");
+  expect(confirm.disabled).toBe(true);
+  await act(async () => { confirm.click(); });
+  expect(dialog()).not.toBeNull();
+  await act(async () => { cancel.click(); });
+  expect(dialog()).toBeNull();
+  expect(onConfirm).not.toHaveBeenCalled();
 });
