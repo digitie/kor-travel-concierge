@@ -82,6 +82,7 @@ class CandidateDeleteAttemptError extends Error {
   ) {
     super(
       cause instanceof Error ? cause.message : "후보 삭제 요청에 실패했습니다.",
+      { cause },
     );
     this.name = "CandidateDeleteAttemptError";
     this.requestAttempted = requestAttempted;

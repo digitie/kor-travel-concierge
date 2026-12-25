@@ -494,13 +494,37 @@ function buildHeaders(extra: HeadersInit = {}): HeadersInit {
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly body: unknown;
+  /** 서버가 발급한 요청 번호(`X-Request-ID`). 운영 기록에서 이 요청을 찾을 때 쓴다. */
+  readonly requestId: string | null;
 
-  constructor(status: number, body: unknown, message: string) {
+  constructor(
+    status: number,
+    body: unknown,
+    message: string,
+    requestId: string | null = null,
+  ) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
     this.body = body;
+    this.requestId = requestId;
   }
+}
+
+function responseRequestId(response: Response): string | null {
+  return response.headers.get("x-request-id")?.trim() || null;
+}
+
+/** 오류의 요청 번호. 화면이 다시 감싼 오류는 `cause`를 따라가 찾고, 응답이 없던 오류는 null이다. */
+export function apiErrorRequestId(error: unknown): string | null {
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current instanceof Error && !seen.has(current)) {
+    if (current instanceof ApiRequestError) return current.requestId;
+    seen.add(current);
+    current = current.cause;
+  }
+  return null;
 }
 
 export function formatApiErrorDetail(body: unknown, rawBody: string): string {
@@ -568,6 +592,7 @@ async function requestOk(path: string, init: RequestInit = {}): Promise<Response
       message
         ? `API 요청 실패(${response.status}): ${message}`
         : `API 요청 실패(${response.status})`,
+      responseRequestId(response),
     );
   }
   return response;
@@ -582,6 +607,7 @@ export type ApiProbeResult = {
   ms: number;
   body: unknown;
   rawText: string;
+  requestId: string | null;
 };
 
 export async function probeApi(path: string): Promise<ApiProbeResult> {
@@ -607,6 +633,7 @@ export async function probeApi(path: string): Promise<ApiProbeResult> {
     ms: Math.round(ended - started),
     body,
     rawText,
+    requestId: responseRequestId(response),
   };
 }
 

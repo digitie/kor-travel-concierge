@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  apiErrorRequestId,
+  ApiRequestError,
   deleteCandidate,
   deleteRun,
   executeReviewBulk,
@@ -33,6 +35,10 @@ import {
   type StopRunResult,
   type ThemeSummaryItem,
 } from "./api";
+import {
+  CandidateForwardAttemptError,
+  CandidateResolveAttemptError,
+} from "@/components/review/review-workspace-model";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -106,6 +112,47 @@ describe("formatApiErrorDetail", () => {
       status: 503,
       message: "API 요청 실패(503): 작업 상세 API 오류",
     });
+  });
+});
+
+describe("요청 번호", () => {
+  function failWith(headers: Record<string, string>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "작업 상세 API 오류" }), {
+          status: 503,
+          headers,
+        }),
+      ),
+    );
+  }
+
+  it("실패한 응답의 X-Request-ID를 오류에 남긴다", async () => {
+    failWith({ "X-Request-ID": "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77" });
+    const error = await listRunQueue().catch((cause: unknown) => cause);
+    expect(error).toMatchObject({
+      requestId: "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77",
+      // 문구는 그대로다. 번호를 화면에 붙이는 일은 따로 한다.
+      message: "API 요청 실패(503): 작업 상세 API 오류",
+    });
+  });
+
+  it("헤더가 없으면 번호도 없다", async () => {
+    failWith({});
+    const error = await listRunQueue().catch((cause: unknown) => cause);
+    expect(apiErrorRequestId(error)).toBeNull();
+  });
+
+  it("화면이 다시 감싼 오류에서도 번호를 찾는다", () => {
+    const cause = new ApiRequestError(409, null, "충돌", "req-1");
+    expect(apiErrorRequestId(cause)).toBe("req-1");
+    expect(
+      apiErrorRequestId(new CandidateForwardAttemptError(cause, "op", 1, false, null)),
+    ).toBe("req-1");
+    expect(apiErrorRequestId(new CandidateResolveAttemptError(cause))).toBe("req-1");
+    expect(apiErrorRequestId(new TypeError("Failed to fetch"))).toBeNull();
+    expect(apiErrorRequestId("문자열")).toBeNull();
   });
 });
 

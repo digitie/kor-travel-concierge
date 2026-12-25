@@ -102,6 +102,7 @@ export class CandidateForwardAttemptError extends Error {
   ) {
     super(
       cause instanceof Error ? cause.message : "후보 처리 요청에 실패했습니다.",
+      { cause },
     );
     this.name = "CandidateForwardAttemptError";
     this.clientOperationId = clientOperationId;
@@ -122,6 +123,7 @@ export class CandidateResolveAttemptError extends Error {
   constructor(cause: unknown) {
     super(
       cause instanceof Error ? cause.message : "후보 처리 요청에 실패했습니다.",
+      { cause },
     );
     this.name = "CandidateResolveAttemptError";
     this.requestStatus = cause instanceof ApiRequestError ? cause.status : null;
