@@ -13,7 +13,7 @@ const backend = "http://backend.example.test";
 function request() {
   return new NextRequest(origin + "/api/ops/live-ticket", {
     method: "POST",
-    headers: { origin, "sec-fetch-site": "same-origin", "X-KTC-Actor": "forged", "X-Ops-Scopes": "ops:logs" },
+    headers: { origin, "sec-fetch-site": "same-origin", "X-KTC-Actor": "forged", "X-API-Key": "forged", "X-KTC-Api-Key": "forged", "X-Ops-Scopes": "ops:logs" },
   });
 }
 
@@ -24,6 +24,7 @@ describe("운영 콘솔 티켓의 서버 권한", () => {
     vi.stubEnv("KT_OPS_LIVE_TICKET_SECRET", "test-only-ticket-key-with-at-least-thirty-two-bytes");
     vi.stubEnv("KT_OPS_LIVE_ALLOWED_ORIGINS", origin);
     vi.stubEnv("BACKEND_ORIGIN", backend);
+    vi.stubEnv("BACKEND_API_KEY", "");
   });
 
   afterEach(() => {
@@ -32,6 +33,7 @@ describe("운영 콘솔 티켓의 서버 권한", () => {
   });
 
   it.each([false, true])("실제 API의 감사 권한만 서명한다 (%s)", async (audit) => {
+    if (audit) vi.stubEnv("BACKEND_API_KEY", "unit-api-key");
     const scopes = audit ? ["ops:logs", "ops:read"] : ["ops:read"];
     const lookup = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
       .mockResolvedValue(Response.json({ scopes }));
@@ -45,6 +47,7 @@ describe("운영 콘솔 티켓의 서버 권한", () => {
     expect(headers.get("X-KTC-Actor")).toBe("viewer");
     expect(headers.get("X-KTC-Roles")).toBe("operator");
     expect(headers.has("X-Ops-Scopes")).toBe(false);
+    for (const name of ["X-API-Key", "X-KTC-Api-Key"]) expect(headers.get(name)).toBe(audit ? "unit-api-key" : null);
     const ticket = (await response.json()).data.ticket;
     const payload = JSON.parse(Buffer.from(ticket.split(".")[1], "base64url").toString());
     expect(payload.scopes).toEqual(scopes);

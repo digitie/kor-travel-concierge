@@ -1,6 +1,6 @@
 """API 인증(인증 코드) 의존성.
 
-외부 호출을 고려해 REST API를 `X-API-Key` 헤더 기반으로 보호한다. 단,
+외부 호출을 고려해 REST API를 `X-KTC-Api-Key`(공용 규약 M8.1)와 이미 쓰는 `X-API-Key` 헤더로 보호한다. 단,
 로컬 실행(`APP_ENV=local` 등)에서는 인증 코드 없이 동작하도록 우회한다
 (`Settings.auth_required` 참조).
 
@@ -40,10 +40,11 @@ from ktc.services import public_api_key_service
 logger = logging.getLogger(__name__)
 
 API_KEY_HEADER_NAME = "X-API-Key"
+KTC_API_KEY_HEADER_NAME = "X-KTC-Api-Key"
 API_KEY_QUERY_PARAM = "key"
 ADMIN_ACTOR_HEADER_NAME = "X-KTC-Actor"
 ADMIN_PROXY_SECRET_HEADER_NAME = "X-KTC-Admin-Proxy-Secret"
-#: 관리자 proxy만 보내는 헤더의 접두사(ASGI 헤더 이름은 소문자다).
+#: 관리자 proxy만 보내는 헤더의 접두사(ASGI 헤더 이름은 소문자다). 같은 접두사를 쓰는 `X-KTC-Api-Key`는 누구나 보낸다.
 PROXY_HEADER_PREFIX = "x-ktc-"
 ADMIN_PROXY_ONLY_PATH = "/api/v1/admin"
 
@@ -69,6 +70,9 @@ READ_SCOPE_PATH_PATTERNS = (
 
 # auto_error=False: 키가 없어도 여기서 막지 않고, 로컬 우회 여부를 직접 판단한다.
 api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
+ktc_api_key_header = APIKeyHeader(
+    name=KTC_API_KEY_HEADER_NAME, scheme_name="KtcApiKeyHeader", auto_error=False
+)
 
 
 #: 외부 키를 받지 않은 까닭과 응답. 여기 없는 까닭은 401이다.
@@ -90,11 +94,19 @@ def _rejection(rejected: ApiKeyRejected) -> HTTPException:
     return HTTPException(status_code=code, detail=detail, headers=headers or None)
 
 
-def _presented(request: Request) -> tuple[Via, list[str]]:
+def _header_keys(request: Request) -> list[str] | None:
+    """헤더로 받은 키. 두 이름이 같은 값이면 한 번 받은 것이고, 다르면 어느 쪽도 믿지 않고 None이다."""
+    received = [request.headers.getlist(name) for name in (KTC_API_KEY_HEADER_NAME, API_KEY_HEADER_NAME)]
+    sent = [values for values in received if any(value.strip() for value in values)]
+    if len(sent) == 2 and sent[0] != sent[1]:
+        return None
+    return sent[0] if sent else []
+
+
+def _presented(request: Request) -> tuple[Via, list[str] | None]:
     """받은 키. 비어 있지 않은 헤더가 있으면 주소의 키는 보지 않는다. 틀린 헤더를 주소의 키로 대신하지 않는다."""
-    values = request.headers.getlist(API_KEY_HEADER_NAME)
-    if any(value.strip() for value in values):
-        return "header", values
+    if (sent := _header_keys(request)) != []:
+        return "header", sent
     values = request.query_params.getlist(API_KEY_QUERY_PARAM)
     return "query", values if any(value.strip() for value in values) else []
 
@@ -103,13 +115,14 @@ async def require_api_key(
     request: Request,
     _key: str | None = Query(default=None, alias=API_KEY_QUERY_PARAM),
     _api_key: str | None = Security(api_key_header),
+    _ktc_api_key: str | None = Security(ktc_api_key_header),
     settings: Settings = Depends(get_settings),
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """비-local 환경에서 유효한 API 키를 요구한다.
 
-    인증된 관리자 proxy와 `X-API-Key`로 온 `API_KEYS`의 키는 admin이다. 외부에 발급한 키와 명시적으로 신뢰한
-    CIDR의 무키 요청은 공개 읽기 경로만 쓴다. `_key`와 `_api_key`는 OpenAPI에만 쓰고 값은 request에서 읽는다.
+    인증된 관리자 proxy와 키 헤더로 온 `API_KEYS`의 키는 admin이다. 외부에 발급한 키와 명시적으로 신뢰한
+    CIDR의 무키 요청은 공개 읽기 경로만 쓴다. `_key`와 두 헤더 인자는 OpenAPI에만 쓰고 값은 request에서 읽는다.
     session은 engine을 찾는 데만 쓰며 여기서 DB를 읽지 않는다.
     """
     # 관리자 proxy(BFF) 요청은 로컬에서도 세션 역할의 메서드 기본 등급을 따른다(ADR-024).
@@ -120,7 +133,10 @@ async def require_api_key(
         enforce_proxy_roles(request, settings)
         return
     # 관리자 proxy 헤더를 보냈는데 인증하지 못했으면 다른 인증으로 넘어가지 않는다.
-    if any(name.startswith(PROXY_HEADER_PREFIX) for name in request.headers):
+    if any(
+        name.startswith(PROXY_HEADER_PREFIX) and name != KTC_API_KEY_HEADER_NAME.lower()
+        for name in request.headers
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="관리자 proxy 인증이 필요하다.",
@@ -138,6 +154,9 @@ async def require_api_key(
     keys = public_api_key_service.session_public_api_keys(session)
     readable = is_read_scope_path(request.method, request.url.path)
     via, values = _presented(request)
+    if values is None:
+        # 키가 없는 것과 같은 응답이다. 키 없는 요청을 받는 CIDR에서 와도 통과시키지 않는다.
+        raise _rejection(keys.reject("missing"))
     if not values:
         # 키 없는 CIDR 우회는 read로만 취급한다. admin이 필요하면 header key를 써야
         # 하며, client IP는 FORWARDED_ALLOW_IPS 설정에 따라 위조될 수 있어 기본 off다.
@@ -260,7 +279,7 @@ async def require_prometheus_access(
 
     expected_key = settings.PROMETHEUS_METRICS_API_KEY.strip()
     if expected_key:
-        provided_key = (request.headers.get(API_KEY_HEADER_NAME) or "").strip()
+        provided_key = (_header_keys(request) or [""])[0].strip()
         if provided_key and constant_time_equal(provided_key, expected_key):
             return
         raise HTTPException(

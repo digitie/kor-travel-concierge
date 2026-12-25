@@ -4,7 +4,7 @@
 // 대상 검증·헤더 허용 목록·취소(499)·시간 초과·304·Location 처리는 `@kor-travel/ui/admin-bff`가 맡는다.
 // Concierge가 정하는 것은 아래뿐이다.
 // - 내부 경로 접두 `/api/v1/`(segment 앞에 `api`·`v1`을 붙인다). 브라우저도 같은 경로를 쓰므로 `publicPathPrefix: ""`.
-// - 인증 코드(`X-API-Key`)는 서버 전용 env(`BACKEND_API_KEY`)에서만 붙인다. 브라우저 번들·네트워크에 노출되지 않는다.
+// - 인증 코드(`X-KTC-Api-Key`, 옛 백엔드를 위한 `X-API-Key`)는 서버 전용 env(`BACKEND_API_KEY`)에서만 붙인다. 브라우저 번들·네트워크에 노출되지 않는다.
 // - 행위자·프록시 비밀(`X-KTC-Actor`·`X-KTC-Admin-Proxy-Secret`)은 백엔드 `resolve_admin_proxy_actor`가 확인한다.
 //   브라우저가 보낸 같은 이름의 헤더는 허용 목록 밖이라 전달되지 않는다.
 // - 브라우저 `X-Request-ID`는 버리고 여기서 새로 발급한다(운영 콘솔 요청 타임라인, T-221).
@@ -28,7 +28,7 @@ const proxy = createBffHandler({
   internalBase: () => process.env.BACKEND_ORIGIN ?? "http://localhost:12601",
   allowPrefixes: ["/api/v1/"],
   publicPathPrefix: "",
-  // 허용 목록 밖의 브라우저 헤더(`x-api-key`·`x-ktc-actor`·`x-ktc-admin-proxy-secret`·`x-ktc-roles`·`x-request-id`)는 버린다.
+  // 허용 목록 밖의 브라우저 헤더(`x-api-key`·`x-ktc-api-key`·`x-ktc-actor`·`x-ktc-admin-proxy-secret`·`x-ktc-roles`·`x-request-id`)는 버린다.
   requestHeaders: DEFAULT_BFF_REQUEST_HEADERS,
   // 운영 콘솔 Dagster 화면이 원본 UI 링크(`Link: <…>; rel="alternate"`)를 읽는다.
   responseHeaders: [...DEFAULT_BFF_RESPONSE_HEADERS, "link"],
@@ -44,6 +44,7 @@ const proxy = createBffHandler({
       headers: {
         // 비어 있으면(로컬/E2E 무인증) 붙이지 않는다.
         "X-API-Key": process.env.BACKEND_API_KEY || null,
+        "X-KTC-Api-Key": process.env.BACKEND_API_KEY || null,
         "X-KTC-Actor": proxySecret ? admin.actor : null,
         "X-KTC-Admin-Proxy-Secret": proxySecret || null,
         // 계정의 역할. 백엔드가 조회 viewer·운영 operator·설정과 삭제 admin으로 가른다(ADR-024).

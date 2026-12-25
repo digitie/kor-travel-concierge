@@ -52,7 +52,9 @@ export async function POST(request: NextRequest): Promise<Response> {
   const headers = new Headers({
     "X-KTC-Actor": admin.actor, "X-KTC-Admin-Proxy-Secret": proxySecret, [ADMIN_ROLES_HEADER]: admin.roles,
   });
-  if (process.env.BACKEND_API_KEY) headers.set("X-API-Key", process.env.BACKEND_API_KEY);
+  if (process.env.BACKEND_API_KEY) {
+    for (const name of ["X-API-Key", "X-KTC-Api-Key"]) headers.set(name, process.env.BACKEND_API_KEY);
+  }
   let scopes: string[];
   try {
     const backend = (process.env.BACKEND_ORIGIN ?? "http://localhost:12601").replace(/\/$/, "");

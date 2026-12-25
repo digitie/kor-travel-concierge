@@ -27,7 +27,7 @@ it("내부 /api/v1/ 경로로 보내고 브라우저 요청 ID·위조 헤더 �
   const response = await GET(new NextRequest("http://localhost/api/v1/destinations/7?limit=2", {
     headers: {
       "X-Request-ID": browserId, "X-KTC-Actor": "forged", "X-KTC-Roles": "admin", "X-KTC-Admin-Proxy-Secret": "forged",
-      "X-API-Key": "forged", Cookie: "ktc_ui_session=unit", Accept: "application/json",
+      "X-API-Key": "forged", "X-KTC-Api-Key": "forged", Cookie: "ktc_ui_session=unit", Accept: "application/json",
     },
   }), context(["destinations", "7"]));
   expect(response.status).toBe(200);
@@ -40,6 +40,7 @@ it("내부 /api/v1/ 경로로 보내고 브라우저 요청 ID·위조 헤더 �
   expect(headers.get("x-ktc-roles")).toBe("operator");
   expect(headers.get("x-ktc-admin-proxy-secret")).toBe("unit-proxy-secret");
   expect(headers.get("x-api-key")).toBe("unit-api-key");
+  expect(headers.get("x-ktc-api-key")).toBe("unit-api-key");
   expect(headers.has("cookie")).toBe(false);
   expect(headers.get("accept")).toBe("application/json");
   expect(init.redirect).toBe("manual");
@@ -55,6 +56,7 @@ it("프록시 비밀이 없으면 행위자 헤더를 붙이지 않는다", asyn
   expect(headers.has("x-ktc-actor")).toBe(false);
   expect(headers.has("x-ktc-admin-proxy-secret")).toBe(false);
   expect(headers.has("x-api-key")).toBe(false);
+  expect(headers.has("x-ktc-api-key")).toBe(false);
 });
 
 it("Dagster 원본 링크(Link)와 생성 응답 Location을 브라우저 경로로 전달한다", async () => {

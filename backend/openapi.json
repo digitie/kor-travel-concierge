@@ -6612,6 +6612,11 @@
         "in": "header",
         "name": "X-KTC-Admin-Proxy-Secret",
         "type": "apiKey"
+      },
+      "KtcApiKeyHeader": {
+        "in": "header",
+        "name": "X-KTC-Api-Key",
+        "type": "apiKey"
       }
     }
   },
@@ -6700,6 +6705,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Run Admin Check"
@@ -6762,6 +6770,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Record Auth Event"
@@ -6829,6 +6840,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Login Events"
@@ -6881,6 +6895,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Admin Me"
@@ -8600,6 +8617,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Public Api Keys"
@@ -8660,6 +8680,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Create Public Api Key"
@@ -8721,6 +8744,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Revoke Public Api Key"
@@ -8791,6 +8817,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Update Public Api Key"
@@ -8869,6 +8898,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Public Api Key Usage"
@@ -8936,6 +8968,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Audit Logs"
@@ -8993,6 +9028,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Categories"
@@ -9063,6 +9101,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Match Category"
@@ -9293,6 +9334,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Destinations"
@@ -9380,6 +9424,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Audit Sample Queue"
@@ -9434,6 +9481,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Audit Summary"
@@ -9509,6 +9559,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Submit Audit Result"
@@ -9611,6 +9664,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Delete Candidate"
@@ -9676,6 +9732,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Candidate Detail"
@@ -9741,6 +9800,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Candidate Transcript"
@@ -9853,6 +9915,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Export Destinations"
@@ -9907,6 +9972,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Destination Facets"
@@ -9971,6 +10039,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Reprocess Videos"
@@ -10108,6 +10179,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Review Source Facets"
@@ -10352,6 +10426,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Unmatched Candidates"
@@ -10416,6 +10493,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Execute Unmatched Candidates Bulk"
@@ -10480,6 +10560,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Preview Unmatched Candidates Bulk"
@@ -10555,6 +10638,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Reopen Unmatched Candidate"
@@ -10630,6 +10716,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Resolve Unmatched Candidate"
@@ -10710,6 +10799,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Exclude Video"
@@ -10773,6 +10865,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Delete Place"
@@ -10846,6 +10941,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Correct Destination"
@@ -10919,6 +11017,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Trigger Deep Research"
@@ -10982,6 +11083,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Destination Detail"
@@ -11045,6 +11149,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Place Merge Suggestions"
@@ -11125,6 +11232,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Features Changes"
@@ -11205,6 +11315,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Features Snapshot"
@@ -11267,6 +11380,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Start Harvest"
@@ -11328,6 +11444,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Harvest Status"
@@ -11406,6 +11525,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Start Transcript"
@@ -11460,6 +11582,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Trigger Poi Batch"
@@ -11516,6 +11641,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Keywords"
@@ -11570,6 +11698,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Metrics"
@@ -11635,6 +11766,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Place Search Endpoint"
@@ -11699,6 +11833,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Place Search Opinion Endpoint"
@@ -11870,6 +12007,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Runs"
@@ -11936,6 +12076,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List One Time Harvest Runs"
@@ -11990,6 +12133,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Run Queue"
@@ -12053,6 +12199,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Delete Run"
@@ -12114,6 +12263,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Run"
@@ -12177,6 +12329,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Acknowledge Run"
@@ -12243,6 +12398,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Run Places"
@@ -12306,6 +12464,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Restart Run"
@@ -12369,6 +12530,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Stop Run"
@@ -12435,6 +12599,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Run Video Stats"
@@ -12501,6 +12668,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Run Videos"
@@ -12554,6 +12724,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Settings Endpoint"
@@ -12617,6 +12790,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Update Settings Endpoint"
@@ -12670,6 +12846,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Ai Search Settings"
@@ -12731,6 +12910,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Update Ai Search Settings"
@@ -12782,6 +12964,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Provider Keys"
@@ -12841,6 +13026,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Update Provider Keys"
@@ -12898,6 +13086,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Source Targets"
@@ -12961,6 +13152,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Delete Source Target"
@@ -13032,6 +13226,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Update Source Target"
@@ -13105,6 +13302,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Run Source Target Now"
@@ -13171,6 +13371,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Source Target Videos"
@@ -13225,6 +13428,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Rustfs Status"
@@ -13326,6 +13532,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "List Themes"
@@ -13464,6 +13673,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Theme Places"
@@ -13591,6 +13803,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Video Theme Places"
@@ -13654,6 +13869,9 @@
         "security": [
           {
             "APIKeyHeader": []
+          },
+          {
+            "KtcApiKeyHeader": []
           }
         ],
         "summary": "Get Video Transcript"
