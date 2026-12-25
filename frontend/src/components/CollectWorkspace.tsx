@@ -57,6 +57,11 @@ import {
   intervalLabel,
 } from "@/lib/format";
 
+/** 지금 처리 중인 요청의 입력. 진행 중이 아니면 undefined다. */
+function pendingInput<T>(mutation: { isPending: boolean; variables?: T }) {
+  return mutation.isPending ? mutation.variables : undefined;
+}
+
 export function CollectWorkspace() {
   const queryClient = useQueryClient();
   const [detailTarget, setDetailTarget] = useState<SourceTargetSummary | null>(
@@ -185,14 +190,8 @@ export function CollectWorkspace() {
           onDetailTarget={setDetailTarget}
           onEditTarget={setEditTarget}
           onDeleteTarget={(id) => deleteTargetMutation.mutate(id)}
-          deletingTargetId={
-            deleteTargetMutation.isPending
-              ? deleteTargetMutation.variables
-              : null
-          }
-          runningTargetId={
-            runNowMutation.isPending ? runNowMutation.variables.id : null
-          }
+          deletingTargetId={pendingInput(deleteTargetMutation)}
+          runningTargetId={pendingInput(runNowMutation)?.id}
         />
       </div>
 
@@ -404,8 +403,8 @@ function JobsPanel({
   onEditTarget: (target: SourceTargetSummary) => void;
   onDeleteTarget: (id: number) => void;
   /** 지금 처리 중인 대상. 다른 줄의 같은 단추는 그동안 막는다. */
-  deletingTargetId: number | null;
-  runningTargetId: number | null;
+  deletingTargetId: number | undefined;
+  runningTargetId: number | undefined;
 }) {
   // #7: "지금 실행" 클릭 시 강제 다운로드 여부를 묻는 다이얼로그.
   const [runNowTarget, setRunNowTarget] = useState<SourceTargetSummary | null>(
@@ -568,7 +567,7 @@ function JobsPanel({
                         size="xs"
                         className={ACTION_BUTTON_WIDTH_CLASS}
                         loading={runningTargetId === target.id}
-                        disabled={runningTargetId != null}
+                        disabled={runningTargetId !== undefined}
                         onClick={() => {
                           setRunNowForce(false);
                           setRunNowTarget(target);
@@ -600,7 +599,7 @@ function JobsPanel({
                               variant="destructive"
                               className={ACTION_BUTTON_WIDTH_CLASS}
                               loading={deletingTargetId === target.id}
-                              disabled={deletingTargetId != null}
+                              disabled={deletingTargetId !== undefined}
                               aria-label={`${target.target_label ?? target.display_name ?? target.source_value} 반복 삭제`}
                             >
                               <ButtonIcon loading={deletingTargetId === target.id} icon={Trash2Icon} />
@@ -656,7 +655,7 @@ function JobsPanel({
             </DialogClose>
             <Button
               type="button"
-              disabled={runningTargetId != null}
+              disabled={runningTargetId !== undefined}
               onClick={() => {
                 if (runNowTarget) onRunNow(runNowTarget.id, runNowForce);
                 setRunNowTarget(null);
