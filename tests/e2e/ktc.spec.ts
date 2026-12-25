@@ -1240,7 +1240,11 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
   }) => {
     test.setTimeout(45_000);
     const errors = collectConsoleErrors(page);
-    const requests = await installReviewQueueMock(page);
+    // 300줄을 다 그리면 개발 서버에서 상태가 바뀔 때마다 몇 초가 걸린다. 보려는 것은 page 경계라 page를 줄인다.
+    const requests = await installReviewQueueMock(page, {
+      standardDomesticCandidateCount: 21,
+      pageSize: 20,
+    });
 
     await loginAsAdmin(
       page,
@@ -1251,23 +1255,23 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
       '장소명으로 검색 (Google·Kakao·Naver·Gemini)',
     );
     await expect(searchInput).toHaveValue('자동 후보 1');
-    await expect(page.getByText('300/301개 불러옴')).toBeVisible();
+    await expect(page.getByText('20/21개 불러옴')).toBeVisible();
 
     // 앞에서 처리한 후보가 있어도 다음 page는 처음 snapshot 기준으로 이어 읽어야 한다.
     await page.getByRole('button', { name: '제외', exact: true }).click();
     await expect.poll(() => requests.resolveCandidateIds).toEqual([1]);
     await expect(searchInput).toHaveValue('자동 후보 2');
 
-    const pageTailRow = page.getByRole('row', { name: /자동 후보 300/ });
+    const pageTailRow = page.getByRole('row', { name: /자동 후보 20/ });
     await pageTailRow.click();
     await expect(pageTailRow).toHaveAttribute('aria-selected', 'true');
-    await expect(searchInput).toHaveValue('자동 후보 300');
-    await expect.poll(() => requests.searchQueries).toContain('자동 후보 300');
+    await expect(searchInput).toHaveValue('자동 후보 20');
+    await expect.poll(() => requests.searchQueries).toContain('자동 후보 20');
     await page
-      .getByRole('button', { name: '자동 후보 300 후보 삭제', exact: true })
+      .getByRole('button', { name: '자동 후보 20 후보 삭제', exact: true })
       .click();
     await page.getByRole('button', { name: '삭제', exact: true }).click();
-    await expect.poll(() => requests.deleteCandidateIds).toEqual([300]);
+    await expect.poll(() => requests.deleteCandidateIds).toEqual([20]);
 
     await expect
       .poll(() =>
@@ -1277,21 +1281,21 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
             cursor.status === 'needs_review' &&
             cursor.filter.isDomestic === 'true' &&
             cursor.filter.grounding === 'verified_raw' &&
-            cursor.snapshotId === 301 &&
-            cursor.lastId === 300,
+            cursor.snapshotId === 21 &&
+            cursor.lastId === 20,
         ),
       )
       .toBe(true);
-    await expect(searchInput).toHaveValue('자동 후보 301');
-    await expect.poll(() => requests.searchQueries).toContain('자동 후보 301');
+    await expect(searchInput).toHaveValue('자동 후보 21');
+    await expect.poll(() => requests.searchQueries).toContain('자동 후보 21');
     await expect(
       page.getByRole('row', { name: /해외 숨김 후보/ }),
     ).toHaveCount(0);
 
     expect(
       [...requests.processedCandidateIds].sort((left, right) => left - right),
-    ).toEqual([1, 300]);
-    await expect(page.getByText('299/299개 불러옴')).toBeVisible();
+    ).toEqual([1, 20]);
+    await expect(page.getByText('19/19개 불러옴')).toBeVisible();
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
@@ -3388,6 +3392,8 @@ async function installReviewQueueMock(
     firstReopenStale?: boolean;
     videoExcludedCandidateId?: number;
     standardDomesticCandidateCount?: number;
+    /** 서버가 한 번에 주는 후보 수. 기본은 화면이 청하는 300이다. */
+    pageSize?: number;
     bulkForeignCandidateCount?: number;
     includeNullDomesticBulkCandidate?: boolean;
     firstBulkExecuteCommitsThenFails?: boolean;
@@ -4189,7 +4195,7 @@ async function installReviewQueueMock(
               ? candidate.id < decodedCursor.lastId
               : candidate.id > decodedCursor.lastId;
           });
-          const pageItems = pageCandidates.slice(0, 300);
+          const pageItems = pageCandidates.slice(0, options.pageSize ?? 300);
           const lastPageItem = pageItems.at(-1);
           const nextCursor =
             pageCandidates.length > pageItems.length && lastPageItem
