@@ -69,6 +69,46 @@ test("읽지 못한 오류는 요청 번호를 나눠 보이고 상자에 스크
   expect(extra).toBe(0);
 });
 
+for (const width of [390, 1440]) {
+  test("처리 모드는 요청 전에 멈춘 이유를 누른 자리에서 알린다 " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 1000 });
+    await mockApi(page);
+    const linked = { ...candidates[0], id: 9, ai_place_name: "목록 밖 후보" };
+    const detail = (list_item: object) => ({ json: { list_item, candidate: list_item, video: null, source_run: null, provider_evidence: null, sibling_candidates: [] } });
+    let mode: "ok" | "down" | "changed" = "ok";
+    let resolves = 0;
+    await page.route(/\/destinations\/(candidates|unmatched)\/9\//, route => {
+      if (route.request().method() !== "GET") {
+        resolves += 1;
+        return route.fulfill({ status: 500, json: { detail: "보내면 안 되는 요청" } });
+      }
+      if (mode === "down") return route.fulfill({ status: 503, headers: { "X-Request-ID": "req-review-1" }, json: { detail: "후보를 읽지 못했습니다." } });
+      return route.fulfill(detail(mode === "changed" ? { ...linked, review_state: "ignored", state_revision: 2 } : linked));
+    });
+    await login(page, "/review");
+    await page.goto("/review?candidate=9");
+    const exclude = page.getByRole("button", { name: "제외", exact: true });
+    await expect(exclude).toBeEnabled({ timeout: 20_000 });
+    mode = "down";
+    await exclude.click();
+    const alert = page.getByRole("alert").filter({ hasText: "목록 밖 후보" });
+    await expect(alert).toContainText("최신 상태를 확인하지 못해 처리하지 않았습니다", { timeout: 20_000 });
+    await expect(alert.getByText("req-review-1", { exact: true })).toBeVisible();
+    await expect(alert).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("down.png") });
+    mode = "ok";
+    await page.goto("/review?candidate=9");
+    await expect(exclude).toBeEnabled({ timeout: 20_000 });
+    mode = "changed";
+    await exclude.click();
+    await expect(alert).toContainText("변경되어 처리하지 않았습니다", { timeout: 20_000 });
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("changed.png") });
+    expect(resolves).toBe(0);
+  });
+}
+
 test("작업 공통 표는 셀·자막 확장·확인 취소 포커스·재실행을 보존한다", async ({ page }) => {
   const calls = await mockApi(page);
   const errors: string[] = [];
