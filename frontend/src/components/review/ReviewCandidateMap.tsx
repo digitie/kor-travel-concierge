@@ -2,6 +2,7 @@
 
 import { reviewCandidateMapProps } from "./review-view-props";
 
+import { EmptyState } from "@/components/panels";
 import { VWorldMap } from "@/components/VWorldMap";
 
 export function ReviewCandidateMap({
@@ -25,8 +26,10 @@ export function ReviewCandidateMap({
           }}
         />
       ) : (
-        <div className="flex h-full min-h-[28rem] items-center justify-center bg-surface-page p-6 text-center text-sm text-muted-foreground">
-          복구 전용 화면에서는 외부 지도와 장소 검색을 호출하지 않습니다.
+        <div className="h-full min-h-[28rem] bg-surface-page p-6">
+          <EmptyState>
+            복구 전용 화면에서는 외부 지도와 장소 검색을 호출하지 않습니다.
+          </EmptyState>
         </div>
       )}
     </section>
