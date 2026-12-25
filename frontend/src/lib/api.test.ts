@@ -1,8 +1,7 @@
+import { splitRequestId } from "@kor-travel/ui/request-id";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  apiErrorRequestId,
-  ApiRequestError,
   deleteCandidate,
   deleteRun,
   executeReviewBulk,
@@ -116,11 +115,11 @@ describe("formatApiErrorDetail", () => {
 });
 
 describe("요청 번호", () => {
-  function failWith(headers: Record<string, string>) {
+  function failWith(headers: Record<string, string>, detail = "작업 상세 API 오류") {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ detail: "작업 상세 API 오류" }), {
+        new Response(JSON.stringify({ detail }), {
           status: 503,
           headers,
         }),
@@ -128,31 +127,29 @@ describe("요청 번호", () => {
     );
   }
 
-  it("실패한 응답의 X-Request-ID를 오류에 남긴다", async () => {
+  it("실패한 응답의 X-Request-ID를 문구 끝에 붙인다", async () => {
     failWith({ "X-Request-ID": "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77" });
-    const error = await listRunQueue().catch((cause: unknown) => cause);
-    expect(error).toMatchObject({
-      requestId: "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77",
-      // 문구는 그대로다. 번호를 화면에 붙이는 일은 따로 한다.
-      message: "API 요청 실패(503): 작업 상세 API 오류",
-    });
+    await expect(listRunQueue()).rejects.toThrow(
+      "API 요청 실패(503): 작업 상세 API 오류 (요청 번호 018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77)",
+    );
   });
 
-  it("헤더가 없으면 번호도 없다", async () => {
+  it("긴 문구를 잘라도 번호는 남고, 헤더가 없으면 번호도 없다", async () => {
+    failWith({ "X-Request-ID": "req-1" }, "가".repeat(300));
+    await expect(listRunQueue()).rejects.toThrow(/가\.\.\. \(요청 번호 req-1\)$/);
     failWith({});
-    const error = await listRunQueue().catch((cause: unknown) => cause);
-    expect(apiErrorRequestId(error)).toBeNull();
+    await expect(listRunQueue()).rejects.toThrow(/작업 상세 API 오류$/);
   });
 
-  it("화면이 다시 감싼 오류에서도 번호를 찾는다", () => {
-    const cause = new ApiRequestError(409, null, "충돌", "req-1");
-    expect(apiErrorRequestId(cause)).toBe("req-1");
-    expect(
-      apiErrorRequestId(new CandidateForwardAttemptError(cause, "op", 1, false, null)),
-    ).toBe("req-1");
-    expect(apiErrorRequestId(new CandidateResolveAttemptError(cause))).toBe("req-1");
-    expect(apiErrorRequestId(new TypeError("Failed to fetch"))).toBeNull();
-    expect(apiErrorRequestId("문자열")).toBeNull();
+  it("화면이 다시 감싼 오류의 문구에도 번호가 남는다", async () => {
+    failWith({ "X-Request-ID": "req-1" });
+    const cause = await listRunQueue().catch((error: unknown) => error);
+    for (const wrapped of [
+      new CandidateForwardAttemptError(cause, "op", 1, false, null),
+      new CandidateResolveAttemptError(cause),
+    ]) {
+      expect(splitRequestId(wrapped.message).requestId).toBe("req-1");
+    }
   });
 });
 

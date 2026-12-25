@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { Toast } from "@kor-travel/toast";
 import { XIcon } from "lucide-react";
 import { useRef } from "react";
@@ -74,7 +75,7 @@ export function ReviewUndoSnackbar({
       </div>
       {error ? (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          <ErrorText>{error}</ErrorText>
         </p>
       ) : null}
       <div className="flex justify-end">

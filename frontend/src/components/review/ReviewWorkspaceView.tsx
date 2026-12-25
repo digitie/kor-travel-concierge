@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { triageProgressPanelProps,
   reviewCandidateDeleteDialogProps,
   reviewCandidateDetailDialogProps,
@@ -252,7 +253,7 @@ function TriageProgressPanel({
           </Button>
           {reviewUndoError ? (
             <p role="alert" className="text-xs text-destructive">
-              {reviewUndoError}
+              <ErrorText>{reviewUndoError}</ErrorText>
             </p>
           ) : null}
         </div>

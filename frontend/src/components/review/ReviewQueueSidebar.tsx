@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
   reviewQueueNewItemsProps,
   reviewQueueRefreshErrorProps,
@@ -170,7 +171,7 @@ export function ReviewQueueSidebar(
               className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
               role="alert"
             >
-              {deleteCandidatesMutation.error.message}
+              <ErrorText>{deleteCandidatesMutation.error.message}</ErrorText>
             </p>
           ) : null}
           {candidateActionError ? (
@@ -178,7 +179,7 @@ export function ReviewQueueSidebar(
               className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
               role="alert"
             >
-              {candidateActionError}
+              <ErrorText>{candidateActionError}</ErrorText>
             </p>
           ) : null}
           {!isRemovedView &&
@@ -262,7 +263,7 @@ function ReviewReprocessCart({
       </div>
       {reprocessMutation.error ? (
         <p className="text-xs text-destructive">
-          {reprocessMutation.error.message}
+          <ErrorText>{reprocessMutation.error.message}</ErrorText>
         </p>
       ) : null}
     </div>
@@ -281,7 +282,7 @@ function ReviewQueueRefreshError({
   if (candidateAppendError) {
     return (
       <div className="flex items-center justify-between gap-2 rounded-control border border-destructive px-2 py-1.5 text-xs text-destructive">
-        <span role="alert">{candidateAppendError}</span>
+        <span role="alert"><ErrorText>{candidateAppendError}</ErrorText></span>
         <Button
           type="button"
           size="xs"

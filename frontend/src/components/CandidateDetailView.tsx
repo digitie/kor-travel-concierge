@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type {
   CandidateDetail,
   CandidateTranscript,
@@ -200,7 +201,7 @@ export function CandidateDetailView({
         role="alert"
         className="flex flex-col items-start gap-2 p-2 text-sm text-destructive"
       >
-        <p>{detailQuery.error?.message ?? "불러오지 못했습니다."}</p>
+        <p><ErrorText>{detailQuery.error?.message ?? "불러오지 못했습니다."}</ErrorText></p>
         <Button
           type="button"
           size="sm"
@@ -526,7 +527,7 @@ function CandidateLifecycleActions({
           aria-live="assertive"
           className="mt-1 text-xs text-destructive"
         >
-          {deleteMutation.error.message}
+          <ErrorText>{deleteMutation.error.message}</ErrorText>
         </p>
       ) : null}
       {cacheRefreshError?.candidateId === candidateId ? (

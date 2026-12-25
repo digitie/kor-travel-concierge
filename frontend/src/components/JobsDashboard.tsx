@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { CrawlRunSummary, ListEnvelope } from "@/lib/api";
 import type {
   InfiniteData,
@@ -394,7 +395,7 @@ function RunActionFeedbackNotice({
           : "border-border bg-surface-subtle text-text-secondary")
       }
     >
-      {notice.message}
+      <ErrorText>{notice.message}</ErrorText>
       {notice.linkJobId ? (
         <>
           {" "}

@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type {
   CategoryOption,
   CollectedVideo,
@@ -252,7 +253,7 @@ export function RecurringEditDialog({
         />
 
         {mutation.error ? (
-          <p className="text-xs text-destructive">{mutation.error.message}</p>
+          <p className="text-xs text-destructive"><ErrorText>{mutation.error.message}</ErrorText></p>
         ) : null}
 
         <DialogFooter>

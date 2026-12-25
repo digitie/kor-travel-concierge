@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type {
   DestinationExportFormat,
   DestinationFacets,
@@ -1091,7 +1092,7 @@ function DestinationRows({
       {errorMessage ? (
         <div className="flex flex-col gap-2">
           <p role="alert" className="text-sm text-destructive">
-            {errorMessage}
+            <ErrorText>{errorMessage}</ErrorText>
           </p>
           {places.length === 0 ? (
             <Button type="button" variant="outline" onClick={onRefresh}>

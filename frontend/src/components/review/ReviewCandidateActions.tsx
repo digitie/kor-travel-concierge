@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
   reviewCandidateActionsProps,
   reviewCandidateConfirmationProps,
@@ -77,8 +78,10 @@ function RemovedCandidateRecoveryPanel({
       ) : authoritativeCandidate == null ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-xs text-destructive">
-            {verificationError ??
-              "최신 복구 정보를 신뢰할 수 없어 복구를 중지했습니다."}
+            <ErrorText>
+              {verificationError ??
+                "최신 복구 정보를 신뢰할 수 없어 복구를 중지했습니다."}
+            </ErrorText>
           </p>
           <Button type="button" size="xs" variant="outline" onClick={onVerify}>
             최신 상세 다시 확인

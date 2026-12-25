@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
   RotateCcwIcon,
   SquareIcon,
@@ -127,7 +128,7 @@ function RunActionStatus({
           role="alert"
           className="max-w-64 text-right text-2xs text-destructive"
         >
-          {error.message}
+          <ErrorText>{error.message}</ErrorText>
         </p>
       ) : null}
       {restartBehavior === "refresh" && restartResult && showFeedback ? (

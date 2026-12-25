@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 
 import type {
@@ -615,7 +616,7 @@ function PlaceLifecycleActions({
       />
       {deleteMutation.error ? (
         <p role="alert" className="mt-1 text-xs text-destructive">
-          {deleteMutation.error.message}
+          <ErrorText>{deleteMutation.error.message}</ErrorText>
         </p>
       ) : null}
     </div>

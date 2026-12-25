@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { OpsToneBadge } from "@kor-travel/ui/ops";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -242,7 +243,7 @@ function ActiveRunSummary({
       />
       {errorMessage ? (
         <p role="alert" className="text-xs text-destructive">
-          {errorMessage}
+          <ErrorText>{errorMessage}</ErrorText>
         </p>
       ) : null}
       <div className="flex items-center justify-between gap-2">
@@ -296,7 +297,7 @@ function OneTimeJobsPanel({
       </div>
       {errorMessage ? (
         <p role="alert" className="px-3 text-xs text-destructive">
-          {errorMessage}
+          <ErrorText>{errorMessage}</ErrorText>
         </p>
       ) : null}
       {runs.length > 0 ? (
@@ -421,7 +422,7 @@ function JobsPanel({
       </div>
       {errorMessage ? (
         <p role="alert" className="px-3 text-xs text-destructive">
-          {errorMessage}
+          <ErrorText>{errorMessage}</ErrorText>
         </p>
       ) : null}
       {targets.length > 0 ? (
@@ -686,7 +687,7 @@ function PoiBatchFeedback({
           영상 {data.videos}개를 {data.enqueued_jobs}개 작업으로 등록했습니다.
         </p>
       ) : error ? (
-        <p className="text-xs text-destructive">{error.message}</p>
+        <p className="text-xs text-destructive"><ErrorText>{error.message}</ErrorText></p>
       ) : null}
     </>
   );

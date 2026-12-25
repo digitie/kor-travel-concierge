@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { OpsFacts, OpsMeter, OpsToneBadge, redactText } from "@kor-travel/ui/ops";
@@ -71,9 +72,9 @@ export function DataLoadError({
       className="flex flex-col gap-2 rounded-control border border-destructive bg-destructive-tint p-3 text-sm text-destructive"
     >
       <p className="font-semibold">{fallback}</p>
-      <pre className="max-h-40 overflow-auto break-words whitespace-pre-wrap text-xs">
-        {queryErrorMessage(error, fallback)}
-      </pre>
+      <div className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">
+        <ErrorText>{queryErrorMessage(error, fallback)}</ErrorText>
+      </div>
       {onRetry ? (
         <Button
           type="button"

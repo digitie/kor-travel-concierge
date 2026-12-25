@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -180,7 +181,7 @@ export default function CandidateDetailPage() {
           )}
           {restoreError ? (
             <p role="alert" className="mt-3 text-sm text-destructive">
-              {restoreError}
+              <ErrorText>{restoreError}</ErrorText>
             </p>
           ) : null}
         </div>

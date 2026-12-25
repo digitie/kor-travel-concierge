@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { MapPinIcon } from "lucide-react";
 
 import type { CategoryOption } from "@/lib/api";
@@ -195,7 +196,7 @@ export function ConfirmForm({
           </Button>
         </div>
         {resolutionError ? (
-          <p className="text-xs text-destructive">{resolutionError}</p>
+          <p role="alert" className="text-xs text-destructive"><ErrorText>{resolutionError}</ErrorText></p>
         ) : null}
       </div>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { DetectedTarget } from "@/lib/youtube";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { UseFormReturn } from "react-hook-form";
@@ -260,7 +261,7 @@ export function HarvestConsole() {
       ) : null}
       {mutation.error ? (
         <p className="text-sm text-destructive" role="alert">
-          {mutation.error.message}
+          <ErrorText>{mutation.error.message}</ErrorText>
         </p>
       ) : null}
     </div>

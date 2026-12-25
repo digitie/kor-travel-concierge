@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { AdminPageTitle } from "@kor-travel/ui/admin-shell";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
@@ -358,7 +359,7 @@ function VideoStatActions({
         {reprocess.isSuccess ? (
           <span className="text-primary">재처리 작업 등록됨</span>
         ) : reprocess.error ? (
-          <span className="text-destructive">{reprocess.error.message}</span>
+          <span className="text-destructive"><ErrorText>{reprocess.error.message}</ErrorText></span>
         ) : null}
       </div>
     </>

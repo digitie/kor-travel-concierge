@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
   reviewQueueContentsProps,
   reviewQueueRowsProps,
@@ -182,7 +183,7 @@ function ReviewEmptyQueue({
   if (candidateLoadError) {
     return (
       <div className="flex flex-col gap-2 rounded-control border border-destructive p-3 text-xs text-destructive">
-        <p role="alert">{candidateLoadError}</p>
+        <p role="alert"><ErrorText>{candidateLoadError}</ErrorText></p>
         <div className="flex flex-wrap gap-1.5">
           <Button
             type="button"

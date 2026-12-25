@@ -8,6 +8,7 @@ import type {
 } from "@kor-travel/ui/public-api-keys";
 import type { ProviderKeyItem } from "@kor-travel/ui/settings";
 import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
+import { readRequestId, withRequestId } from "@kor-travel/ui/request-id";
 import {
   parseAiSearchSettings,
   type AiSearchSettingsResponse,
@@ -494,37 +495,17 @@ function buildHeaders(extra: HeadersInit = {}): HeadersInit {
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly body: unknown;
-  /** 서버가 발급한 요청 번호(`X-Request-ID`). 운영 기록에서 이 요청을 찾을 때 쓴다. */
-  readonly requestId: string | null;
 
   constructor(
     status: number,
     body: unknown,
     message: string,
-    requestId: string | null = null,
   ) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
     this.body = body;
-    this.requestId = requestId;
   }
-}
-
-function responseRequestId(response: Response): string | null {
-  return response.headers.get("x-request-id")?.trim() || null;
-}
-
-/** 오류의 요청 번호. 화면이 다시 감싼 오류는 `cause`를 따라가 찾고, 응답이 없던 오류는 null이다. */
-export function apiErrorRequestId(error: unknown): string | null {
-  const seen = new Set<unknown>();
-  let current = error;
-  while (current instanceof Error && !seen.has(current)) {
-    if (current instanceof ApiRequestError) return current.requestId;
-    seen.add(current);
-    current = current.cause;
-  }
-  return null;
 }
 
 export function formatApiErrorDetail(body: unknown, rawBody: string): string {
@@ -589,10 +570,13 @@ async function requestOk(path: string, init: RequestInit = {}): Promise<Response
     throw new ApiRequestError(
       response.status,
       body,
-      message
-        ? `API 요청 실패(${response.status}): ${message}`
-        : `API 요청 실패(${response.status})`,
-      responseRequestId(response),
+      // 문구 끝에 요청 번호를 붙인다. 화면은 `ErrorText`로 나눠 그리고, 다시 감싼 오류도 문구와 함께 따라간다.
+      withRequestId(
+        message
+          ? `API 요청 실패(${response.status}): ${message}`
+          : `API 요청 실패(${response.status})`,
+        readRequestId(body, response.headers),
+      ),
     );
   }
   return response;
@@ -633,7 +617,7 @@ export async function probeApi(path: string): Promise<ApiProbeResult> {
     ms: Math.round(ended - started),
     body,
     rawText,
-    requestId: responseRequestId(response),
+    requestId: readRequestId(body, response.headers),
   };
 }
 
