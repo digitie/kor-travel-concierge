@@ -39,6 +39,11 @@ node-dockerfiles = ["frontend/Dockerfile"]
 [migrations]
 config = "alembic-lint.toml"
 
+# 운영에 배포한 migration은 고치지 않는다. 배포한 뒤 common `tools/deployed_migrations.py record <커밋>`으로 줄을 더한다.
+[[deployed]]
+versions = "backend/alembic/versions"
+list = "backend/alembic/deployed.sha256"
+
 [fragments]
 config = "docs/fragments.toml"
 
