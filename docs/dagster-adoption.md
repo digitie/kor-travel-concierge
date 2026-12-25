@@ -93,6 +93,9 @@ Manager의 `KOR_TRAVEL_CONCIERGE_REPO_DIR`는 owner-only 600/700 mode를 유지�
 사용자로 `import ktc.dagster.definitions`와 `kortravelcommon.dagster_health`를 확인한다. 동기화한 디렉터리는 env_file
 위치로 유지하며 이미지 태그는 Manager root `.env`의 Concierge 이미지 변수로 고정한다.
 
+API 이미지(`--target api`)에는 `--build-arg KTC_GIT_COMMIT=<병합 commit 40자>`를 넣고, 확인할 때 `GET /version`의 `commit`이 그 값인지 본다.
+빠뜨려도 빌드와 배포는 성공하고 `commit`만 `null`이 된다. `.env`에는 이 이름을 두지 않는다. 실행 값이 이미지에 넣은 커밋을 덮는다.
+
 ## 메모리와 실행 상한
 
 code server는 2GiB, location 동시 실행은 2개, job마다 1개다. job은 모두 op 하나이고 in-process executor라

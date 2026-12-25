@@ -228,7 +228,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <MenuAccessContext.Provider value={publish}>{children}</MenuAccessContext.Provider>
         <Toast.Viewport
           label="알림 ({hotkey})"
-          className="fixed right-4 bottom-4 z-50 m-0 flex w-[min(28rem,calc(100vw-2rem))] list-none flex-col gap-2 p-0 outline-none"
+          className="fixed right-4 bottom-4 z-50 m-0 flex w-[min(28rem,calc(100vw-2rem))] list-none flex-col gap-2 p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         />
       </Toast.Provider>
     </AdminShell>

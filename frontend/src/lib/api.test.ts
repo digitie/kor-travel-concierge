@@ -1,3 +1,4 @@
+import { splitRequestId } from "@kor-travel/ui/request-id";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -33,6 +34,10 @@ import {
   type StopRunResult,
   type ThemeSummaryItem,
 } from "./api";
+import {
+  CandidateForwardAttemptError,
+  CandidateResolveAttemptError,
+} from "@/components/review/review-workspace-model";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -106,6 +111,45 @@ describe("formatApiErrorDetail", () => {
       status: 503,
       message: "API 요청 실패(503): 작업 상세 API 오류",
     });
+  });
+});
+
+describe("요청 번호", () => {
+  function failWith(headers: Record<string, string>, detail = "작업 상세 API 오류") {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail }), {
+          status: 503,
+          headers,
+        }),
+      ),
+    );
+  }
+
+  it("실패한 응답의 X-Request-ID를 문구 끝에 붙인다", async () => {
+    failWith({ "X-Request-ID": "018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77" });
+    await expect(listRunQueue()).rejects.toThrow(
+      "API 요청 실패(503): 작업 상세 API 오류 (요청 번호 018f6b2e-7c1a-4d3e-9a4b-2f1c0e5d8a77)",
+    );
+  });
+
+  it("긴 문구를 잘라도 번호는 남고, 헤더가 없으면 번호도 없다", async () => {
+    failWith({ "X-Request-ID": "req-1" }, "가".repeat(300));
+    await expect(listRunQueue()).rejects.toThrow(/가\.\.\. \(요청 번호 req-1\)$/);
+    failWith({});
+    await expect(listRunQueue()).rejects.toThrow(/작업 상세 API 오류$/);
+  });
+
+  it("화면이 다시 감싼 오류의 문구에도 번호가 남는다", async () => {
+    failWith({ "X-Request-ID": "req-1" });
+    const cause = await listRunQueue().catch((error: unknown) => error);
+    for (const wrapped of [
+      new CandidateForwardAttemptError(cause, "op", 1, false, null),
+      new CandidateResolveAttemptError(cause),
+    ]) {
+      expect(splitRequestId(wrapped.message).requestId).toBe("req-1");
+    }
   });
 });
 

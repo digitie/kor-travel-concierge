@@ -79,6 +79,7 @@ it.each(["GET", "PUT", "POST"] as const)("BFF %s는 세션과 서버의 소유�
     method,
     headers: {
       "X-KTC-Actor": "forged", "X-KTC-Admin-Proxy-Secret": "forged", "X-API-Key": "forged",
+      "X-KTC-Api-Key": "forged",
       "Idempotency-Key": requestId,
     },
     body: method === "GET" ? undefined : JSON.stringify(
@@ -97,4 +98,5 @@ it.each(["GET", "PUT", "POST"] as const)("BFF %s는 세션과 서버의 소유�
   expect(init.headers.get("X-KTC-Actor")).toBe("fixture-owner");
   expect(init.headers.get("X-KTC-Admin-Proxy-Secret") === process.env.KTC_ADMIN_PROXY_SECRET).toBe(true);
   expect(init.headers.has("X-API-Key")).toBe(false);
+  expect(init.headers.has("X-KTC-Api-Key")).toBe(false);
 });

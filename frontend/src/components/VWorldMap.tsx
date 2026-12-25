@@ -209,8 +209,8 @@ function MarkerBadge({ number, selected }: { number: number; selected: boolean }
 }
 
 function getLngLat(place: DestinationSummary): [number, number] | null {
-  const latitude = Number(place.latitude);
-  const longitude = Number(place.longitude);
+  const latitude = Number(place.lat);
+  const longitude = Number(place.lon);
   if (
     !Number.isFinite(latitude) ||
     !Number.isFinite(longitude) ||

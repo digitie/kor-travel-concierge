@@ -79,12 +79,12 @@ export function JobStatusLink({
         )}
         <span className="tabular-nums text-current">{activeCount}</span>
         {queueQuery.isError ? (
-          <Badge variant="destructive" className="h-5 px-1 text-[10px]">
+          <Badge variant="destructive" className="h-5 px-1 text-2xs">
             오류
           </Badge>
         ) : null}
         {openAttentionCount > 0 ? (
-          <Badge variant="destructive" className="h-5 px-1 text-[10px]">
+          <Badge variant="destructive" className="h-5 px-1 text-2xs">
             확인 {openAttentionCount}
           </Badge>
         ) : null}
@@ -111,12 +111,12 @@ export function JobStatusLink({
         실행 {runningCount} · 대기 {pendingCount}
       </span>
       {queueQuery.isError ? (
-        <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
+        <Badge variant="destructive" className="h-5 px-1.5 text-2xs">
           오류
         </Badge>
       ) : null}
       {openAttentionCount > 0 ? (
-        <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
+        <Badge variant="destructive" className="h-5 px-1.5 text-2xs">
           확인 필요 {openAttentionCount}
         </Badge>
       ) : null}

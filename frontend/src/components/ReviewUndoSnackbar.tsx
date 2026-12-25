@@ -1,9 +1,11 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { Toast } from "@kor-travel/toast";
-import { Loader2Icon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { useRef } from "react";
 
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 
 // 공통 Toast(Radix)로 띄운다. 표시 여부는 상위의 되돌리기 상태가 정하므로 자동으로 닫지 않는다.
@@ -73,7 +75,7 @@ export function ReviewUndoSnackbar({
       </div>
       {error ? (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          <ErrorText>{error}</ErrorText>
         </p>
       ) : null}
       <div className="flex justify-end">
@@ -81,12 +83,11 @@ export function ReviewUndoSnackbar({
         <Button
           type="button"
           size="sm"
-          disabled={pending || disabled}
+          loading={pending}
+          disabled={disabled}
           onClick={onUndo}
         >
-          {pending ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : null}
+          <ButtonIcon loading={pending} />
           되돌리기
         </Button>
       </div>

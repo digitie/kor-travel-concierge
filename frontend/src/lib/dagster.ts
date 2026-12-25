@@ -1,4 +1,5 @@
 import type { OpsEnvelope } from "@kor-travel/ui/ops";
+import { readRequestId, withRequestId } from "@kor-travel/ui/request-id";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -22,6 +23,7 @@ export const dagsterData = {
   events: z.object({ items: z.array(z.object({ log_id: id, level: id, message: z.string() })) }),
 };
 
+export const DAGSTER_ACCESS_MESSAGE = "관리자 권한과 실행의 존재 여부를 확인하세요.";
 export class DagsterAccessError extends Error { readonly status = 403; }
 
 export function nativeLink(header: string | null) {
@@ -35,10 +37,13 @@ export async function readDagster<T>(path: string, shape: z.ZodType, signal: Abo
   const response = await fetch("/api/v1/admin/ops/dagster/" + path, {
     cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
-  if ([401, 403, 404].includes(response.status)) {
-    throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
+  if (!response.ok) {
+    const requestId = readRequestId(await response.json().catch(() => null), response.headers);
+    if ([401, 403, 404].includes(response.status)) {
+      throw new DagsterAccessError(withRequestId(DAGSTER_ACCESS_MESSAGE, requestId));
+    }
+    throw new Error(withRequestId("Dagster 조회 실패", requestId));
   }
-  if (!response.ok) throw new Error("Dagster 조회 실패");
   const body: OpsEnvelope<T> = await response.json();
   // 공용 계약에 선택 필드가 추가되어도 보존하고 화면에 필요한 구조는 교체 전에 검사한다.
   z.object({ data: shape, meta: z.object({ request_id: id, duration_ms: z.number() }) }).parse(body);

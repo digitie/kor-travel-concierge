@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import {
   reviewCandidateEditorProps,
   reviewDeepLinkNoticeProps,
@@ -9,6 +11,7 @@ import {
   reviewEmptySelectionStatus
 } from "./review-view-props";
 
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { candidateReviewStateLabel } from "@/lib/display-labels";
 import { DEFAULT_REVIEW_LIST_STATE } from "@/lib/review-list-state";
@@ -29,15 +32,16 @@ export function ReviewCandidateEditor(
           deepLinkDetailQuery.isError ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-destructive bg-destructive-tint p-3 text-sm text-destructive">
               <span role="alert">
-                최신 후보 상세를 다시 확인하지 못해 이전 정보를 표시합니다.
+                <ErrorText>{withErrorRequestId("최신 후보 상세를 다시 확인하지 못해 이전 정보를 표시합니다.", deepLinkDetailQuery.error)}</ErrorText>
               </span>
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={deepLinkDetailQuery.isFetching}
+                loading={deepLinkDetailQuery.isFetching}
                 onClick={() => void deepLinkDetailQuery.refetch()}
               >
+                <ButtonIcon loading={deepLinkDetailQuery.isFetching} />
                 상세 다시 확인
               </Button>
             </div>
@@ -78,7 +82,7 @@ function ReviewEmptySelection({
   return (
     <div className="flex flex-col gap-2 text-sm text-muted-foreground">
       <p role={role} aria-live={candidateInitialLoading ? "polite" : undefined}>
-        {message}
+        <ErrorText>{message}</ErrorText>
       </p>
       {!candidateInitialLoading && candidateLoadError ? (
         <div className="flex flex-wrap gap-2">

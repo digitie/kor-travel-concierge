@@ -332,6 +332,18 @@ async def test_app_issues_request_id_and_ignores_untrusted_incoming():
     assert issued and issued != incoming
 
 
+async def test_cross_origin_response_exposes_request_id_and_retry_after():
+    from ktc.core.config import get_settings
+    from main import app
+
+    origin = get_settings().cors_allow_origins[0]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/health", headers={"Origin": origin})
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-expose-headers"] == "X-Request-ID, Retry-After"
+    assert response.headers["x-request-id"]
+
+
 def _pg_dsn():
     dsn = os.getenv("KTC_TEST_PG_DSN")
     if not dsn:

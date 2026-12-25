@@ -4,6 +4,7 @@ import {
   CallExplorer, createOpsReaders, OpsLogWorkspace, OpsJsonButton,
   OpsRequestTimelineScreen, publicOpsCall, type OpsCallRecord, type OpsTimelineItem,
 } from "@kor-travel/ui/ops";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useLogConnection } from "@/components/OpsLive";
@@ -11,6 +12,7 @@ import { useLogConnection } from "@/components/OpsLive";
 import { OpsAccess, useOpsAccess } from "@/components/OpsAccess";
 import { OpsDagster } from "@/components/OpsDagster";
 import { OpsFailures } from "@/components/OpsFailures";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import { getOps, readOps, session } from "@/lib/ops-read";
 
 type View = "schedules" | "logs" | "calls" | "timeline" | "call" | "dagster" | "failures";
@@ -79,7 +81,7 @@ function CallDetail({ callId }: { callId: string }) {
   return (
     <>
       {call.isLoading && <p role="status">호출 기록을 불러오는 중입니다.</p>}
-      {call.isError && <p role="alert">호출 기록을 불러오지 못했습니다.</p>}
+      {call.isError && <p role="alert"><ErrorText>{withErrorRequestId("호출 기록을 불러오지 못했습니다.", call.error)}</ErrorText></p>}
       {call.data && (
         <dl className="space-y-2">
           <div><dt>대상</dt><dd>{call.data.target}</dd></div>

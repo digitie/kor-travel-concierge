@@ -1,16 +1,18 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
   reviewQueueContentsProps,
   reviewQueueRowsProps,
 } from "./review-view-props";
 
 import { CandidateTable } from "@/components/review/CandidateTable";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { isReviewCandidateActionable } from "@/lib/review-list-state";
-import { Loader2Icon } from "lucide-react";
 
 import { type ReviewWorkspaceModel } from "./review-view-props";
+import { rowPendingCandidateId } from "./review-workspace-model";
 
 export function ReviewQueueRows(
   model: ReturnType<typeof reviewQueueRowsProps>,
@@ -26,7 +28,7 @@ export function ReviewQueueRows(
             size="sm"
             variant="outline"
             className="w-full"
-            disabled={candidatesQuery.isFetchingNextPage}
+            loading={candidatesQuery.isFetchingNextPage}
             onClick={() => {
               if (
                 !candidatesQuery.hasNextPage ||
@@ -39,9 +41,7 @@ export function ReviewQueueRows(
               });
             }}
           >
-            {candidatesQuery.isFetchingNextPage ? (
-              <Loader2Icon data-icon="inline-start" className="animate-spin" />
-            ) : null}
+            <ButtonIcon loading={candidatesQuery.isFetchingNextPage} />
             후보 더 불러오기
           </Button>
         </div>
@@ -70,6 +70,7 @@ function ReviewQueueContents({
   someLoadedCandidatesSelected,
   bulkSelectionLimitReached,
   candidateActionPending,
+  pendingCandidateAction,
   deepLinkItem,
   toggleAllLoadedCandidates,
   toggleCandidateSelection,
@@ -105,6 +106,7 @@ function ReviewQueueContents({
       someLoadedCandidatesSelected={someLoadedCandidatesSelected}
       bulkSelectionLimitReached={bulkSelectionLimitReached}
       candidateActionPending={candidateActionPending}
+      pendingCandidateId={rowPendingCandidateId(pendingCandidateAction, isRemovedView)}
       removedMode={isRemovedView}
       isCandidateActionable={(candidate) =>
         isReviewCandidateActionable(
@@ -150,9 +152,7 @@ function ReviewEmptyQueue({
     return (
       <div className="flex flex-col gap-2 rounded-lg border p-3 text-xs text-muted-foreground">
         <p role="status">
-          {candidateAdvanceError
-            ? candidateAdvanceError
-            : "다음 검수 후보를 불러오는 중…"}
+          <ErrorText>{candidateAdvanceError || "다음 검수 후보를 불러오는 중…"}</ErrorText>
         </p>
         {candidateAdvanceError ? (
           <Button
@@ -181,7 +181,7 @@ function ReviewEmptyQueue({
   if (candidateLoadError) {
     return (
       <div className="flex flex-col gap-2 rounded-control border border-destructive p-3 text-xs text-destructive">
-        <p role="alert">{candidateLoadError}</p>
+        <p role="alert"><ErrorText>{candidateLoadError}</ErrorText></p>
         <div className="flex flex-wrap gap-1.5">
           <Button
             type="button"

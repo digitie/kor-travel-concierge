@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import type {
   CandidateDetail,
   CandidateTranscript,
@@ -11,7 +13,6 @@ import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLinkIcon,
-  Loader2Icon,
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -20,6 +21,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AdminOnly } from "@/components/AdminOnly";
 import { DetailRow, DetailSection } from "@/components/detail";
+import { ButtonIcon } from "@/components/ButtonIcon";
+import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -82,6 +85,7 @@ class CandidateDeleteAttemptError extends Error {
   ) {
     super(
       cause instanceof Error ? cause.message : "후보 삭제 요청에 실패했습니다.",
+      { cause },
     );
     this.name = "CandidateDeleteAttemptError";
     this.requestAttempted = requestAttempted;
@@ -151,14 +155,10 @@ export function CandidateDetailView({
     queryFn: () => getCandidateTranscript(candidateId),
   });
   const detail = detailQuery.data;
-  const [confirmDeleteCandidateId, setConfirmDeleteCandidateId] = useState<
-    number | null
-  >(null);
   const [cacheRefreshError, setCacheRefreshError] = useState<{
     candidateId: number;
     message: string;
   } | null>(null);
-  const confirmDelete = confirmDeleteCandidateId === candidateId;
   const [transcriptTab, setTranscriptTab] = useState("raw");
   const transcriptRef = useRef<HTMLPreElement>(null);
   const transcriptText = transcriptQuery.data?.text ?? "";
@@ -202,14 +202,15 @@ export function CandidateDetailView({
         role="alert"
         className="flex flex-col items-start gap-2 p-2 text-sm text-destructive"
       >
-        <p>{detailQuery.error?.message ?? "불러오지 못했습니다."}</p>
+        <p><ErrorText>{detailQuery.error?.message ?? "불러오지 못했습니다."}</ErrorText></p>
         <Button
           type="button"
           size="sm"
           variant="outline"
-          disabled={detailQuery.isFetching}
+          loading={detailQuery.isFetching}
           onClick={() => void detailQuery.refetch()}
         >
+          <ButtonIcon loading={detailQuery.isFetching} />
           다시 시도
         </Button>
       </div>
@@ -229,15 +230,16 @@ export function CandidateDetailView({
       {detailQuery.data != null && detailQuery.isError ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive">
           <span role="alert">
-            최신 후보 상세를 다시 확인하지 못해 이전 정보를 표시합니다.
+            <ErrorText>{withErrorRequestId("최신 후보 상세를 다시 확인하지 못해 이전 정보를 표시합니다.", detailQuery.error)}</ErrorText>
           </span>
           <Button
             type="button"
             size="xs"
             variant="outline"
-            disabled={detailQuery.isFetching}
+            loading={detailQuery.isFetching}
             onClick={() => void detailQuery.refetch()}
           >
+            <ButtonIcon loading={detailQuery.isFetching} />
             다시 확인
           </Button>
         </div>
@@ -278,7 +280,7 @@ export function CandidateDetailView({
             {detail.sibling_candidates.map((sibling) => (
               <Link
                 key={sibling.id}
-                className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs transition-colors hover:bg-surface-subtle"
+                className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs transition-[background-color] hover:bg-surface-subtle"
                 href={siblingHref(sibling)}
               >
                 <span className="truncate">{sibling.ai_place_name}</span>
@@ -299,11 +301,9 @@ export function CandidateDetailView({
         detailQuery={detailQuery}
         detail={detail}
         onRestoreRequested={onRestoreRequested}
-        confirmDelete={confirmDelete}
         deleteMutation={deleteMutation}
         destructiveActionsDisabled={destructiveActionsDisabled}
         candidateId={candidateId}
-        setConfirmDeleteCandidateId={setConfirmDeleteCandidateId}
         cacheRefreshError={cacheRefreshError}
       />
     </div>
@@ -466,11 +466,9 @@ function CandidateLifecycleActions({
   detailQuery,
   detail,
   onRestoreRequested,
-  confirmDelete,
   deleteMutation,
   destructiveActionsDisabled,
   candidateId,
-  setConfirmDeleteCandidateId,
   cacheRefreshError,
 }: {
   restorable: boolean;
@@ -480,13 +478,9 @@ function CandidateLifecycleActions({
   detailQuery: UseQueryResult<CandidateDetail, Error>;
   detail: CandidateDetail;
   onRestoreRequested: ((candidate: UnmatchedCandidate) => void) | undefined;
-  confirmDelete: boolean;
   deleteMutation: ReturnType<typeof useCandidateDeletion>["deleteMutation"];
   destructiveActionsDisabled: boolean;
   candidateId: number;
-  setConfirmDeleteCandidateId: React.Dispatch<
-    React.SetStateAction<number | null>
-  >;
   cacheRefreshError: { candidateId: number; message: string } | null;
 }) {
   return (
@@ -502,44 +496,30 @@ function CandidateLifecycleActions({
         />
       ) : (
         <AdminOnly>
-          {confirmDelete ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-destructive">
-                정말 삭제할까요? 삭제 후 제외·삭제 목록에서 복구할 수 있습니다.
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={deleteMutation.isPending || destructiveActionsDisabled}
-                onClick={() => deleteMutation.mutate(candidateId)}
-              >
-                {deleteMutation.isPending ? (
-                  <Loader2Icon data-icon="inline-start" className="animate-spin" />
-                ) : null}
-                삭제
-              </Button>
+          <ConfirmActionButton
+            // 다른 후보로 넘어가면 앞 후보의 확인 창을 닫는다.
+            key={candidateId}
+            title={`${c.ai_place_name} 후보를 삭제할까요?`}
+            description="삭제 후 제외·삭제 목록에서 이 후보를 복구할 수 있습니다."
+            confirmLabel="삭제"
+            confirmDisabled={destructiveActionsDisabled}
+            onConfirm={() => deleteMutation.mutate(candidateId)}
+            trigger={
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setConfirmDeleteCandidateId(null)}
+                loading={deleteMutation.isPending}
+                disabled={destructiveActionsDisabled}
               >
-                취소
+                <ButtonIcon
+                  loading={deleteMutation.isPending}
+                  icon={Trash2Icon}
+                />
+                후보 삭제
               </Button>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={destructiveActionsDisabled || deleteMutation.isPending}
-              onClick={() => setConfirmDeleteCandidateId(candidateId)}
-            >
-              <Trash2Icon data-icon="inline-start" />
-              후보 삭제
-            </Button>
-          )}
+            }
+          />
         </AdminOnly>
       )}
       {deleteMutation.error ? (
@@ -548,7 +528,7 @@ function CandidateLifecycleActions({
           aria-live="assertive"
           className="mt-1 text-xs text-destructive"
         >
-          {deleteMutation.error.message}
+          <ErrorText>{deleteMutation.error.message}</ErrorText>
         </p>
       ) : null}
       {cacheRefreshError?.candidateId === candidateId ? (
@@ -875,20 +855,16 @@ function CandidateRestoreAction({
       <Button
         type="button"
         size="sm"
+        loading={restorePending}
         disabled={
           actionsDisabled ||
-          restorePending ||
           detailQuery.isError ||
           detail.list_item.undo == null ||
           onRestoreRequested == null
         }
         onClick={() => onRestoreRequested?.(detail.list_item)}
       >
-        {restorePending ? (
-          <Loader2Icon data-icon="inline-start" className="animate-spin" />
-        ) : (
-          <RotateCcwIcon data-icon="inline-start" />
-        )}
+        <ButtonIcon loading={restorePending} icon={RotateCcwIcon} />
         복구
       </Button>
     </div>

@@ -21,7 +21,7 @@ export const candidates: UnmatchedCandidate[] = [1, 2].map(id => ({
 export const places: DestinationSummary[] = [1, 2].map(number => ({
   place_id: 10 + number, name: "키 없는 지도 검증 장소 " + number,
   description: null, gemini_enriched_description: null,
-  latitude: 37.55 + number / 100, longitude: 126.97 + number / 100,
+  lat: 37.55 + number / 100, lon: 126.97 + number / 100,
   category: null, official_address: null, road_address: null, is_geocoded: true,
   mention_count: 1, source_channel_count: 1, source_videos: [],
 }));

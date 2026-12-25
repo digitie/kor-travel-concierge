@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type {
   CategoryOption,
   CollectedVideo,
@@ -12,6 +13,7 @@ import { useState } from "react";
 
 import { HelpTip } from "@/components/HelpTip";
 import { Metric } from "@/components/panels";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -251,7 +253,7 @@ export function RecurringEditDialog({
         />
 
         {mutation.error ? (
-          <p className="text-xs text-destructive">{mutation.error.message}</p>
+          <p className="text-xs text-destructive"><ErrorText>{mutation.error.message}</ErrorText></p>
         ) : null}
 
         <DialogFooter>
@@ -266,8 +268,10 @@ export function RecurringEditDialog({
           <Button
             type="button"
             onClick={save}
-            disabled={mutation.isPending || (isKeywordTarget && !query.trim())}
+            loading={mutation.isPending}
+            disabled={isKeywordTarget && !query.trim()}
           >
+            <ButtonIcon loading={mutation.isPending} />
             저장
           </Button>
         </DialogFooter>

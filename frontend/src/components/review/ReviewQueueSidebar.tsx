@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import {
   reviewQueueNewItemsProps,
   reviewQueueRefreshErrorProps,
@@ -10,6 +12,7 @@ import {
 } from "./review-view-props";
 
 import { ReviewBulkPanel } from "@/components/ReviewBulkPanel";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,8 +103,9 @@ export function ReviewQueueSidebar(
     updateReviewBulkDialogOpen,
   } = model;
   return (
-    // 한 줄로 쌓는 폭에서도 44px로 커진 고르기 아래에 후보 표가 보일 만큼 높이를 준다.
-    <aside className="flex min-h-0 max-h-[max(48vh,40rem)] flex-col gap-3 overflow-hidden border-b border-border bg-card p-4 lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
+    // 한 줄로 쌓는 폭에서도 44px로 커진 고르기 아래에 후보 표가 보일 만큼 높이를 주되,
+    // 머리글(48px)을 더해 667px 화면에서 일괄 처리 도구가 잘리지 않게 한다.
+    <aside className="flex min-h-0 max-h-[max(48vh,39.75rem)] flex-col gap-3 overflow-hidden border-b border-border bg-card p-4 lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-2">
         <p className="px-1 text-xs font-medium text-muted-foreground">
           {isRemovedView ? "제외·삭제된 후보" : "검수 대기 후보"}
@@ -113,7 +117,7 @@ export function ReviewQueueSidebar(
             variant="ghost"
             aria-label="검수 후보 수동 새로고침"
             title="현재 조건을 첫 페이지부터 새로고침"
-            disabled={candidatesQuery.isFetching}
+            loading={candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage}
             onClick={() => {
               void restartCandidateSnapshot();
               void facetsQuery.refetch();
@@ -121,7 +125,7 @@ export function ReviewQueueSidebar(
           >
             <RefreshCwIcon
               className={
-                candidatesQuery.isFetching ? "animate-spin" : undefined
+                candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage ? "animate-spin" : undefined
               }
             />
           </Button>
@@ -157,8 +161,7 @@ export function ReviewQueueSidebar(
           ) : null}
           {facetsQuery.isError ? (
             <p role="alert" className="px-1 text-xs text-destructive">
-              그룹 기준을 불러오지 못했습니다. 새로고침 버튼으로 다시 시도해
-              주세요.
+              <ErrorText>{withErrorRequestId("그룹 기준을 불러오지 못했습니다. 새로고침 버튼으로 다시 시도해 주세요.", facetsQuery.error)}</ErrorText>
             </p>
           ) : null}
           <ReviewQueueNewItems {...reviewQueueNewItemsProps(model)} />
@@ -168,7 +171,7 @@ export function ReviewQueueSidebar(
               className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
               role="alert"
             >
-              {deleteCandidatesMutation.error.message}
+              <ErrorText>{deleteCandidatesMutation.error.message}</ErrorText>
             </p>
           ) : null}
           {candidateActionError ? (
@@ -176,7 +179,7 @@ export function ReviewQueueSidebar(
               className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
               role="alert"
             >
-              {candidateActionError}
+              <ErrorText>{candidateActionError}</ErrorText>
             </p>
           ) : null}
           {!isRemovedView &&
@@ -244,8 +247,9 @@ function ReviewReprocessCart({
           type="button"
           size="xs"
           onClick={() => reprocessMutation.mutate()}
-          disabled={reprocessMutation.isPending}
+          loading={reprocessMutation.isPending}
         >
+          <ButtonIcon loading={reprocessMutation.isPending} />
           선택 재처리
         </Button>
         <Button
@@ -259,7 +263,7 @@ function ReviewReprocessCart({
       </div>
       {reprocessMutation.error ? (
         <p className="text-xs text-destructive">
-          {reprocessMutation.error.message}
+          <ErrorText>{reprocessMutation.error.message}</ErrorText>
         </p>
       ) : null}
     </div>
@@ -278,12 +282,12 @@ function ReviewQueueRefreshError({
   if (candidateAppendError) {
     return (
       <div className="flex items-center justify-between gap-2 rounded-control border border-destructive px-2 py-1.5 text-xs text-destructive">
-        <span role="alert">{candidateAppendError}</span>
+        <span role="alert"><ErrorText>{candidateAppendError}</ErrorText></span>
         <Button
           type="button"
           size="xs"
           variant="outline"
-          disabled={candidatesQuery.isFetchingNextPage}
+          loading={candidatesQuery.isFetchingNextPage}
           onClick={() => {
             if (
               candidateCacheRefreshError ||
@@ -296,6 +300,7 @@ function ReviewQueueRefreshError({
             }
           }}
         >
+          <ButtonIcon loading={candidatesQuery.isFetchingNextPage} />
           다시 시도
         </Button>
       </div>
@@ -313,7 +318,7 @@ function ReviewQueueNewItems({
     return (
       <div className="flex items-center justify-between gap-2 rounded-control border border-destructive px-2 py-1.5 text-xs text-destructive">
         <span role="alert">
-          새 후보 확인에 실패해 이전 확인값은 표시하지 않습니다.
+          <ErrorText>{withErrorRequestId("새 후보 확인에 실패해 이전 확인값은 표시하지 않습니다.", newCandidatesQuery.error)}</ErrorText>
         </span>
         <Button
           type="button"

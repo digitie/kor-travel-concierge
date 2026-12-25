@@ -14,7 +14,7 @@
 
 - REST path에는 특정 downstream 이름을 넣지 않는다.
 - 외부 소비자에는 DB에서 발급한 `read` scope 키만 전달하고 `X-API-Key` header로
-  전송한다. `read` 키는 이 feature API를 포함한 명시적 공급 GET만 호출할 수 있으며,
+  전송한다. 새 이름 `X-KTC-Api-Key`로 보내도 되고, 둘을 함께 보내면 값이 같아야 한다. `read` 키는 이 feature API를 포함한 명시적 공급 GET만 호출할 수 있으며,
   내부 조회와 모든 쓰기는 403이다. VWorld 호환 `?key=`도 DB read 키에 한해 허용하지만
   access log·browser history 노출을 줄이기 위해 header를 권장한다. admin·정적 키는 query로
   전달할 수 없다. 로컬 `APP_ENV=local/test/e2e`는 ADR-24에 따라 무인증 우회가 가능하지만,

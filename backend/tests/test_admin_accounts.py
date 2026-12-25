@@ -131,7 +131,7 @@ async def _confirm(client, candidate_id: int, **place) -> tuple[int, str]:
     return response.json()["place"]["place_id"], response.json()["undo"]["token"]
 
 
-CREATE = {"action": "create_place", "corrected_name": "새 장소", "latitude": 35.0, "longitude": 129.0}
+CREATE = {"action": "create_place", "corrected_name": "새 장소", "lat": 35.0, "lon": 129.0}
 
 
 async def _states(session, ids: list[int]) -> list[tuple[str, int | None]]:

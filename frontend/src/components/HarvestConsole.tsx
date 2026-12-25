@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { DetectedTarget } from "@/lib/youtube";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { UseFormReturn } from "react-hook-form";
@@ -7,12 +8,14 @@ import type { UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { describedBy, useFieldIds } from "@kor-travel/ui/shared-fields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2Icon, PlayIcon } from "lucide-react";
+import { PlayIcon } from "lucide-react";
 import Link from "next/link";
+import { useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
 import { HelpTip } from "@/components/HelpTip";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -182,8 +185,12 @@ export function HarvestConsole() {
     staleTime: 60 * 60 * 1000,
   });
 
+  const submitting = useRef(false);
   const mutation = useMutation({
     mutationFn: startHarvest,
+    onSettled: () => {
+      submitting.current = false;
+    },
     onSuccess: (_job, input) => {
       form.reset(form.getValues());
       queryClient.invalidateQueries({ queryKey: RUN_QUEUE_QUERY_KEY });
@@ -195,6 +202,21 @@ export function HarvestConsole() {
     },
   });
 
+  const submit = (values: HarvestFormValues) => {
+    // 진행 중 단추는 native disabled가 아니어서 Enter와 폼 제출이 여기까지 온다. 한 번만 보낸다.
+    if (submitting.current) return;
+    submitting.current = true;
+    mutation.mutate({
+      ...values,
+      // 자막 추출→POI→지오코딩→DB 저장까지 자동 완료(별도 확인 단계 없음).
+      skipTranscript: false,
+      repeatIntervalMinutes: values.repeat
+        ? values.repeatIntervalMinutes
+        : null,
+      repeatMaxRuns: values.repeat ? values.repeatMaxRuns : null,
+    });
+  };
+
   return (
     <div className="flex h-full flex-col gap-6 bg-background p-5">
       <header className="flex flex-col gap-1">
@@ -203,17 +225,7 @@ export function HarvestConsole() {
 
       <form
         className="flex flex-col gap-5"
-        onSubmit={form.handleSubmit((values) =>
-          mutation.mutate({
-            ...values,
-            // 자막 추출→POI→지오코딩→DB 저장까지 자동 완료(별도 확인 단계 없음).
-            skipTranscript: false,
-            repeatIntervalMinutes: values.repeat
-              ? values.repeatIntervalMinutes
-              : null,
-            repeatMaxRuns: values.repeat ? values.repeatMaxRuns : null,
-          }),
-        )}
+        onSubmit={(event) => void form.handleSubmit(submit)(event)}
       >
         {/* 넓은 화면(수집 페이지 폭 활용)에서는 필드를 2열로 배치해 좌측 폼 영역을 채운다.
             핵심 입력(대상 유형·대상값·기본 카테고리)만 전폭으로 둔다. */}
@@ -230,12 +242,8 @@ export function HarvestConsole() {
           repeatMaxRuns={repeatMaxRuns}
         />
 
-        <Button type="submit" disabled={mutation.isPending}>
-          {mutation.isPending ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <PlayIcon data-icon="inline-start" />
-          )}
+        <Button type="submit" loading={mutation.isPending}>
+          <ButtonIcon loading={mutation.isPending} icon={PlayIcon} />
           수집 시작
         </Button>
       </form>
@@ -253,7 +261,7 @@ export function HarvestConsole() {
       ) : null}
       {mutation.error ? (
         <p className="text-sm text-destructive" role="alert">
-          {mutation.error.message}
+          <ErrorText>{mutation.error.message}</ErrorText>
         </p>
       ) : null}
     </div>
@@ -349,7 +357,7 @@ function HarvestFields({
           {...form.register("targetValue")}
         />
         {detected ? (
-          <p id={targetIds.hintId} className="text-[12px] text-text-secondary" aria-live="polite">
+          <p id={targetIds.hintId} className="text-2xs text-text-secondary" aria-live="polite">
             자동 인식:{" "}
             <span className="font-medium text-brand">
               {targetTypeDisplayLabel(detected.kind)}

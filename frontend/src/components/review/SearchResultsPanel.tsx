@@ -144,7 +144,7 @@ function GeminiCard({
       {gemini.reason ? (
         <p className="text-xs text-muted-foreground">{gemini.reason}</p>
       ) : null}
-      {gemini.latitude != null && gemini.longitude != null ? (
+      {gemini.lat != null && gemini.lon != null ? (
         <Button type="button" size="xs" variant="outline" onClick={onApply}>
           이 결과 사용
         </Button>
@@ -183,8 +183,8 @@ function ProviderSection({
           {loading ? "검색 중…" : "결과 없음"}
         </p>
       ) : (
-        keyedItems(hits, (hit) => JSON.stringify([hit.provider, hit.native_id, hit.latitude, hit.longitude, hit.name, hit.road_address, hit.address])).map(({ item: hit, key }) => {
-          const hasCoords = hit.latitude != null && hit.longitude != null;
+        keyedItems(hits, (hit) => JSON.stringify([hit.provider, hit.native_id, hit.lat, hit.lon, hit.name, hit.road_address, hit.address])).map(({ item: hit, key }) => {
+          const hasCoords = hit.lat != null && hit.lon != null;
           const selectionNotice = placeHitStorageBlockReason(hit);
           const selectable = hasCoords && isPlaceHitSelectable(hit);
           const isSelected = selectedHit === hit;
@@ -230,7 +230,7 @@ function ProviderSection({
               </span>
               <span className="text-muted-foreground">
                 {hasCoords
-                  ? `${hit.latitude!.toFixed(5)}, ${hit.longitude!.toFixed(5)}`
+                  ? `${hit.lat!.toFixed(5)}, ${hit.lon!.toFixed(5)}`
                   : "좌표 없음(선택 불가)"}
               </span>
               {selectionNotice ? (

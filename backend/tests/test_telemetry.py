@@ -118,6 +118,9 @@ async def test_scrape_checks_key_without_opening_a_db_session(monkeypatch):
         assert (await client.get("/readyz")).status_code == 200
         assert (await client.get("/")).status_code == 200
         assert (await client.get("/metrics")).status_code == 403
+        both = {"X-KTC-Api-Key": "metrics-test-key", "X-API-Key": "different"}
+        assert (await client.get("/metrics", headers=both)).status_code == 403
+        assert (await client.get("/metrics", headers={"X-KTC-Api-Key": "metrics-test-key"})).status_code == 200
         response = await client.get("/metrics", headers={"X-API-Key": "metrics-test-key"})
     assert response.status_code == 200
     assert "ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds" in response.text

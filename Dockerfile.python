@@ -77,3 +77,6 @@ HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
 CMD ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat", "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--", "dagster", "code-server", "start", "-h", "0.0.0.0", "-p", "12603", "-m", "ktc.dagster.definitions"]
 
 FROM runtime AS api
+# `GET /version`이 돌려주는 소스 커밋. 앞에 두면 커밋마다 계층을 다시 만들므로 맨 끝에 둔다.
+ARG KTC_GIT_COMMIT=
+ENV KTC_GIT_COMMIT=${KTC_GIT_COMMIT}

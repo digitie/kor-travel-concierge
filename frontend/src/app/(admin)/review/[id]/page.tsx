@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { withErrorRequestId } from "@/lib/error-request-id";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -63,11 +65,13 @@ export default function CandidateDetailPage() {
       let request:
         | { kind: "success" }
         | { kind: "error"; status: number | null };
+      let requestError: unknown = null;
       try {
         await prepareCandidateReopenCaches(queryClient, candidate.id);
         await reopenCandidate(candidate.undo);
         request = { kind: "success" };
       } catch (error) {
+        requestError = error;
         request = {
           kind: "error",
           status: error instanceof ApiRequestError ? error.status : null,
@@ -80,6 +84,7 @@ export default function CandidateDetailPage() {
       return {
         candidate,
         authoritative,
+        requestError,
         classification: classifyReviewUndoOutcome({
           request,
           authoritative: authoritative.detail,
@@ -88,7 +93,7 @@ export default function CandidateDetailPage() {
       };
     },
     onMutate: () => setRestoreError(null),
-    onSuccess: ({ candidate, authoritative, classification }) => {
+    onSuccess: ({ candidate, authoritative, classification, requestError }) => {
       if (
         classification === "restored" &&
         authoritative.canReselect
@@ -96,18 +101,22 @@ export default function CandidateDetailPage() {
         router.push(reviewHref(candidate.id));
         return;
       }
-      setRestoreError(
+      const message =
         classification === "stale"
           ? "다른 작업으로 후보 상태가 바뀌어 이 복구 요청을 사용할 수 없습니다. 최신 검수 큐에서 확인해 주세요."
           : classification === "forbidden"
             ? REVIEW_UNDO_FORBIDDEN_MESSAGE
-            : "복구 결과를 확인하지 못했습니다. 같은 버튼으로 다시 시도해 주세요.",
-      );
+            : "복구 결과를 확인하지 못했습니다. 같은 버튼으로 다시 시도해 주세요.";
+      setRestoreError(withErrorRequestId(
+        message,
+        requestError ?? (authoritative.detail.status === "error" ? authoritative.detail.error : null),
+      ));
     },
-    onError: () => {
-      setRestoreError(
+    onError: (error) => {
+      setRestoreError(withErrorRequestId(
         "복구 뒤 최신 후보 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.",
-      );
+        error,
+      ));
     },
   });
 
@@ -116,7 +125,7 @@ export default function CandidateDetailPage() {
       <div className="ktc-workspace w-full max-w-3xl">
         <Link
           href="/review"
-          className="inline-flex items-center gap-1.5 text-sm font-bold text-text-secondary transition-colors hover:text-brand"
+          className="inline-flex items-center gap-1.5 text-sm font-bold text-text-secondary transition-[color] hover:text-brand"
         >
           <ArrowLeftIcon className="size-4" />
           검수 큐로
@@ -180,7 +189,7 @@ export default function CandidateDetailPage() {
           )}
           {restoreError ? (
             <p role="alert" className="mt-3 text-sm text-destructive">
-              {restoreError}
+              <ErrorText>{restoreError}</ErrorText>
             </p>
           ) : null}
         </div>

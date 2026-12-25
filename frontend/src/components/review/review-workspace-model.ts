@@ -102,6 +102,7 @@ export class CandidateForwardAttemptError extends Error {
   ) {
     super(
       cause instanceof Error ? cause.message : "후보 처리 요청에 실패했습니다.",
+      { cause },
     );
     this.name = "CandidateForwardAttemptError";
     this.clientOperationId = clientOperationId;
@@ -122,6 +123,7 @@ export class CandidateResolveAttemptError extends Error {
   constructor(cause: unknown) {
     super(
       cause instanceof Error ? cause.message : "후보 처리 요청에 실패했습니다.",
+      { cause },
     );
     this.name = "CandidateResolveAttemptError";
     this.requestStatus = cause instanceof ApiRequestError ? cause.status : null;
@@ -201,8 +203,8 @@ export function hitPlace(
     name: hit.name,
     description: null,
     gemini_enriched_description: null,
-    latitude: hit.latitude ?? 0,
-    longitude: hit.longitude ?? 0,
+    lat: hit.lat ?? 0,
+    lon: hit.lon ?? 0,
     category: hit.category,
     official_address: hit.address,
     road_address: hit.road_address,
@@ -646,9 +648,18 @@ export function reviewCandidateActionStatus({
   deepLinkValidationPending,
   bulkBlocksCandidateActions,
 }: {
-  resolveMutation: { isPending: boolean };
-  deleteCandidatesMutation: { isPending: boolean };
-  reopenMutation: { isPending: boolean };
+  resolveMutation: {
+    isPending: boolean;
+    variables?: Pick<ResolveCommand, "candidateId" | "action">;
+  };
+  deleteCandidatesMutation: {
+    isPending: boolean;
+    variables?: readonly Pick<DeleteCandidateTarget, "id">[];
+  };
+  reopenMutation: {
+    isPending: boolean;
+    variables?: Pick<ReopenCommand, "descriptor">;
+  };
   detailDeletePending: boolean;
   deepLinkValidationPending: boolean;
   bulkBlocksCandidateActions: boolean;
@@ -660,5 +671,46 @@ export function reviewCandidateActionStatus({
     detailDeletePending ||
     deepLinkValidationPending ||
     bulkBlocksCandidateActions;
-  return { candidateActionPending };
+  return {
+    candidateActionPending,
+    pendingCandidateAction: pendingCandidateActionOf({
+      resolveMutation,
+      deleteCandidatesMutation,
+      reopenMutation,
+    }),
+  };
+}
+
+export type CandidateAction = ResolveCommand["action"] | "delete" | "reopen";
+
+/** 표의 줄에는 삭제(복구 화면은 복구) 단추만 있다. 저장과 제외의 진행은 오른쪽 양식의 단추가 보인다. */
+export function rowPendingCandidateId(
+  pending: { candidateId: number; action: CandidateAction } | null,
+  removedMode: boolean,
+): number | null {
+  return pending?.action === (removedMode ? "reopen" : "delete") ? pending.candidateId : null;
+}
+
+/** 누른 단추만 진행 중으로 보이도록 지금 처리하는 후보와 동작을 고른다. */
+function pendingCandidateActionOf({
+  resolveMutation: resolve,
+  deleteCandidatesMutation: remove,
+  reopenMutation: reopen,
+}: Pick<
+  Parameters<typeof reviewCandidateActionStatus>[0],
+  "resolveMutation" | "deleteCandidatesMutation" | "reopenMutation"
+>): { candidateId: number; action: CandidateAction } | null {
+  if (resolve.isPending && resolve.variables)
+    return {
+      candidateId: resolve.variables.candidateId,
+      action: resolve.variables.action,
+    };
+  const deleteTarget = remove.isPending ? remove.variables?.[0] : undefined;
+  if (deleteTarget) return { candidateId: deleteTarget.id, action: "delete" };
+  if (reopen.isPending && reopen.variables)
+    return {
+      candidateId: reopen.variables.descriptor.candidate_id,
+      action: "reopen",
+    };
+  return null;
 }

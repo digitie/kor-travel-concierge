@@ -19,10 +19,12 @@ import {
 } from "@kor-travel/ui/settings";
 import { AdminAccountsSection, type AdminRoleOption } from "@kor-travel/ui/settings-accounts";
 import { ExternalKeysScreen } from "@kor-travel/ui/public-api-keys";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useFieldIds } from "@kor-travel/ui/shared-fields";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useState } from "react";
 
+import { withErrorRequestId } from "@/lib/error-request-id";
 import { AdminAuditHistory } from "@/components/StatusDashboard";
 import { HelpTip } from "@/components/HelpTip";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -133,7 +135,7 @@ function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { session
       general: !view && (
         <SettingsBoundary sessionKey={sessionKey}
           state={settings ? "ready" : query.isError ? "error" : "loading"}
-          onRetry={() => void query.refetch()}>
+          errorMessage={withErrorRequestId("설정을 불러오지 못했습니다.", query.error)} onRetry={() => void query.refetch()}>
           {settings && <AiEngineSettings settings={settings} canEdit={canEdit} />}
           {settings && <PlaceResearchSettings sessionKey={sessionKey} />}
         </SettingsBoundary>
@@ -153,7 +155,7 @@ function SettingsContent({ view, sessionKey, canEdit }: SettingsView & { session
 function PlaceResearchSettings({ sessionKey }: { sessionKey: string }) {
   const requireSession = useRequireSession();
   const queryClient = useQueryClient();
-  const { data, isError, refetch } = useQuery({
+  const { data, error, isError, refetch } = useQuery({
     queryKey: AI_SEARCH_KEY,
     queryFn: getAiSearchSettings,
     staleTime: 0,
@@ -163,7 +165,7 @@ function PlaceResearchSettings({ sessionKey }: { sessionKey: string }) {
     return (
       <SettingsBoundary sessionKey={sessionKey} state={isError ? "error" : "loading"}
         loadingMessage="심층 조사 설정을 불러오는 중입니다."
-        errorMessage="심층 조사 설정을 불러오지 못했습니다." onRetry={() => void refetch()} />
+        errorMessage={withErrorRequestId("심층 조사 설정을 불러오지 못했습니다.", error)} onRetry={() => void refetch()} />
     );
   }
 
@@ -274,8 +276,8 @@ function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; ca
             id={promptIds.hintId}
             className={
               prepromptTooLong
-                ? "text-right text-[12px] text-destructive"
-                : "text-right text-[12px] text-text-secondary"
+                ? "text-right text-2xs text-destructive"
+                : "text-right text-2xs text-text-secondary"
             }
           >
             {preprompt.length.toLocaleString()} /{" "}
@@ -303,12 +305,12 @@ function providerKeyMessage(error: unknown): string | null {
 function ProviderKeySettings({ sessionKey, canEdit }: { sessionKey: string; canEdit: boolean }) {
   const requireSession = useRequireSession();
   const queryClient = useQueryClient();
-  const { data, isError, refetch } = useQuery({ queryKey: PROVIDER_KEYS_KEY, queryFn: getProviderKeys });
+  const { data, error, isError, refetch } = useQuery({ queryKey: PROVIDER_KEYS_KEY, queryFn: getProviderKeys });
   if (!data) {
     return (
       <SettingsBoundary sessionKey={sessionKey} state={isError ? "error" : "loading"}
         loadingMessage="제공기관 API 키를 불러오는 중입니다."
-        errorMessage="제공기관 API 키를 불러오지 못했습니다." onRetry={() => void refetch()} />
+        errorMessage={withErrorRequestId("제공기관 API 키를 불러오지 못했습니다.", error)} onRetry={() => void refetch()} />
     );
   }
   const change = async (values: Record<string, string | null>) => {
@@ -333,7 +335,7 @@ function ProviderKeySettings({ sessionKey, canEdit }: { sessionKey: string; canE
 
 function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
   const requireSession = useRequireSession();
-  const { data, isPending, isError, refetch } = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
+  const { data, error, isPending, isError, refetch } = useQuery({ queryKey: PUBLIC_KEYS_KEY, queryFn: listPublicApiKeys });
   // 세션이 바뀐 화면에서 보내지 않는다.
   const guarded = <A extends unknown[], T>(send: (...args: A) => Promise<T>) => async (...args: A) => {
     requireSession(canEdit);
@@ -343,7 +345,7 @@ function PublicApiKeySettings({ canEdit }: { canEdit: boolean }) {
     <ExternalKeysScreen
       keys={data}
       loading={isPending}
-      error={isError ? "외부에 발급한 키를 불러오지 못했습니다." : null}
+      error={isError ? withErrorRequestId("외부에 발급한 키를 불러오지 못했습니다.", error) : null}
       onRetry={() => void refetch()}
       onRefresh={refetch}
       canEdit={canEdit}
@@ -375,13 +377,14 @@ function LoginEventSettings({ sessionKey }: { sessionKey: string }) {
     queryFn: async () => ({ sessionKey, rows: await listLoginEvents() }),
   });
   const retry = () => void eventsQuery.refetch();
+  const errorMessage = withErrorRequestId("로그인 기록을 불러오지 못했습니다.", eventsQuery.error);
   return (
     <SettingsBoundary sessionKey={sessionKey} state={eventsQuery.isError && !eventsQuery.data ? "error" : "ready"}
-      errorMessage="로그인 기록을 불러오지 못했습니다." onRetry={retry}>
+      errorMessage={errorMessage} onRetry={retry}>
       <AuthEventSection sessionKey={sessionKey} rowsSessionKey={eventsQuery.data?.sessionKey ?? null}
         title="로그인 기록" description="최근 관리자 로그인·로그아웃 20건입니다."
         rows={eventsQuery.data?.rows.flatMap((event) => authEventRow(event) ?? [])}
-        loading={eventsQuery.isPending} error={eventsQuery.isError} onRetry={retry} />
+        loading={eventsQuery.isPending} error={eventsQuery.isError && <ErrorText>{errorMessage}</ErrorText>} onRetry={retry} />
     </SettingsBoundary>
   );
 }

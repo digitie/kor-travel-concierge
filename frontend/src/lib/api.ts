@@ -8,6 +8,7 @@ import type {
 } from "@kor-travel/ui/public-api-keys";
 import type { ProviderKeyItem } from "@kor-travel/ui/settings";
 import type { AiSearchConfig } from "@kor-travel/ui/ai-search";
+import { readRequestId, withRequestId } from "@kor-travel/ui/request-id";
 import {
   parseAiSearchSettings,
   type AiSearchSettingsResponse,
@@ -140,8 +141,8 @@ export type DestinationSummary = {
   name: string;
   description?: string | null;
   gemini_enriched_description?: string | null;
-  latitude: number;
-  longitude: number;
+  lat: number;
+  lon: number;
   category: string | null;
   category_code_suggestion?: string | null;
   sigungu_code?: string | null;
@@ -385,8 +386,8 @@ export type ResolveCandidateInput = {
   clientOperationId: string;
   placeId?: number;
   correctedName?: string;
-  latitude?: number;
-  longitude?: number;
+  lat?: number;
+  lon?: number;
   officialAddress?: string;
   roadAddress?: string;
   category?: string;
@@ -420,8 +421,8 @@ export type CandidateMutationPlace = {
   gemini_enriched_description: string | null;
   official_address: string | null;
   road_address: string | null;
-  latitude: number;
-  longitude: number;
+  lat: number;
+  lon: number;
   category: string | null;
   category_code_suggestion: string | null;
   sigungu_code: string | null;
@@ -495,7 +496,11 @@ export class ApiRequestError extends Error {
   readonly status: number;
   readonly body: unknown;
 
-  constructor(status: number, body: unknown, message: string) {
+  constructor(
+    status: number,
+    body: unknown,
+    message: string,
+  ) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
@@ -565,9 +570,13 @@ async function requestOk(path: string, init: RequestInit = {}): Promise<Response
     throw new ApiRequestError(
       response.status,
       body,
-      message
-        ? `API 요청 실패(${response.status}): ${message}`
-        : `API 요청 실패(${response.status})`,
+      // 문구 끝에 요청 번호를 붙인다. 화면은 `ErrorText`로 나눠 그리고, 다시 감싼 오류도 문구와 함께 따라간다.
+      withRequestId(
+        message
+          ? `API 요청 실패(${response.status}): ${message}`
+          : `API 요청 실패(${response.status})`,
+        readRequestId(body, response.headers),
+      ),
     );
   }
   return response;
@@ -582,6 +591,7 @@ export type ApiProbeResult = {
   ms: number;
   body: unknown;
   rawText: string;
+  requestId: string | null;
 };
 
 export async function probeApi(path: string): Promise<ApiProbeResult> {
@@ -607,6 +617,7 @@ export async function probeApi(path: string): Promise<ApiProbeResult> {
     ms: Math.round(ended - started),
     body,
     rawText,
+    requestId: readRequestId(body, response.headers),
   };
 }
 
@@ -1275,8 +1286,8 @@ export async function resolveCandidate(
         client_operation_id: input.clientOperationId,
         place_id: input.placeId,
         corrected_name: input.correctedName,
-        latitude: input.latitude,
-        longitude: input.longitude,
+        lat: input.lat,
+        lon: input.lon,
         official_address: input.officialAddress,
         road_address: input.roadAddress,
         category: input.category,
@@ -1487,8 +1498,8 @@ export type PlaceSearchHit = {
   address: string | null;
   road_address: string | null;
   // 일부 provider 결과는 좌표가 없을 수 있다(역/주차장/플랫폼명 등) → null 허용.
-  latitude: number | null;
-  longitude: number | null;
+  lat: number | null;
+  lon: number | null;
   category: string | null;
   storage_allowed: boolean;
   storage_block_reason: string | null;
@@ -1503,15 +1514,15 @@ export type SelectedPlaceHitEvidence = {
   name: string;
   address: string | null;
   road_address: string | null;
-  latitude: number | null;
-  longitude: number | null;
+  lat: number | null;
+  lon: number | null;
   category: string | null;
 };
 
 export type PlaceOpinion = {
   best_name?: string;
-  latitude?: number;
-  longitude?: number;
+  lat?: number;
+  lon?: number;
   category?: string;
   confidence?: number;
   reason?: string;
@@ -1735,8 +1746,8 @@ export type PlaceDetail = {
     legal_dong_name: string | null;
     official_address: string | null;
     road_address: string | null;
-    latitude: number | null;
-    longitude: number | null;
+    lat: number | null;
+    lon: number | null;
     is_geocoded: boolean;
     description: string | null;
     gemini_enriched_description: string | null;

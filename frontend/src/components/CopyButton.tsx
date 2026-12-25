@@ -40,7 +40,7 @@ export function CopyButton({
         {copied ? copiedLabel : label}
       </Button>
       {copyError ? (
-        <p role="alert" className="text-[11px] text-destructive">
+        <p role="alert" className="text-2xs text-destructive">
           클립보드 복사에 실패했습니다. 오류 상세를 직접 선택해 복사하세요.
         </p>
       ) : null}

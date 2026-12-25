@@ -6,11 +6,12 @@ import { ApiCheckSection, SettingsWorkspace, SettingsBoundary } from "@kor-trave
 import { SupplyApiHeading } from "@/components/SupplyApiHeading";
 
 import { useQuery } from "@tanstack/react-query";
-import { Loader2Icon, PlayIcon } from "lucide-react";
+import { PlayIcon } from "lucide-react";
 import { useState } from "react";
 
 import { CopyButton } from "@/components/CopyButton";
 import { EmptyState, Panel } from "@/components/panels";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -220,7 +221,7 @@ function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession>
               </SelectGroup>
             </SelectContent>
           </Select>
-          <p className="text-[12px] text-text-secondary">
+          <p className="text-2xs text-text-secondary">
             {endpoint.description}
           </p>
         </Field>
@@ -317,13 +318,9 @@ function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession>
         <Button
           type="button"
           onClick={runProbe}
-          disabled={probe.isPending}
+          loading={probe.isPending}
         >
-          {probe.isPending ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <PlayIcon data-icon="inline-start" />
-          )}
+          <ButtonIcon loading={probe.isPending} icon={PlayIcon} />
           실행
         </Button>
 
@@ -345,7 +342,7 @@ function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession>
           ) : probe.data ? (
             <ResponseView result={probe.data} />
           ) : probe.error ? (
-            <p className="text-[13px] text-destructive">
+            <p className="text-xs text-destructive">
               {probe.error}
             </p>
           ) : (

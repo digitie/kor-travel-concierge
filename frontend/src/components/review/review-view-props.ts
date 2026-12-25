@@ -66,6 +66,7 @@ const triageProgressPanelKeys = [
   "triageRemaining",
   "lastProcessed",
   "candidateActionPending",
+  "pendingCandidateAction",
   "reviewUndoStateRef",
   "requestCandidateReopen",
   "reviewUndoError",
@@ -126,6 +127,7 @@ const reviewQueueSidebarKeys = [
   "someLoadedCandidatesSelected",
   "bulkSelectionLimitReached",
   "candidateActionPending",
+  "pendingCandidateAction",
   "deepLinkItem",
   "toggleAllLoadedCandidates",
   "toggleCandidateSelection",
@@ -154,6 +156,7 @@ export function reviewQueueSidebarProps(
 }
 
 const reviewCandidateEditorKeys = [
+  "isTriage",
   "selected",
   "deepLinkedCandidateId",
   "deepLinkDetailQuery",
@@ -185,6 +188,7 @@ const reviewCandidateEditorKeys = [
   "coordsOutOfKorea",
   "canSave",
   "candidateActionPending",
+  "pendingCandidateAction",
   "resolveMutation",
   "queueScope",
   "nearbyConflict",
@@ -240,6 +244,7 @@ const reviewCandidateDetailDialogKeys = [
   "detailDeletePending",
   "setDetailId",
   "candidateActionPending",
+  "pendingCandidateAction",
   "reopenMutation",
   "requestCandidateReopen",
   "setDetailDeletePending",
@@ -284,6 +289,7 @@ const reviewCandidateDeleteDialogKeys = [
   "deleteTargetScopeRef",
   "setDeleteTarget",
   "candidateActionPending",
+  "pendingCandidateAction",
   "deleteTargetActionable",
   "queueScopeRef",
   "deleteCandidatesMutation",
@@ -395,6 +401,7 @@ const reviewQueueRowsKeys = [
   "someLoadedCandidatesSelected",
   "bulkSelectionLimitReached",
   "candidateActionPending",
+  "pendingCandidateAction",
   "deepLinkItem",
   "toggleAllLoadedCandidates",
   "toggleCandidateSelection",
@@ -442,6 +449,7 @@ export function reviewCandidateSummaryProps(
 }
 
 const reviewCandidateActionsKeys = [
+  "isTriage",
   "selected",
   "authoritativeRecoveryCandidate",
   "recoveryDetailQuery",
@@ -475,6 +483,7 @@ const reviewCandidateActionsKeys = [
   "coordsOutOfKorea",
   "canSave",
   "candidateActionPending",
+  "pendingCandidateAction",
   "resolveMutation",
   "queueScope",
   "nearbyConflict",
@@ -534,6 +543,7 @@ const reviewQueueContentsKeys = [
   "someLoadedCandidatesSelected",
   "bulkSelectionLimitReached",
   "candidateActionPending",
+  "pendingCandidateAction",
   "deepLinkItem",
   "toggleAllLoadedCandidates",
   "toggleCandidateSelection",
@@ -566,6 +576,7 @@ export function reviewPlaceSearchProps(
 }
 
 const reviewCandidateConfirmationKeys = [
+  "isTriage",
   "form",
   "activeSelectedHit",
   "categoriesQuery",
@@ -575,6 +586,7 @@ const reviewCandidateConfirmationKeys = [
   "canSave",
   "selectedActionable",
   "candidateActionPending",
+  "pendingCandidateAction",
   "resolveMutation",
   "selected",
   "queueScope",

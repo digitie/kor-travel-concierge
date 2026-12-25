@@ -61,8 +61,8 @@ export function selectedHitEvidence(
     name: selected.hit.name,
     address: selected.hit.address,
     road_address: selected.hit.road_address,
-    latitude: selected.hit.latitude,
-    longitude: selected.hit.longitude,
+    lat: selected.hit.lat,
+    lon: selected.hit.lon,
     category: selected.hit.category,
   };
 }
@@ -78,8 +78,8 @@ export function buildCreatePlaceResolution(
   return {
     action: "create_place",
     correctedName: form.name,
-    latitude: Number(form.latitude),
-    longitude: Number(form.longitude),
+    lat: Number(form.latitude),
+    lon: Number(form.longitude),
     officialAddress: selected?.hit.address ?? undefined,
     roadAddress: selected?.hit.road_address ?? undefined,
     category: form.category || undefined,
@@ -97,8 +97,8 @@ export function isSelectedHitModified(
 ): boolean {
   return (
     form.name.trim() !== selected.hit.name.trim() ||
-    Number(form.latitude) !== selected.hit.latitude ||
-    Number(form.longitude) !== selected.hit.longitude ||
+    Number(form.latitude) !== selected.hit.lat ||
+    Number(form.longitude) !== selected.hit.lon ||
     (form.category.trim() || null) !== selected.hit.category
   );
 }
@@ -124,8 +124,8 @@ function normalizeNearbyPlace(value: unknown): NearbyPlaceCandidate | null {
   const placeId = asNumber(item?.place_id);
   const name = typeof item?.name === "string" ? item.name : null;
   const distanceMeters = asNumber(item?.distance_m ?? item?.distance_meters);
-  const latitude = asNumber(item?.latitude);
-  const longitude = asNumber(item?.longitude);
+  const latitude = asNumber(item?.lat);
+  const longitude = asNumber(item?.lon);
   if (
     placeId == null ||
     name == null ||

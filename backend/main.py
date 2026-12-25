@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager, suppress
 
 import uvicorn
@@ -36,7 +37,7 @@ from sqlalchemy import text
 from ktc import telemetry
 from ktc.api import ops as ops_api
 from ktc.api import router
-from ktc.api.routes import SELECTED_HIT_ERRORS
+from ktc.api.routes import REQUEST_VALUE_ERRORS
 from ktc.core import database, ops_console
 from ktc.core.access_log import install_log_redaction
 from ktc.core.config import get_settings
@@ -112,6 +113,9 @@ def create_app() -> FastAPI:
         description="Travel Concierge Admin UI 운영 API",
         version="0.1.0",
         lifespan=lifespan,
+        # 문서 화면은 로컬에서만 연다(공용 규약 S12). 명세 `/openapi.json`은 어디서나 준다.
+        docs_url="/docs" if settings.is_local_env else None,
+        redoc_url="/redoc" if settings.is_local_env else None,
     )
 
     # CORS: 개발·E2E에서 사용하는 프론트엔드 origin을 허용한다.
@@ -121,6 +125,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # 다른 origin의 화면도 오류를 알릴 때 쓸 요청 번호와, 다시 물을 때까지 기다릴 시간을 읽을 수 있어야 한다.
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
 
     @app.middleware("http")
@@ -154,7 +160,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         detail = safe_validation_errors(
-            exc.errors(), request=request, public_value_errors=SELECTED_HIT_ERRORS
+            exc.errors(), request=request, public_value_errors=REQUEST_VALUE_ERRORS
         )
         return JSONResponse(status_code=422, content={"detail": detail})
 
@@ -189,11 +195,28 @@ def create_app() -> FastAPI:
     def health() -> dict[str, str]:
         return liveness()
 
+    @app.get("/version")
+    def version() -> dict[str, str | None]:
+        """지금 도는 API의 판과 소스 커밋. 커밋 없이 만든 이미지에서는 null이다."""
+        return {
+            "service": "kor-travel-concierge-api",
+            "version": app.version,
+            "commit": os.environ.get("KTC_GIT_COMMIT") or None,
+        }
+
     async def _database_ping() -> None:
         async with database.engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
 
-    @app.get("/readyz")
+    @app.get(
+        "/readyz",
+        responses={
+            503: {
+                "description": "DB에 닿지 못해 준비되지 않았다. 본문의 모양은 200과 같다.",
+                "content": {"application/json": {"schema": {}}},
+            }
+        },
+    )
     async def readyz() -> JSONResponse:
         """DB에 2초 안에 닿을 때만 준비 완료다. 실패 원문은 응답에 싣지 않는다."""
         probe = await bounded_probe(_database_ping, timeout_seconds=2.0)

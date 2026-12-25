@@ -79,6 +79,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.python
+      args:
+        # GET /version이 알려 줄 소스 커밋. 넣지 않으면 null이다.
+        KTC_GIT_COMMIT: ${KTC_GIT_COMMIT:-}
     command: python -m ktc.cli api --host 0.0.0.0 --port 8000
     env_file: *app-env-file
     ports:

@@ -1185,6 +1185,11 @@ async def test_candidate_and_place_detail_and_delete(
     assert place_detail.status_code == 200
     pj = place_detail.json()
     assert pj["place"]["name"] == "감천문화마을"
+    # 장소 응답은 공용 규약의 이름과 옛 이름을 같은 값으로 함께 준다.
+    listed = (await client.get("/api/v1/destinations")).json()["items"][0]
+    for place_json in (pj["place"], listed):
+        assert (place_json["lat"], place_json["lon"]) == (place_json["latitude"], place_json["longitude"])
+        assert place_json["lat"] is not None
     assert pj["place"]["detailed_research_content"] == "딥리서치 결과"
     assert pj["stats"]["mention_count"] == 2
     assert pj["stats"]["video_count"] == 1
@@ -1463,8 +1468,8 @@ async def test_candidate_resolve_rolls_back_place_and_audit_together(
                 "expected_revision": 1,
                 "action": "create_place",
                 "corrected_name": "rollback 장소",
-                "latitude": 35.0,
-                "longitude": 129.0,
+                "lat": 35.0,
+                "lon": 129.0,
             },
         )
 
@@ -1542,8 +1547,8 @@ async def test_resolve_finalizer_rejects_force_exclude_after_audit_commit(
             "expected_revision": 1,
             "action": "create_place",
             "corrected_name": "응답 전 제외 API 장소",
-            "latitude": 35.1587,
-            "longitude": 129.1604,
+            "lat": 35.1587,
+            "lon": 129.1604,
         },
     )
 
@@ -2043,8 +2048,8 @@ async def test_create_place_operation_marker_is_invalidated_by_place_only_update
             "expected_revision": 1,
             "action": "create_place",
             "corrected_name": "operation revision 장소",
-            "latitude": 35.123,
-            "longitude": 129.123,
+            "lat": 35.123,
+            "lon": 129.123,
             "duplicate_resolution": "create_new",
         },
     )
@@ -2636,8 +2641,8 @@ async def test_resolve_candidate_persists_google_selected_hit(
             "expected_revision": 1,
             "action": "create_place",
             "corrected_name": "Google 선택 장소",
-            "latitude": 37.0,
-            "longitude": 127.0,
+            "lat": 37.0,
+            "lon": 127.0,
             "api_source": "google",
             "selected_hit": {
                 "provider": "google",
@@ -2646,8 +2651,8 @@ async def test_resolve_candidate_persists_google_selected_hit(
                 "searched_at": "2026-07-13T01:00:00Z",
                 "selected_at": "2026-07-13T01:00:01Z",
                 "name": "Google 선택 장소",
-                "latitude": 37.0,
-                "longitude": 127.0,
+                "lat": 37.0,
+                "lon": 127.0,
             },
         },
     )
@@ -2680,16 +2685,16 @@ async def test_resolve_candidate_rejects_invalid_selected_hit_timestamps(client)
         "searched_at": "2026-07-13T01:00:00Z",
         "selected_at": "2026-07-13T01:00:01Z",
         "name": "타임스탬프 검증 장소",
-        "latitude": 37.0,
-        "longitude": 127.0,
+        "lat": 37.0,
+        "lon": 127.0,
     }
     payload = {
         "client_operation_id": _client_operation_id(),
         "expected_revision": 1,
         "action": "create_place",
         "corrected_name": "타임스탬프 검증 장소",
-        "latitude": 37.0,
-        "longitude": 127.0,
+        "lat": 37.0,
+        "lon": 127.0,
         "selected_hit": selected_hit,
     }
 
@@ -2776,8 +2781,8 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
         "name": "새관광지 원본",
         "address": "부산 해운대구 원본동 1",
         "road_address": "부산 해운대구 원본로 1",
-        "latitude": 35.1588,
-        "longitude": 129.1604,
+        "lat": 35.1588,
+        "lon": 129.1604,
         "category": "여행 > 관광지",
     }
     payload = {
@@ -2787,8 +2792,8 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
         "corrected_name": "새 관광지",
         "official_address": "부산광역시 해운대구 수정동 1",
         "road_address": "부산광역시 해운대구 수정로 1",
-        "latitude": 35.1588,
-        "longitude": 129.1604,
+        "lat": 35.1588,
+        "lon": 129.1604,
         "selected_hit": selected_hit,
     }
 
@@ -2802,6 +2807,8 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
     assert detail["nearby_places"][0]["place_id"] == existing_id
     assert detail["nearby_places"][0]["distance_m"] < 100
     assert detail["nearby_places"][0]["name_compatible"] is False
+    nearby = detail["nearby_places"][0]
+    assert (nearby["lat"], nearby["lon"]) == (nearby["latitude"], nearby["longitude"])
 
     merged = await client.post(
         f"/api/v1/destinations/unmatched/{merge_candidate_id}/resolve",
@@ -2850,6 +2857,8 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
         assert audited_hit["native_id"] == "kakao-near-123"
         assert audited_hit["query"] == "새 관광지"
         assert audited_hit["name"] == "새관광지 원본"
+        # 요청은 lat/lon이지만 기록에는 전과 같은 이름으로 남는다.
+        assert (audited_hit["latitude"], audited_hit["longitude"]) == (35.1588, 129.1604)
         last_operation = candidate.provider_evidence_json["review"][
             "last_client_operation"
         ]
@@ -2866,6 +2875,7 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
         assert audited_hit["selected_at"]
         resolution = audit_payload["resolution"]
         assert resolution["selection"]["original"]["name"] == "새관광지 원본"
+        assert resolution["selection"]["original"]["latitude"] == 35.1588
         assert resolution["final"]["name"] == "기존 관광지"
         assert resolution["nearby"]["decision"] == "merge_existing"
         assert resolution["nearby"]["selected_place_id"] == existing_id
@@ -3313,3 +3323,36 @@ async def test_source_target_videos_union(client, session):
         await client.get(f"/api/v1/source-targets/{target.id}/videos")
     ).json()
     assert {v["video_id"] for v in videos} == {"uvid1", "uvid2", "uvid3"}
+
+
+async def test_correct_place_takes_lat_and_lon(client, session_factory):
+    from ktc.models import TravelPlace
+
+    async with session_factory() as s:
+        place = TravelPlace(name="좌표 보정", latitude=35.1, longitude=129.1, is_geocoded=False)
+        s.add(place)
+        await s.commit()
+        place_id = place.place_id
+
+    path = f"/api/v1/destinations/{place_id}/correct"
+    alone = await client.post(path, json={"lat": 35.2})
+    assert alone.status_code == 400
+    moved = await client.post(path, json={"lat": 35.2, "lon": 129.2})
+    assert moved.status_code == 200, moved.text
+    async with session_factory() as s:
+        place = await s.get(TravelPlace, place_id)
+        assert (place.latitude, place.longitude) == (35.2, 129.2)
+        (log,) = [row for row in await audit_service.list_recent(s) if row.action == "place.correct"]
+        assert json.loads(log.payload_json) == {"latitude": 35.2, "longitude": 129.2}
+
+
+async def test_merge_suggestions_give_both_coordinate_names(client, session_factory):
+    from ktc.models import TravelPlace
+
+    async with session_factory() as s:
+        base = TravelPlace(name="성심당", latitude=36.3271, longitude=127.4270, is_geocoded=True)
+        s.add_all([base, TravelPlace(name="성심당 본점", latitude=36.3272, longitude=127.4271, is_geocoded=True)])
+        await s.commit()
+        place_id = base.place_id
+    (found,) = (await client.get(f"/api/v1/destinations/{place_id}/merge-suggestions")).json()["suggestions"]
+    assert (found["lat"], found["lon"]) == (found["latitude"], found["longitude"]) == (36.3272, 127.4271)

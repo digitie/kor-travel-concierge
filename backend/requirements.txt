@@ -27,4 +27,4 @@ python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379
 
 # 공용 HTTP, 운영 콘솔(ops), 암호화 저장(secrets), 접근 키(web)만 설치해 API/MCP에 Dagster를
 # 적재하지 않는다. cryptography 정확 버전은 application-constraints.txt가 고정한다.
-kor-travel-common[http,ops,pg,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@7f6f163744504348d6eaf96652534814764de77f#subdirectory=packages/py/kor-travel-common
+kor-travel-common[http,ops,pg,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@5c0c9b51655e06290fd283132fae2468b701a2de#subdirectory=packages/py/kor-travel-common

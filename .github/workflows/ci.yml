@@ -35,7 +35,7 @@ jobs:
 
   policy:
     # 의존성 버전, 문서, 작업 일지, 할 일, migration, 경보 규칙, 설치 계약. 설정은 kor-travel-common.policy.toml.
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@3bb99bee97d64e87beab2a279f1f219e09fb35e0
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@b021bf742e74e126792864dd6e6c938caea79df2
 
   backend:
     # 이미지(Dockerfile.python)와 같은 requirements·constraints로 설치하고 실제 PostGIS에서 돈다.
@@ -96,10 +96,20 @@ jobs:
         run: python backend/scripts/export_openapi.py --check
       - name: Check collection catalog
         run: python -m kortravelcommon.collection_spec ktc.services.collection_catalog:CATALOG
+      # 시험 DB는 모델로 바로 만든다. migration은 설치된 공용 생성기를 부르므로 빈 DB에 처음부터 끝까지 따로 적용해 본다.
+      - name: 빈 DB에 migration 모두 적용
+        env:
+          PGPASSWORD: ktc
+          DATABASE_URL: postgresql+asyncpg://postgres:ktc@127.0.0.1:5432/ktc_migrations
+        run: |
+          psql -h 127.0.0.1 -U postgres -d ktc_test -v ON_ERROR_STOP=1 -qc "CREATE DATABASE ktc_migrations"
+          python -m alembic upgrade head
+          python -m alembic current --check-heads
       - name: pytest
         working-directory: backend
         # 느린 시험 상위 목록을 남겨 다음 최적화(샤딩·고정 비용)의 근거로 쓴다.
-        run: python -m pytest -q --durations=40 --durations-min=0.5
+        # `-q`는 pytest.ini에 있다. 또 쓰면 통과와 건너뛴 수가 나오지 않는다. `-rs`는 건너뛴 까닭을 적는다.
+        run: python -m pytest -rs --durations=40 --durations-min=0.5
 
   frontend:
     needs: changes
@@ -154,7 +164,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@3bb99bee97d64e87beab2a279f1f219e09fb35e0
+      - uses: digitie/kor-travel-common/.github/actions/gate@b021bf742e74e126792864dd6e6c938caea79df2
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |

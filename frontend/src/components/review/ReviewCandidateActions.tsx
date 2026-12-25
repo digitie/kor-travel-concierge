@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
   reviewCandidateActionsProps,
   reviewCandidateConfirmationProps,
@@ -8,6 +9,7 @@ import {
 
 import { ConfirmForm } from "@/components/review/ConfirmForm";
 import { SearchResultsPanel } from "@/components/review/SearchResultsPanel";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { UnmatchedCandidate } from "@/lib/api";
@@ -60,18 +62,13 @@ function RemovedCandidateRecoveryPanel({
       ) : null}
       <Button
         type="button"
-        disabled={
-          pending || verificationPending || authoritativeCandidate == null
-        }
+        loading={pending}
+        disabled={verificationPending || authoritativeCandidate == null}
         onClick={() => {
           if (authoritativeCandidate) onRestore(authoritativeCandidate);
         }}
       >
-        {pending ? (
-          <Loader2Icon data-icon="inline-start" className="animate-spin" />
-        ) : (
-          <RotateCcwIcon data-icon="inline-start" />
-        )}
+        <ButtonIcon loading={pending} icon={RotateCcwIcon} />
         검수 대기로 복구
       </Button>
       {verificationPending ? (
@@ -81,8 +78,10 @@ function RemovedCandidateRecoveryPanel({
       ) : authoritativeCandidate == null ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-xs text-destructive">
-            {verificationError ??
-              "최신 복구 정보를 신뢰할 수 없어 복구를 중지했습니다."}
+            <ErrorText>
+              {verificationError ??
+                "최신 복구 정보를 신뢰할 수 없어 복구를 중지했습니다."}
+            </ErrorText>
           </p>
           <Button type="button" size="xs" variant="outline" onClick={onVerify}>
             최신 상세 다시 확인
@@ -94,6 +93,7 @@ function RemovedCandidateRecoveryPanel({
 }
 
 function ReviewCandidateConfirmation({
+  isTriage,
   form,
   activeSelectedHit,
   categoriesQuery,
@@ -103,6 +103,7 @@ function ReviewCandidateConfirmation({
   canSave,
   selectedActionable,
   candidateActionPending,
+  pendingCandidateAction,
   resolveMutation,
   selected,
   queueScope,
@@ -117,6 +118,7 @@ function ReviewCandidateConfirmation({
   if (!selected) return null;
   return (
     <ConfirmForm
+      candidateId={selected.id}
       form={form}
       selectedHit={activeSelectedHit}
       categories={categoriesQuery.data ?? []}
@@ -126,6 +128,12 @@ function ReviewCandidateConfirmation({
       canSave={canSave}
       selectedActionable={selectedActionable}
       candidateActionPending={candidateActionPending}
+      pendingAction={
+        pendingCandidateAction?.candidateId === selected.id
+          ? pendingCandidateAction.action
+          : null
+      }
+      announceResolutionError={isTriage}
       resolutionError={
         resolveMutation.error &&
         resolveMutation.variables?.candidateId === selected.id &&

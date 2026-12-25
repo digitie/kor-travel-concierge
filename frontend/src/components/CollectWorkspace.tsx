@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { OpsToneBadge } from "@kor-travel/ui/ops";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,6 +19,7 @@ import {
   ACTION_BUTTON_WIDTH_CLASS,
   RunActionButtons,
 } from "@/components/RunActionButtons";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -55,6 +57,11 @@ import {
   formatTime,
   intervalLabel,
 } from "@/lib/format";
+
+/** 지금 처리 중인 요청의 입력. 진행 중이 아니면 undefined다. */
+function pendingInput<T>(mutation: { isPending: boolean; variables?: T }) {
+  return mutation.isPending ? mutation.variables : undefined;
+}
 
 export function CollectWorkspace() {
   const queryClient = useQueryClient();
@@ -153,10 +160,10 @@ export function CollectWorkspace() {
               size="sm"
               variant="outline"
               className="w-full"
-              disabled={poiBatchMutation.isPending}
+              loading={poiBatchMutation.isPending}
               onClick={() => poiBatchMutation.mutate()}
             >
-              <ListChecksIcon data-icon="inline-start" />
+              <ButtonIcon loading={poiBatchMutation.isPending} icon={ListChecksIcon} />
               미처리 영상 POI 추출(묶음)
             </Button>
             <PoiBatchFeedback
@@ -184,8 +191,8 @@ export function CollectWorkspace() {
           onDetailTarget={setDetailTarget}
           onEditTarget={setEditTarget}
           onDeleteTarget={(id) => deleteTargetMutation.mutate(id)}
-          isDeleting={deleteTargetMutation.isPending}
-          isRunningNow={runNowMutation.isPending}
+          deletingTargetId={pendingInput(deleteTargetMutation)}
+          runningTargetId={pendingInput(runNowMutation)?.id}
         />
       </div>
 
@@ -236,7 +243,7 @@ function ActiveRunSummary({
       />
       {errorMessage ? (
         <p role="alert" className="text-xs text-destructive">
-          {errorMessage}
+          <ErrorText>{errorMessage}</ErrorText>
         </p>
       ) : null}
       <div className="flex items-center justify-between gap-2">
@@ -244,13 +251,13 @@ function ActiveRunSummary({
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <OpsToneBadge entry={crawlRunStatus(run)} />
             <div className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-bold leading-snug">
+              <span className="truncate text-xs font-bold leading-snug">
                 {runTargetValue(run)}
                 <span className="ml-1 font-normal text-text-secondary">
                   · {run.job_type_label ?? jobTypeDisplayLabel(run.job_type)}
                 </span>
               </span>
-              <span className="truncate text-[12px] text-text-secondary">
+              <span className="truncate text-2xs text-text-secondary">
                 {run.current_message ??
                   latestRunLog(run) ??
                   "상세 로그 대기 중"}
@@ -258,7 +265,7 @@ function ActiveRunSummary({
             </div>
           </div>
         ) : (
-          <span className="text-[13px] text-text-secondary">
+          <span className="text-xs text-text-secondary">
             실행 중이거나 대기 중인 작업이 없습니다.
           </span>
         )}
@@ -290,85 +297,84 @@ function OneTimeJobsPanel({
       </div>
       {errorMessage ? (
         <p role="alert" className="px-3 text-xs text-destructive">
-          {errorMessage}
+          <ErrorText>{errorMessage}</ErrorText>
         </p>
       ) : null}
       {runs.length > 0 ? (
-        <div className="overflow-x-auto">
-          <LiveTable
-            data={runs}
-            getRowId={(run) => String(run.job_id)}
-            columns={[
-              {
-                id: "column-0",
-                header: () => <>대상</>,
-                enableSorting: false,
-                meta: { cellClassName: undefined, headerClassName: undefined },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <div className="flex max-w-[18rem] flex-col gap-1 whitespace-normal">
-                      <span className="text-[11px] font-bold tracking-[0.05em] text-text-secondary uppercase">
-                        {run.target_type_label ??
-                          targetTypeDisplayLabel(run.target_type)}
-                      </span>
-                      <span className="font-bold leading-snug">
-                        {runTargetValue(run)}
-                      </span>
-                    </div>
-                  </>
-                ),
-              },
-              {
-                id: "column-1",
-                header: () => <>상태</>,
-                enableSorting: false,
-                meta: { cellClassName: undefined, headerClassName: undefined },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <OpsToneBadge entry={crawlRunStatus(run)} />
-                  </>
-                ),
-              },
-              {
-                id: "column-2",
-                header: () => <>최근 실행</>,
-                enableSorting: false,
-                meta: { cellClassName: undefined, headerClassName: undefined },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <span className="text-[13px] text-text-secondary">
-                      {formatDateTimeShort(run.finished_at ?? run.created_at)}
+        <LiveTable
+          ariaLabel="최근 1회성 수집"
+          data={runs}
+          getRowId={(run) => String(run.job_id)}
+          columns={[
+            {
+              id: "column-0",
+              header: () => <>대상</>,
+              enableSorting: false,
+              meta: { cellClassName: undefined, headerClassName: undefined },
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <div className="flex max-w-[18rem] flex-col gap-1 whitespace-normal">
+                    <span className="text-2xs font-bold text-text-secondary">
+                      {run.target_type_label ??
+                        targetTypeDisplayLabel(run.target_type)}
                     </span>
-                  </>
-                ),
+                    <span className="font-bold leading-snug">
+                      {runTargetValue(run)}
+                    </span>
+                  </div>
+                </>
+              ),
+            },
+            {
+              id: "column-1",
+              header: () => <>상태</>,
+              enableSorting: false,
+              meta: { cellClassName: undefined, headerClassName: undefined },
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <OpsToneBadge entry={crawlRunStatus(run)} />
+                </>
+              ),
+            },
+            {
+              id: "column-2",
+              header: () => <>최근 실행</>,
+              enableSorting: false,
+              meta: { cellClassName: undefined, headerClassName: undefined },
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <span className="text-xs text-text-secondary">
+                    {formatDateTimeShort(run.finished_at ?? run.created_at)}
+                  </span>
+                </>
+              ),
+            },
+            {
+              id: "column-3",
+              header: () => <>액션</>,
+              enableSorting: false,
+              meta: {
+                cellClassName: undefined,
+                headerClassName: "text-right",
               },
-              {
-                id: "column-3",
-                header: () => <>액션</>,
-                enableSorting: false,
-                meta: {
-                  cellClassName: undefined,
-                  headerClassName: "text-right",
-                },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <div className="flex flex-wrap items-start justify-end gap-1">
-                      <Link
-                        href={`/jobs/${run.job_id}`}
-                        className={`${buttonVariants({ variant: "outline", size: "xs" })} ${ACTION_BUTTON_WIDTH_CLASS}`}
-                      >
-                        상세
-                      </Link>
-                      <RunActionButtons run={run} />
-                    </div>
-                  </>
-                ),
-              },
-            ]}
-            stickyHeader
-            manualSorting
-          />
-        </div>
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <div className="flex flex-wrap items-start justify-end gap-1">
+                    <Link
+                      href={`/jobs/${run.job_id}`}
+                      className={`${buttonVariants({ variant: "outline", size: "xs" })} ${ACTION_BUTTON_WIDTH_CLASS}`}
+                    >
+                      상세
+                    </Link>
+                    <RunActionButtons run={run} />
+                  </div>
+                </>
+              ),
+            },
+          ]}
+          stickyHeader
+          manualSorting
+        />
       ) : (
         <div className="px-3">
           <EmptyState>
@@ -388,8 +394,8 @@ function JobsPanel({
   onDetailTarget,
   onEditTarget,
   onDeleteTarget,
-  isDeleting,
-  isRunningNow,
+  deletingTargetId,
+  runningTargetId,
 }: {
   targets: SourceTargetSummary[];
   errorMessage: string | null;
@@ -397,8 +403,9 @@ function JobsPanel({
   onDetailTarget: (target: SourceTargetSummary) => void;
   onEditTarget: (target: SourceTargetSummary) => void;
   onDeleteTarget: (id: number) => void;
-  isDeleting: boolean;
-  isRunningNow: boolean;
+  /** 지금 처리 중인 대상. 다른 줄의 같은 단추는 그동안 막는다. */
+  deletingTargetId: number | undefined;
+  runningTargetId: number | undefined;
 }) {
   // #7: "지금 실행" 클릭 시 강제 다운로드 여부를 묻는 다이얼로그.
   const [runNowTarget, setRunNowTarget] = useState<SourceTargetSummary | null>(
@@ -415,12 +422,13 @@ function JobsPanel({
       </div>
       {errorMessage ? (
         <p role="alert" className="px-3 text-xs text-destructive">
-          {errorMessage}
+          <ErrorText>{errorMessage}</ErrorText>
         </p>
       ) : null}
       {targets.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <LiveTable
+            ariaLabel="반복 작업"
             data={targets}
             getRowId={(target) => String(target.id)}
             columns={[
@@ -437,7 +445,7 @@ function JobsPanel({
                       title={target.target_label ?? target.display_name ?? target.source_value}
                       onClick={() => onDetailTarget(target)}
                     >
-                      <span className="truncate text-[11px] font-bold tracking-[0.05em] text-text-secondary uppercase">
+                      <span className="truncate text-2xs font-bold text-text-secondary">
                         {target.target_type_label ??
                           targetTypeDisplayLabel(target.target_type)}
                       </span>
@@ -457,9 +465,9 @@ function JobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (
                   <>
-                    <div className="flex flex-col text-[13px]">
+                    <div className="flex flex-col text-xs">
                       <span>{intervalLabel(target.scan_interval_minutes)}</span>
-                      <span className="text-[12px] text-text-secondary">
+                      <span className="text-2xs text-text-secondary">
                         회당 {target.max_videos ?? "-"}개
                       </span>
                     </div>
@@ -489,13 +497,13 @@ function JobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (
                   <>
-                    <div className="flex flex-col text-[13px]">
+                    <div className="flex flex-col text-xs">
                       <span>
                         {target.max_runs === 0
                           ? `무한 (${target.run_count}회)`
                           : `${target.run_count}/${target.max_runs}회`}
                       </span>
-                      <span className="text-[12px] text-text-secondary">
+                      <span className="text-2xs text-text-secondary">
                         최근 {formatTime(target.last_crawled_at)}
                       </span>
                     </div>
@@ -509,7 +517,7 @@ function JobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (
                   <>
-                    <div className="flex flex-col text-[12px] text-text-secondary">
+                    <div className="flex flex-col text-2xs text-text-secondary">
                       <span>다음 {formatDateTime(target.next_crawl_at)}</span>
                       <span>스캔 {formatDateTime(target.last_scan_at)}</span>
                     </div>
@@ -533,11 +541,11 @@ function JobsPanel({
                         }
                       />
                       {target.last_scan_error ? (
-                        <span className="line-clamp-2 text-[12px] text-destructive">
+                        <span className="line-clamp-2 text-2xs text-destructive">
                           {target.last_scan_error}
                         </span>
                       ) : (
-                        <span className="text-[12px] text-text-secondary">
+                        <span className="text-2xs text-text-secondary">
                           실패 {target.scan_failure_count}회
                         </span>
                       )}
@@ -560,13 +568,14 @@ function JobsPanel({
                         type="button"
                         size="xs"
                         className={ACTION_BUTTON_WIDTH_CLASS}
-                        disabled={isRunningNow}
+                        loading={runningTargetId === target.id}
+                        disabled={runningTargetId !== undefined}
                         onClick={() => {
                           setRunNowForce(false);
                           setRunNowTarget(target);
                         }}
                       >
-                        <ZapIcon data-icon="inline-start" />
+                        <ButtonIcon loading={runningTargetId === target.id} icon={ZapIcon} />
                         실행
                       </Button>
                       <Button
@@ -583,6 +592,7 @@ function JobsPanel({
                         <ConfirmActionButton
                           title={`${target.target_label ?? target.display_name ?? target.source_value} 반복 작업을 삭제할까요?`}
                           description="예약된 반복 수집이 중단됩니다. 이미 수집한 영상과 장소는 남습니다."
+                          confirmLabel="삭제"
                           onConfirm={() => onDeleteTarget(target.id)}
                           trigger={
                             <Button
@@ -590,10 +600,11 @@ function JobsPanel({
                               size="xs"
                               variant="destructive"
                               className={ACTION_BUTTON_WIDTH_CLASS}
-                              disabled={isDeleting}
+                              loading={deletingTargetId === target.id}
+                              disabled={deletingTargetId !== undefined}
                               aria-label={`${target.target_label ?? target.display_name ?? target.source_value} 반복 삭제`}
                             >
-                              <Trash2Icon data-icon="inline-start" />
+                              <ButtonIcon loading={deletingTargetId === target.id} icon={Trash2Icon} />
                               삭제
                             </Button>
                           }
@@ -646,7 +657,7 @@ function JobsPanel({
             </DialogClose>
             <Button
               type="button"
-              disabled={isRunningNow}
+              disabled={runningTargetId !== undefined}
               onClick={() => {
                 if (runNowTarget) onRunNow(runNowTarget.id, runNowForce);
                 setRunNowTarget(null);
@@ -676,7 +687,7 @@ function PoiBatchFeedback({
           영상 {data.videos}개를 {data.enqueued_jobs}개 작업으로 등록했습니다.
         </p>
       ) : error ? (
-        <p className="text-xs text-destructive">{error.message}</p>
+        <p className="text-xs text-destructive"><ErrorText>{error.message}</ErrorText></p>
       ) : null}
     </>
   );

@@ -42,7 +42,7 @@ STATIC_KEY = "fake-operator-key-0Qw8Zr2Lm5Tb7Xc4"
 SITE = "https://map.example"
 READ = "/api/v1/destinations"
 ADMIN = "/api/v1/admin/public-api-keys"
-OPEN_PATHS = {"/", "/health", "/readyz", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+OPEN_PATHS = {"/", "/health", "/readyz", "/version", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 TABLES = {"public_api_keys", "public_api_keys_counters", "public_api_keys_usage"}
 
 
@@ -164,11 +164,11 @@ async def test_checking_a_key_does_not_ask_the_database(session_factory, monkeyp
         for name in ("connection", "execute", "scalar"):
             monkeypatch.setattr(session, name, refuse)
         allowed = request(issued.value)
-        await require_api_key(allowed, None, None, _settings(), session)
+        await require_api_key(allowed, settings=_settings(), session=session)
         # 요청 기록에는 키 번호만 남는다.
         assert allowed.state.actor == f"external:{issued.record.id}"
         with pytest.raises(HTTPException) as caught:
-            await require_api_key(request("wrong"), None, None, _settings(), session)
+            await require_api_key(request("wrong"), settings=_settings(), session=session)
         assert caught.value.status_code == 401
 
 
@@ -204,7 +204,7 @@ async def test_external_key_never_reaches_an_internal_route(session_factory):
         await asyncio.to_thread(
             assert_external_key_stays_outside,
             TestClient(app, raise_server_exceptions=False), app, value, public=_public,
-            carriers=["X-API-Key", "X-KTC-Admin-Proxy-Secret", "X-KTC-Actor"], queries=["key"],
+            carriers=["X-API-Key", "X-KTC-Api-Key", "X-KTC-Admin-Proxy-Secret", "X-KTC-Actor"], queries=["key"],
         )
     finally:
         app.dependency_overrides.clear()

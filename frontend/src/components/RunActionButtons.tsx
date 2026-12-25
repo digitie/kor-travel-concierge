@@ -1,7 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import {
-  Loader2Icon,
   RotateCcwIcon,
   SquareIcon,
   Trash2Icon,
@@ -11,6 +11,7 @@ import { useRunActions, type RunActionFeedback } from "./useRunActions";
 
 import { AdminOnly } from "@/components/AdminOnly";
 import { ConfirmActionButton } from "@/components/ConfirmActionButton";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { type CrawlRunSummary, type RestartRunResult } from "@/lib/api";
 import { isTerminalRun } from "@/lib/display-labels";
@@ -67,16 +68,10 @@ export function RunActionButtons({
                 size={size}
                 variant="destructive"
                 className={ACTION_BUTTON_WIDTH_CLASS}
+                loading={stopMutation.isPending}
                 disabled={isPending}
               >
-                {stopMutation.isPending ? (
-                  <Loader2Icon
-                    data-icon="inline-start"
-                    className="animate-spin"
-                  />
-                ) : (
-                  <SquareIcon data-icon="inline-start" />
-                )}
+                <ButtonIcon loading={stopMutation.isPending} icon={SquareIcon} />
                 {stopMutation.isPending ? "중지 요청 중" : "중지"}
               </Button>
             }
@@ -131,15 +126,15 @@ function RunActionStatus({
       {error && showFeedback ? (
         <p
           role="alert"
-          className="max-w-64 text-right text-[11px] text-destructive"
+          className="max-w-64 text-right text-2xs text-destructive [&_[data-slot=request-id-note]]:justify-end"
         >
-          {error.message}
+          <ErrorText>{error.message}</ErrorText>
         </p>
       ) : null}
       {restartBehavior === "refresh" && restartResult && showFeedback ? (
         <p
           role="status"
-          className="max-w-64 text-right text-[11px] text-text-secondary"
+          className="max-w-64 text-right text-2xs text-text-secondary"
         >
           {restartResult.created
             ? "새 작업을 등록했습니다."
@@ -154,7 +149,7 @@ function RunActionStatus({
       ) : stopRequested && showFeedback ? (
         <p
           role="status"
-          className="max-w-64 text-right text-[11px] text-text-secondary"
+          className="max-w-64 text-right text-2xs text-text-secondary"
         >
           중지를 요청했습니다.
         </p>
@@ -185,13 +180,10 @@ function RestartRunAction({
           size={size}
           variant="outline"
           className={ACTION_BUTTON_WIDTH_CLASS}
+          loading={restartMutation.isPending}
           disabled={isPending}
         >
-          {restartMutation.isPending ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <RotateCcwIcon data-icon="inline-start" />
-          )}
+          <ButtonIcon loading={restartMutation.isPending} icon={RotateCcwIcon} />
           {restartMutation.isPending ? "등록 중" : "다시 시작"}
         </Button>
       }
@@ -224,13 +216,10 @@ function DeleteRunAction({
           size={size}
           variant="destructive"
           className={ACTION_BUTTON_WIDTH_CLASS}
+          loading={deleteMutation.isPending}
           disabled={isPending}
         >
-          {deleteMutation.isPending ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <Trash2Icon data-icon="inline-start" />
-          )}
+          <ButtonIcon loading={deleteMutation.isPending} icon={Trash2Icon} />
           {deleteMutation.isPending ? "삭제 중" : "삭제"}
         </Button>
       }

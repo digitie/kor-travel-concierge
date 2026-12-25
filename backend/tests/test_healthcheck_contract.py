@@ -84,7 +84,8 @@ def test_runtime_image_installs_curl_for_the_health_probe():
     assert "curl" in install.group(1).split()
     assert not re.search(r"apt-get (purge|remove|autoremove)[^\n]*curl", dockerfile)
     # 최종 기본 target(api)이 runtime 위에 있어 curl을 그대로 가진다.
-    assert dockerfile.rstrip().endswith("FROM runtime AS api")
+    # 기본 최종 target은 api다. 그 뒤에는 소스 커밋만 적는다.
+    assert dockerfile.rpartition("\nFROM ")[2].splitlines()[0] == "runtime AS api"
 
 
 needs_curl = pytest.mark.skipif(shutil.which("curl") is None, reason="호스트 curl이 필요하다.")

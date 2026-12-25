@@ -116,6 +116,7 @@ async def test_channel_theme_returns_items_with_envelope(session):
     assert len(result["items"]) == 8
     sample = result["items"][0]
     assert set(sample) >= {"place_id", "name", "latitude", "longitude", "address"}
+    assert (sample["lat"], sample["lon"]) == (sample["latitude"], sample["longitude"])
     # source_videos는 기본 제외(경량 payload, opt-in).
     assert "source_videos" not in sample
 

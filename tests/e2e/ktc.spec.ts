@@ -45,9 +45,9 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     await expect(page.getByRole('link', { name: /작업 상태/ })).toBeVisible();
     // 멀티페이지 내비(홈/수집/검수/작업) 링크를 접근성 role로 확인한다(T-192 IA 재편).
     const nav = page.getByRole('navigation');
-    await expect(nav.getByRole('link', { name: '수집' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: '검수' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: '작업' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: '수집', exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: '검수', exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: '작업', exact: true })).toBeVisible();
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
@@ -719,8 +719,8 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
               name: 'Google 저장 장소',
               address: '제주 Google 주소',
               road_address: null,
-              latitude: 33.45,
-              longitude: 126.94,
+              lat: 33.45,
+              lon: 126.94,
               category: '카페',
               storage_allowed: true,
               storage_block_reason: null,
@@ -733,8 +733,8 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
               name: 'Kakao 저장 장소',
               address: '제주 서귀포시 성산읍 1',
               road_address: '제주 서귀포시 성산로 1',
-              latitude: 33.55631,
-              longitude: 126.79581,
+              lat: 33.55631,
+              lon: 126.79581,
               category: '음식점 > 카페',
               storage_allowed: true,
               storage_block_reason: null,
@@ -767,8 +767,8 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
                   name: '근접 기존 장소',
                   official_address: '제주 서귀포시',
                   road_address: null,
-                  latitude: 33.5563,
-                  longitude: 126.7958,
+                  lat: 33.5563,
+                  lon: 126.7958,
                   api_source: 'manual',
                   distance_m: 18.4,
                   name_compatible: false,
@@ -821,9 +821,13 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
       corrected_name: 'Google 저장 장소',
       official_address: '제주 Google 주소',
       api_source: 'google',
+      lat: 33.45,
+      lon: 126.94,
       selected_hit: {
         provider: 'google',
         native_id: 'google-selected-1',
+        lat: 33.45,
+        lon: 126.94,
         query: '제주 서귀포 성산 일출봉 카페',
         searched_at: '2026-07-13T01:00:00Z',
       },
@@ -1236,7 +1240,11 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
   }) => {
     test.setTimeout(45_000);
     const errors = collectConsoleErrors(page);
-    const requests = await installReviewQueueMock(page);
+    // 300줄을 다 그리면 개발 서버에서 상태가 바뀔 때마다 몇 초가 걸린다. 보려는 것은 page 경계라 page를 줄인다.
+    const requests = await installReviewQueueMock(page, {
+      standardDomesticCandidateCount: 21,
+      pageSize: 20,
+    });
 
     await loginAsAdmin(
       page,
@@ -1247,23 +1255,23 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
       '장소명으로 검색 (Google·Kakao·Naver·Gemini)',
     );
     await expect(searchInput).toHaveValue('자동 후보 1');
-    await expect(page.getByText('300/301개 불러옴')).toBeVisible();
+    await expect(page.getByText('20/21개 불러옴')).toBeVisible();
 
     // 앞에서 처리한 후보가 있어도 다음 page는 처음 snapshot 기준으로 이어 읽어야 한다.
     await page.getByRole('button', { name: '제외', exact: true }).click();
     await expect.poll(() => requests.resolveCandidateIds).toEqual([1]);
     await expect(searchInput).toHaveValue('자동 후보 2');
 
-    const pageTailRow = page.getByRole('row', { name: /자동 후보 300/ });
+    const pageTailRow = page.getByRole('row', { name: /자동 후보 20/ });
     await pageTailRow.click();
     await expect(pageTailRow).toHaveAttribute('aria-selected', 'true');
-    await expect(searchInput).toHaveValue('자동 후보 300');
-    await expect.poll(() => requests.searchQueries).toContain('자동 후보 300');
+    await expect(searchInput).toHaveValue('자동 후보 20');
+    await expect.poll(() => requests.searchQueries).toContain('자동 후보 20');
     await page
-      .getByRole('button', { name: '자동 후보 300 후보 삭제', exact: true })
+      .getByRole('button', { name: '자동 후보 20 후보 삭제', exact: true })
       .click();
     await page.getByRole('button', { name: '삭제', exact: true }).click();
-    await expect.poll(() => requests.deleteCandidateIds).toEqual([300]);
+    await expect.poll(() => requests.deleteCandidateIds).toEqual([20]);
 
     await expect
       .poll(() =>
@@ -1273,21 +1281,21 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
             cursor.status === 'needs_review' &&
             cursor.filter.isDomestic === 'true' &&
             cursor.filter.grounding === 'verified_raw' &&
-            cursor.snapshotId === 301 &&
-            cursor.lastId === 300,
+            cursor.snapshotId === 21 &&
+            cursor.lastId === 20,
         ),
       )
       .toBe(true);
-    await expect(searchInput).toHaveValue('자동 후보 301');
-    await expect.poll(() => requests.searchQueries).toContain('자동 후보 301');
+    await expect(searchInput).toHaveValue('자동 후보 21');
+    await expect.poll(() => requests.searchQueries).toContain('자동 후보 21');
     await expect(
       page.getByRole('row', { name: /해외 숨김 후보/ }),
     ).toHaveCount(0);
 
     expect(
       [...requests.processedCandidateIds].sort((left, right) => left - right),
-    ).toEqual([1, 300]);
-    await expect(page.getByText('299/299개 불러옴')).toBeVisible();
+    ).toEqual([1, 20]);
+    await expect(page.getByText('19/19개 불러옴')).toBeVisible();
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
@@ -2549,7 +2557,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
           '/api/v1/destinations/candidates/1' &&
         response.request().method() === 'DELETE',
     );
-    await dialog.getByRole('button', { name: '삭제', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
 
     const deleteResponse = await deleteResponsePromise;
     expect(deleteResponse.status()).toBe(409);
@@ -2586,7 +2594,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await page.getByRole('button', { name: '자동 후보 1 상세' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: '후보 삭제' }).click();
-    await dialog.getByRole('button', { name: '삭제', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
 
     await expect
       .poll(
@@ -3384,6 +3392,8 @@ async function installReviewQueueMock(
     firstReopenStale?: boolean;
     videoExcludedCandidateId?: number;
     standardDomesticCandidateCount?: number;
+    /** 서버가 한 번에 주는 후보 수. 기본은 화면이 청하는 300이다. */
+    pageSize?: number;
     bulkForeignCandidateCount?: number;
     includeNullDomesticBulkCandidate?: boolean;
     firstBulkExecuteCommitsThenFails?: boolean;
@@ -4185,7 +4195,7 @@ async function installReviewQueueMock(
               ? candidate.id < decodedCursor.lastId
               : candidate.id > decodedCursor.lastId;
           });
-          const pageItems = pageCandidates.slice(0, 300);
+          const pageItems = pageCandidates.slice(0, options.pageSize ?? 300);
           const lastPageItem = pageItems.at(-1);
           const nextCursor =
             pageCandidates.length > pageItems.length && lastPageItem
@@ -4818,8 +4828,8 @@ function reviewSearchResult(query: string) {
         name: `검색 결과 ${query}`,
         address: `테스트 주소 ${query}`,
         road_address: null,
-        latitude: 33.45,
-        longitude: 126.55,
+        lat: 33.45,
+        lon: 126.55,
         category: null,
         storage_allowed: true,
         storage_block_reason: null,
@@ -4935,8 +4945,8 @@ function destinationListFixture(placeId: number, name?: string) {
     name: name ?? `페이지 장소 ${placeId}`,
     description: null,
     gemini_enriched_description: null,
-    latitude: 33 + placeId / 10_000,
-    longitude: 126 + placeId / 10_000,
+    lat: 33 + placeId / 10_000,
+    lon: 126 + placeId / 10_000,
     category: '테스트',
     category_code_suggestion: null,
     sigungu_code: null,
@@ -4965,8 +4975,8 @@ function destinationDetailFixture(placeId: number) {
       legal_dong_name: null,
       official_address: `페이지 밖 테스트 주소 ${placeId}`,
       road_address: null,
-      latitude: 33.501,
-      longitude: 126.501,
+      lat: 33.501,
+      lon: 126.501,
       is_geocoded: true,
       description: null,
       gemini_enriched_description: null,

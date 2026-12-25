@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { OpsFacts, OpsMeter, OpsToneBadge, redactText } from "@kor-travel/ui/ops";
@@ -71,15 +72,16 @@ export function DataLoadError({
       className="flex flex-col gap-2 rounded-control border border-destructive bg-destructive-tint p-3 text-sm text-destructive"
     >
       <p className="font-semibold">{fallback}</p>
-      <pre className="max-h-40 overflow-auto break-words whitespace-pre-wrap text-xs">
-        {queryErrorMessage(error, fallback)}
-      </pre>
+      {/* 복사 단추의 누르는 자리가 아래로 넘쳐도 스크롤 막대가 생기지 않게 그만큼 비운다. */}
+      <div className="max-h-40 overflow-auto pb-2 text-xs whitespace-pre-wrap pointer-coarse:pb-2.5">
+        <ErrorText>{queryErrorMessage(error, fallback)}</ErrorText>
+      </div>
       {onRetry ? (
         <Button
           type="button"
           size="xs"
           variant="outline"
-          className="w-fit border-destructive text-destructive hover:bg-destructive/10"
+          className="w-fit border-destructive text-destructive hover:bg-destructive-tint"
           onClick={onRetry}
         >
           다시 시도
@@ -295,25 +297,25 @@ function RunProgressPanel({
               {run.target_type_label ?? targetTypeDisplayLabel(run.target_type)}
             </Badge>
           </div>
-          <h2 className="break-words text-[18px] font-bold leading-snug">
+          <h2 className="break-words text-md font-bold leading-snug">
             {targetName}
           </h2>
-          <p className="mt-2 line-clamp-2 text-[13px] text-text-secondary">
+          <p className="mt-2 line-clamp-2 text-xs text-text-secondary">
             {redactText(run.last_error ?? run.current_message ?? runResultLabel(result, Boolean(run.result)))}
           </p>
-          <p className="mt-2 break-all font-mono text-[11px] text-text-secondary">
+          <p className="mt-2 break-all font-mono text-2xs text-text-secondary">
             {run.job_id}
           </p>
           {run.restart_of_run_id ? (
             <Link
               href={`/jobs/${run.restart_of_run_id}`}
-              className="mt-1 inline-flex text-[12px] font-bold text-primary underline-offset-2 hover:underline"
+              className="mt-1 inline-flex text-2xs font-bold text-primary underline-offset-2 hover:underline"
             >
               원본 작업 #{run.restart_of_run_id}
             </Link>
           ) : null}
         </div>
-        <div className="flex w-full shrink-0 flex-col gap-2 text-[12px] text-text-secondary lg:w-72">
+        <div className="flex w-full shrink-0 flex-col gap-2 text-2xs text-text-secondary lg:w-72">
           <OpsMeter
             ratio={run.progress ?? 0}
             label="진행률"
@@ -343,10 +345,10 @@ function TargetProgressPanel({ target }: { target: SourceTargetSummary }) {
             targetTypeDisplayLabel(target.target_type)}
         </Badge>
       </div>
-      <h2 className="mt-2 break-words text-[18px] font-bold leading-snug">
+      <h2 className="mt-2 break-words text-md font-bold leading-snug">
         {targetName}
       </h2>
-      <p className="mt-2 text-[13px] text-text-secondary">
+      <p className="mt-2 text-xs text-text-secondary">
         다음 실행 {formatKstTime(target.next_crawl_at)} · 최근 실행{" "}
         {formatKstTime(target.last_crawled_at)}
       </p>
@@ -381,77 +383,77 @@ function RunPlacesTable({
     return <EmptyState>추출된 POI가 없습니다.</EmptyState>;
 
   return (
-    <div className="max-h-72 overflow-auto rounded-panel border border-border">
-      <LiveTable
-        data={places}
-        getRowId={(place) =>
-          String(`${place.kind}-${place.place_id ?? place.candidate_id}`)
-        }
-        columns={[
-          {
-            id: "column-0",
-            header: () => <>장소</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top",
-              headerClassName: "px-3 py-2",
-            },
-            cell: ({ row: { original: place } }) => (
-              <>
-                <span className="line-clamp-2 font-medium">{place.name}</span>
-              </>
-            ),
+    <LiveTable
+      containerClassName="max-h-72 rounded-panel border border-border"
+      ariaLabel="추출된 POI"
+      data={places}
+      getRowId={(place) =>
+        String(`${place.kind}-${place.place_id ?? place.candidate_id}`)
+      }
+      columns={[
+        {
+          id: "column-0",
+          header: () => <>장소</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top",
+            headerClassName: "px-3 py-2",
           },
-          {
-            id: "column-1",
-            header: () => <>상태</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top",
-              headerClassName: "px-3 py-2",
-            },
-            cell: ({ row: { original: place } }) => (
-              <>
-                <div className="flex flex-wrap gap-1">
-                  {place.is_domestic === false ? (
-                    <Badge variant="outline">해외</Badge>
-                  ) : null}
-                  <Badge
-                    variant={
-                      place.status === "confirmed" ? "secondary" : "outline"
-                    }
-                  >
-                    {place.status === "confirmed" ? "확정" : "검수 대기"}
-                  </Badge>
-                </div>
-              </>
-            ),
+          cell: ({ row: { original: place } }) => (
+            <>
+              <span className="line-clamp-2 font-medium">{place.name}</span>
+            </>
+          ),
+        },
+        {
+          id: "column-1",
+          header: () => <>상태</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top",
+            headerClassName: "px-3 py-2",
           },
-          {
-            id: "column-2",
-            header: () => <>이동</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top",
-              headerClassName: "px-3 py-2 text-right",
-            },
-            cell: ({ row: { original: place } }) => (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenPlace(place)}
-                  className="ml-auto block text-[12px] font-medium text-primary hover:underline"
+          cell: ({ row: { original: place } }) => (
+            <>
+              <div className="flex flex-wrap gap-1">
+                {place.is_domestic === false ? (
+                  <Badge variant="outline">해외</Badge>
+                ) : null}
+                <Badge
+                  variant={
+                    place.status === "confirmed" ? "secondary" : "outline"
+                  }
                 >
-                  {place.status === "confirmed" ? "장소" : "검수"}
-                </button>
-              </>
-            ),
+                  {place.status === "confirmed" ? "확정" : "검수 대기"}
+                </Badge>
+              </div>
+            </>
+          ),
+        },
+        {
+          id: "column-2",
+          header: () => <>이동</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top",
+            headerClassName: "px-3 py-2 text-right",
           },
-        ]}
-        stickyHeader
-        manualSorting
-      />
-    </div>
+          cell: ({ row: { original: place } }) => (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenPlace(place)}
+                className="ml-auto block text-2xs font-medium text-primary hover:underline"
+              >
+                {place.status === "confirmed" ? "장소" : "검수"}
+              </button>
+            </>
+          ),
+        },
+      ]}
+      stickyHeader
+      manualSorting
+    />
   );
 }
 
@@ -487,77 +489,77 @@ function CollectedVideosTable({
     return <EmptyState>수집된 영상이 없습니다.</EmptyState>;
 
   return (
-    <div className="max-h-80 overflow-auto rounded-panel border border-border">
-      <LiveTable
-        data={videos}
-        getRowId={(video) => String(video.video_id)}
-        columns={[
-          {
-            id: "column-0",
-            header: () => <>영상</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top",
-              headerClassName: "px-3 py-2",
-            },
-            cell: ({ row: { original: video } }) => (
-              <>
-                <a
-                  href={video.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex min-w-0 items-start gap-1 font-medium"
-                >
-                  <span className="line-clamp-2">{video.title}</span>
-                  <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
-                </a>
-                <span className="font-mono text-[11px] text-text-secondary">
-                  {video.video_id}
-                </span>
-              </>
-            ),
+    <LiveTable
+      containerClassName="max-h-80 rounded-panel border border-border"
+      ariaLabel="수집된 영상"
+      data={videos}
+      getRowId={(video) => String(video.video_id)}
+      columns={[
+        {
+          id: "column-0",
+          header: () => <>영상</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top",
+            headerClassName: "px-3 py-2",
           },
-          {
-            id: "column-1",
-            header: () => <>채널</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top text-text-secondary",
-              headerClassName: "px-3 py-2",
-            },
-            cell: ({ row: { original: video } }) => (
-              <>{video.channel_title ?? "-"}</>
-            ),
+          cell: ({ row: { original: video } }) => (
+            <>
+              <a
+                href={video.url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-w-0 items-start gap-1 font-medium"
+              >
+                <span className="line-clamp-2">{video.title}</span>
+                <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+              </a>
+              <span className="font-mono text-2xs text-text-secondary">
+                {video.video_id}
+              </span>
+            </>
+          ),
+        },
+        {
+          id: "column-1",
+          header: () => <>채널</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top text-text-secondary",
+            headerClassName: "px-3 py-2",
           },
-          {
-            id: "column-2",
-            header: () => <>길이</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top text-text-secondary",
-              headerClassName: "px-3 py-2",
-            },
-            cell: ({ row: { original: video } }) => (
-              <>{durationLabel(video.duration_seconds)}</>
-            ),
+          cell: ({ row: { original: video } }) => (
+            <>{video.channel_title ?? "-"}</>
+          ),
+        },
+        {
+          id: "column-2",
+          header: () => <>길이</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top text-text-secondary",
+            headerClassName: "px-3 py-2",
           },
-          {
-            id: "column-3",
-            header: () => <>공개일</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-3 py-2 align-top text-text-secondary",
-              headerClassName: "px-3 py-2",
-            },
-            cell: ({ row: { original: video } }) => (
-              <>{video.published_at?.slice(0, 10) ?? "-"}</>
-            ),
+          cell: ({ row: { original: video } }) => (
+            <>{durationLabel(video.duration_seconds)}</>
+          ),
+        },
+        {
+          id: "column-3",
+          header: () => <>공개일</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-3 py-2 align-top text-text-secondary",
+            headerClassName: "px-3 py-2",
           },
-        ]}
-        stickyHeader
-        manualSorting
-      />
-    </div>
+          cell: ({ row: { original: video } }) => (
+            <>{video.published_at?.slice(0, 10) ?? "-"}</>
+          ),
+        },
+      ]}
+      stickyHeader
+      manualSorting
+    />
   );
 }
 

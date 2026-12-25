@@ -372,3 +372,59 @@ async def test_every_listed_static_key_works(prod_client):
     """목록에 새 키를 더했다가 옛 키를 빼는 방법으로 끊김 없이 바꾼다."""
     for key in (PROD_API_KEY, OTHER_API_KEY):
         assert (await prod_client.get("/api/v1/runs", headers={"X-API-Key": key})).status_code == 200
+
+
+@pytest.mark.parametrize(("new", "old", "status"), [
+    (PROD_API_KEY, None, 200),
+    (PROD_API_KEY, PROD_API_KEY, 200),
+    (PROD_API_KEY, "", 200),
+    ("", PROD_API_KEY, 200),
+    (PROD_API_KEY, OTHER_API_KEY, 401),
+    (PROD_API_KEY, "wrong", 401),
+    ("wrong", PROD_API_KEY, 401),
+    ("wrong", None, 401),
+])
+async def test_both_header_names_carry_the_key(prod_client, new, old, status):
+    """두 이름 가운데 하나만 와도 받고, 둘이 다르면 둘 다 아는 키여도 거절한다."""
+    headers = {"X-KTC-Api-Key": new} | ({} if old is None else {"X-API-Key": old})
+    assert (await prod_client.get("/api/v1/runs", headers=headers)).status_code == status
+
+
+async def test_conflicting_headers_answer_like_a_missing_key(session_factory):
+    """키 없는 요청을 받는 CIDR에서 와도, 주소에 맞는 키가 있어도 통과하지 못한다."""
+    settings = Settings(
+        APP_ENV="production", API_KEYS=PROD_API_KEY, FORWARDED_ALLOW_IPS="127.0.0.1",
+        API_TRUSTED_CLIENT_BYPASS_ENABLED=True, API_TRUSTED_CLIENT_CIDRS="127.0.0.0/8",
+    )
+    assert settings.api_trusted_client_bypass_active
+    read_key = (await issue_key(session_factory)).value
+    conflict = {"X-KTC-Api-Key": PROD_API_KEY, "X-API-Key": "wrong"}
+    async with _make_client(session_factory, settings) as ac:
+        assert (await ac.get("/api/v1/destinations")).status_code == 200
+        refused = await ac.get("/api/v1/destinations", headers=conflict)
+        with_query = await ac.get("/api/v1/destinations", headers=conflict, params={"key": read_key})
+    async with _make_client(session_factory, Settings(APP_ENV="production", API_KEYS=PROD_API_KEY)) as ac:
+        missing = await ac.get("/api/v1/destinations")
+    for response in (refused, with_query):
+        assert (response.status_code, response.json()) == (missing.status_code, missing.json()) == (401, missing.json())
+        assert response.headers["www-authenticate"] == missing.headers["www-authenticate"]
+    app.dependency_overrides.clear()
+
+
+async def test_new_header_does_not_open_the_admin_proxy(prod_client):
+    """새 이름은 관리자 proxy의 헤더로 치지 않지만, 다른 proxy 헤더가 함께 오면 전처럼 거절한다."""
+    key = {"X-KTC-Api-Key": PROD_API_KEY}
+    assert (await prod_client.get("/api/v1/runs", headers=key | {"X-KTC-Actor": "forged"})).status_code == 403
+    assert (await prod_client.get("/api/v1/admin/me", headers=key)).status_code == 403
+
+
+@pytest.mark.parametrize(("env", "status"), [("production", 404), ("local", 200), ("e2e", 200)])
+async def test_documentation_pages_open_only_locally(monkeypatch, env, status):
+    import main
+
+    monkeypatch.setattr(main, "get_settings", lambda: Settings(APP_ENV=env))
+    transport = ASGITransport(app=main.create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        for path in ("/docs", "/redoc"):
+            assert (await ac.get(path)).status_code == status
+        assert (await ac.get("/openapi.json")).status_code == 200

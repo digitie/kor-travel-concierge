@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { triageProgressPanelProps,
   reviewCandidateDeleteDialogProps,
   reviewCandidateDetailDialogProps,
@@ -11,6 +12,7 @@ import { triageProgressPanelProps,
 import { AdminPageTitle } from "@kor-travel/ui/admin-shell";
 
 import { ReviewUndoSnackbar } from "@/components/ReviewUndoSnackbar";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { dismissReviewUndo } from "@/lib/review-undo";
 import { KeyboardIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
@@ -166,10 +168,15 @@ function TriageProgressPanel({
   triageRemaining,
   lastProcessed,
   candidateActionPending,
+  pendingCandidateAction,
   reviewUndoStateRef,
   requestCandidateReopen,
   reviewUndoError,
 }: ReturnType<typeof triageProgressPanelProps>) {
+  const undoPending =
+    pendingCandidateAction?.action === "reopen" &&
+    pendingCandidateAction.candidateId ===
+      lastProcessed?.descriptor.candidate_id;
   return (
     <aside className="flex min-h-0 max-h-[40vh] flex-col gap-3 overflow-y-auto border-b border-border bg-card p-4 lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-2">
@@ -182,14 +189,14 @@ function TriageProgressPanel({
           variant="ghost"
           aria-label="검수 후보 수동 새로고침"
           title="현재 조건을 첫 페이지부터 새로고침"
-          disabled={candidatesQuery.isFetching}
+          loading={candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage}
           onClick={() => {
             void restartCandidateSnapshot();
             void facetsQuery.refetch();
           }}
         >
           <RefreshCwIcon
-            className={candidatesQuery.isFetching ? "animate-spin" : undefined}
+            className={candidatesQuery.isFetching && !candidatesQuery.isFetchingNextPage ? "animate-spin" : undefined}
           />
         </Button>
       </div>
@@ -225,6 +232,7 @@ function TriageProgressPanel({
             type="button"
             size="xs"
             variant="outline"
+            loading={undoPending}
             disabled={candidateActionPending}
             onClick={() => {
               const entry = reviewUndoStateRef.current.current;
@@ -240,12 +248,12 @@ function TriageProgressPanel({
               );
             }}
           >
-            <RotateCcwIcon data-icon="inline-start" />
+            <ButtonIcon loading={undoPending} icon={RotateCcwIcon} />
             되돌리기 (U)
           </Button>
           {reviewUndoError ? (
             <p role="alert" className="text-xs text-destructive">
-              {reviewUndoError}
+              <ErrorText>{reviewUndoError}</ErrorText>
             </p>
           ) : null}
         </div>

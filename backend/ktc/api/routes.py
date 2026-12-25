@@ -190,7 +190,41 @@ class HarvestStatus(BaseModel):
     result: dict[str, Any] | None = None
 
 
-class CorrectPlaceRequest(BaseModel):
+# 요청 본문과 장소 검색 응답은 좌표를 `lat`/`lon`으로 적는다(공용 규약 M6). 장소 응답은 옛 이름을 읽는 소비자가 있을 수 있어
+# 두 이름을 함께 준다. 서비스, 저장 기록, MCP는 `latitude`/`longitude`를 그대로 쓰므로 이름은 요청과 응답의 경계에서만 바꾼다.
+_COORDINATE_NAMES = {"lat": "latitude", "lon": "longitude"}
+_API_COORDINATE_NAMES = {stored: name for name, stored in _COORDINATE_NAMES.items()}
+
+
+def _stored_names(value: Any) -> Any:
+    """요청에서 받은 좌표 이름을 저장하는 이름으로 바꾼다. 고른 검색 결과처럼 안에 든 것도 바꾼다."""
+    if not isinstance(value, dict):
+        return value
+    return {_COORDINATE_NAMES.get(key, key): _stored_names(item) for key, item in value.items()}
+
+
+def _api_names(value: dict[str, Any]) -> dict[str, Any]:
+    """장소 검색 결과의 좌표 이름을 API의 이름으로 바꾼다."""
+    return {_API_COORDINATE_NAMES.get(key, key): item for key, item in value.items()}
+
+
+def _with_api_names(value: dict[str, Any]) -> dict[str, Any]:
+    """장소 응답에 `lat`/`lon`을 더한다. 옛 이름도 같은 값으로 남긴다."""
+    return {**value, "lat": value["latitude"], "lon": value["longitude"]}
+
+
+class _CoordinateRequest(BaseModel):
+    """옛 좌표 이름을 거절하는 요청. 받아서 버리면 좌표가 저장되지 않은 것을 모른다."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_old_coordinate_names(cls, value: Any) -> Any:
+        if isinstance(value, dict) and not _API_COORDINATE_NAMES.keys().isdisjoint(value):
+            raise _request_error("coordinate_names")
+        return value
+
+
+class CorrectPlaceRequest(_CoordinateRequest):
     """장소 수동 보정 요청."""
 
     name: str | None = None
@@ -198,8 +232,8 @@ class CorrectPlaceRequest(BaseModel):
     gemini_enriched_description: str | None = None
     official_address: str | None = None
     road_address: str | None = None
-    latitude: float | None = Field(default=None, ge=-90, le=90)
-    longitude: float | None = Field(default=None, ge=-180, le=180)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
     category: str | None = None
     # 사용자가 드롭다운으로 강제하는 8자리 카탈로그 코드. 주어지면 category_code_suggestion과
     # 표시 category(label)를 이 코드 기준으로 덮어쓴다(API 카테고리 대신).
@@ -207,17 +241,18 @@ class CorrectPlaceRequest(BaseModel):
     api_source: str | None = None
 
 
-SELECTED_HIT_ERRORS = {
+REQUEST_VALUE_ERRORS = {
+    "coordinate_names": "좌표 이름은 lat과 lon이다. 화면을 새로 고친 뒤 다시 시도한다",
     "selected_hit_timezone": "검색·선택 시각에는 timezone이 필요하다",
     "selected_hit_order": "선택 시각은 검색 시각보다 빠를 수 없다",
 }
 
 
-def _selected_hit_error(code: str) -> PydanticCustomError:
-    return PydanticCustomError(code, SELECTED_HIT_ERRORS[code])
+def _request_error(code: str) -> PydanticCustomError:
+    return PydanticCustomError(code, REQUEST_VALUE_ERRORS[code])
 
 
-class SelectedPlaceHitRequest(BaseModel):
+class SelectedPlaceHitRequest(_CoordinateRequest):
     """검수자가 외부 검색 결과에서 선택한 당시의 원본 snapshot."""
 
     provider: Literal["google", "kakao", "naver"]
@@ -228,25 +263,25 @@ class SelectedPlaceHitRequest(BaseModel):
     name: str = Field(min_length=1)
     address: str | None = None
     road_address: str | None = None
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
     category: str | None = None
 
     @field_validator("searched_at", "selected_at")
     @classmethod
     def require_timezone(cls, value: datetime) -> datetime:
         if value.tzinfo is None or value.utcoffset() is None:
-            raise _selected_hit_error("selected_hit_timezone")
+            raise _request_error("selected_hit_timezone")
         return value
 
     @model_validator(mode="after")
     def require_chronological_selection(self) -> "SelectedPlaceHitRequest":
         if self.selected_at < self.searched_at:
-            raise _selected_hit_error("selected_hit_order")
+            raise _request_error("selected_hit_order")
         return self
 
 
-class ResolveCandidateRequest(BaseModel):
+class ResolveCandidateRequest(_CoordinateRequest):
     """매칭 실패 후보 해결 요청."""
 
     client_operation_id: UUID
@@ -258,8 +293,8 @@ class ResolveCandidateRequest(BaseModel):
     gemini_enriched_description: str | None = None
     official_address: str | None = None
     road_address: str | None = None
-    latitude: float | None = Field(default=None, ge=-90, le=90)
-    longitude: float | None = Field(default=None, ge=-180, le=180)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
     category: str | None = None
     # 사용자가 드롭다운으로 강제하는 8자리 카탈로그 코드(있으면 label로 category도 덮어씀).
     category_code: str | None = None
@@ -1136,7 +1171,7 @@ async def place_search_endpoint(
             errors[name] = str(result)
             normalized[name] = []
         else:
-            normalized[name] = result
+            normalized[name] = [_api_names(hit) for hit in result]
 
     return {
         "query": query,
@@ -1148,7 +1183,7 @@ async def place_search_endpoint(
     }
 
 
-class PlaceOpinionHit(BaseModel):
+class PlaceOpinionHit(_CoordinateRequest):
     """Gemini 의견에 전달할 제한된 provider 후보 형태."""
 
     provider: Literal["google", "kakao", "naver"]
@@ -1156,11 +1191,11 @@ class PlaceOpinionHit(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     address: str | None = Field(default=None, max_length=500)
     road_address: str | None = Field(default=None, max_length=500)
-    latitude: float | None = None
-    longitude: float | None = None
+    lat: float | None = None
+    lon: float | None = None
     category: str | None = Field(default=None, max_length=255)
 
-    @field_validator("latitude", "longitude")
+    @field_validator("lat", "lon")
     @classmethod
     def finite_coordinate(cls, value: float | None) -> float | None:
         if value is not None and not math.isfinite(value):
@@ -1190,7 +1225,7 @@ async def place_search_opinion_endpoint(
     # Google Places 원본은 provider 정책 미확정 상태에서 Gemini로 재전달하지 않는다.
     # Google 선택은 UI가 수동 확정 payload(manual, evidence 없음)로 변환한다.
     safe_hits = [
-        hit.model_dump()
+        _stored_names(hit.model_dump())
         for hit in payload.hits
         if hit.provider != "google"
     ]
@@ -1208,7 +1243,7 @@ async def place_search_opinion_endpoint(
             ),
             timeout=12.0,
         )
-        return {"gemini": gemini_opinion, "error": None}
+        return {"gemini": _api_names(gemini_opinion) if gemini_opinion else None, "error": None}
     except llm_client.GeminiQuotaBusy:
         # 분 윈도우 혼잡(quota_max_wait=0 즉시 반환) — 오도성 "12초 시간 초과" 대신
         # 정확한 사유를 안내한다(잠시 후 재시도하면 성공할 수 있는 상태).
@@ -1959,9 +1994,9 @@ async def correct_destination(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """확정 장소를 수동 보정한다."""
-    updates = payload.model_dump(exclude_none=True)
+    updates = _stored_names(payload.model_dump(exclude_none=True))
     if ("latitude" in updates) ^ ("longitude" in updates):
-        raise HTTPException(status_code=400, detail="latitude/longitude required together")
+        raise HTTPException(status_code=400, detail="lat/lon required together")
     try:
         place = await place_service.correct_place(
             session,
@@ -1977,7 +2012,7 @@ async def correct_destination(
         action="place.correct",
         target_type="travel_place",
         target_id=str(place.place_id),
-        payload=payload.model_dump(exclude_none=True),
+        payload=_stored_names(payload.model_dump(exclude_none=True)),
     )
     if ("latitude" in updates or "longitude" in updates) and place.is_geocoded:
         latest = await place_service.enrich_place_admin_codes_postcommit(
@@ -2080,8 +2115,8 @@ async def resolve_unmatched_candidate(
             "gemini_enriched_description": payload.gemini_enriched_description,
             "official_address": payload.official_address,
             "road_address": payload.road_address,
-            "latitude": payload.latitude,
-            "longitude": payload.longitude,
+            "latitude": payload.lat,
+            "longitude": payload.lon,
             "category": payload.category,
             "category_code": payload.category_code,
             "api_source": payload.api_source,
@@ -2098,7 +2133,7 @@ async def resolve_unmatched_candidate(
             place_id=payload.place_id,
             place_data=place_data,
             resolution_evidence=(
-                payload.selected_hit.model_dump(mode="json")
+                _stored_names(payload.selected_hit.model_dump(mode="json"))
                 if payload.selected_hit
                 else None
             ),
@@ -2113,7 +2148,7 @@ async def resolve_unmatched_candidate(
             status_code=409,
             detail={
                 "code": "nearby_place_confirmation_required",
-                "nearby_places": exc.nearby_places,
+                "nearby_places": [_with_api_names(place) for place in exc.nearby_places],
             },
         ) from exc
     except place_service.CandidateRevisionConflictError as exc:
@@ -2157,7 +2192,7 @@ async def resolve_unmatched_candidate(
         target_id=str(candidate_id),
         payload={
             "client_operation_id": str(payload.client_operation_id),
-            "request": payload.model_dump(mode="json", exclude_none=True),
+            "request": _stored_names(payload.model_dump(mode="json", exclude_none=True)),
             "resolution": resolution,
         },
         commit=False,
@@ -2595,7 +2630,7 @@ async def get_place_merge_suggestions(
     return {
         "place_id": place_id,
         "suggestions": [
-            {
+            _with_api_names({
                 "place_id": suggestion.place.place_id,
                 "name": suggestion.place.name,
                 "official_address": suggestion.place.official_address,
@@ -2604,7 +2639,7 @@ async def get_place_merge_suggestions(
                 "longitude": suggestion.place.longitude,
                 "category": suggestion.place.category,
                 "distance_m": round(suggestion.distance_m, 1),
-            }
+            })
             for suggestion in suggestions
         ],
     }
@@ -2836,7 +2871,7 @@ async def get_destination_detail(
     )
 
     return {
-        "place": {
+        "place": _with_api_names({
             "place_id": place.place_id,
             "name": place.name,
             "category": place.category,
@@ -2853,7 +2888,7 @@ async def get_destination_detail(
             "description": place.description,
             "gemini_enriched_description": place.gemini_enriched_description,
             "detailed_research_content": place.detailed_research_content,
-        },
+        }),
         "stats": {
             "mention_count": total_mentions,
             "video_count": len(by_video),
@@ -3754,7 +3789,7 @@ def _login_event_payload(event) -> LoginEventSummary:
 
 
 def _place_payload(place) -> dict[str, Any]:
-    return {
+    return _with_api_names({
         "place_id": place.place_id,
         "name": place.name,
         "description": place.description,
@@ -3771,7 +3806,7 @@ def _place_payload(place) -> dict[str, Any]:
         "legal_dong_name": place.legal_dong_name,
         "api_source": place.api_source,
         "is_geocoded": place.is_geocoded,
-    }
+    })
 
 
 def _safe_confidence_score(value: Any) -> float | None:

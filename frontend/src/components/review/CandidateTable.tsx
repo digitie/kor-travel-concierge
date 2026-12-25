@@ -6,7 +6,7 @@ import type {
   HeaderContext,
   VirtualTableColumnMeta,
 } from "@kor-travel/ui/virtual-table";
-import { InfoIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { InfoIcon, Loader2Icon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 
 import { REVIEW_BULK_SELECTION_MAX, type UnmatchedCandidate } from "@/lib/api";
 import {
@@ -20,6 +20,7 @@ import {
 } from "@/lib/display-labels";
 import { formatDateTimeShort } from "@/lib/format";
 import { AdminOnly } from "@/components/AdminOnly";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -35,6 +36,8 @@ export type CandidateTableProps = {
   someLoadedCandidatesSelected: boolean;
   bulkSelectionLimitReached: boolean;
   candidateActionPending: boolean;
+  /** 지금 처리 중인 후보. 그 줄의 단추만 진행 중으로 보인다. */
+  pendingCandidateId?: number | null;
   removedMode: boolean;
   selectionLimit?: number;
   isCandidateActionable: (candidate: UnmatchedCandidate) => boolean;
@@ -87,6 +90,7 @@ export function CandidateTable({
   someLoadedCandidatesSelected,
   bulkSelectionLimitReached,
   candidateActionPending,
+  pendingCandidateId = null,
   removedMode,
   selectionLimit = REVIEW_BULK_SELECTION_MAX,
   isCandidateActionable,
@@ -104,6 +108,7 @@ export function CandidateTable({
       <CandidateCell
         columnIndex={candidateColumnIndexes[columnId]}
         candidate={candidate}
+        actionPending={pendingCandidateId === candidate.id}
         actionsDisabled={
           candidateActionPending || !isCandidateActionable(candidate)
         }
@@ -154,6 +159,7 @@ export function CandidateTable({
   ];
   return (
     <VirtualTable
+      ariaLabel={removedMode ? "제외·삭제된 후보" : "검수 대기 후보"}
       data={[...candidates]}
       getRowId={(candidate) => String(candidate.id)}
       columns={columns}
@@ -193,6 +199,7 @@ export function CandidateTable({
 type CandidateCellProps = {
   columnIndex: number;
   candidate: UnmatchedCandidate;
+  actionPending: boolean;
   actionsDisabled: boolean;
   selectionDisabled: boolean;
   removedMode: boolean;
@@ -209,6 +216,7 @@ type CandidateCellProps = {
 const CandidateCell = memo(function CandidateCell({
   columnIndex,
   candidate,
+  actionPending,
   actionsDisabled,
   selectionDisabled,
   removedMode,
@@ -253,7 +261,7 @@ const CandidateCell = memo(function CandidateCell({
             {candidate.is_domestic === false ? (
               <Badge variant="outline">해외</Badge>
             ) : null}
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {sourceKindLabel(candidate.source_kind)} · 등록{" "}
               {formatDateTimeShort(candidate.created_at)}
             </span>
@@ -277,12 +285,13 @@ const CandidateCell = memo(function CandidateCell({
               <Button
                 type="button"
                 size="xs"
+                loading={actionPending}
                 disabled={restoreDisabled}
                 data-row-action="true"
                 aria-label={`${candidate.ai_place_name} 후보 복구`}
                 onClick={() => onRestore(candidate)}
               >
-                <RotateCcwIcon data-icon="inline-start" />
+                <ButtonIcon loading={actionPending} icon={RotateCcwIcon} />
                 복구
               </Button>
             ) : (
@@ -291,12 +300,17 @@ const CandidateCell = memo(function CandidateCell({
                   type="button"
                   size="icon-xs"
                   variant="destructive"
+                  loading={actionPending}
                   disabled={actionsDisabled}
                   data-row-action="true"
                   aria-label={`${candidate.ai_place_name} 후보 삭제`}
                   onClick={() => onRequestDelete(candidate)}
                 >
-                  <Trash2Icon className="size-4" />
+                  {actionPending ? (
+                    <Loader2Icon className="size-4 animate-spin" />
+                  ) : (
+                    <Trash2Icon className="size-4" />
+                  )}
                 </Button>
               </AdminOnly>
             )}
@@ -331,7 +345,7 @@ function CandidateName({ candidate }: { candidate: UnmatchedCandidate }) {
           {groundingStatusLabel(candidate.grounding_status)}
         </Badge>
       </span>
-      <span className="text-[12px] text-text-secondary">
+      <span className="text-2xs text-text-secondary">
         {categoryDisplayLabel(candidate.candidate_category)}
       </span>
     </div>
@@ -350,7 +364,7 @@ function CandidateSource({
 >) {
   return (
     <div
-      className="flex max-w-[14rem] flex-col gap-1 whitespace-normal text-left text-[12px] text-text-secondary"
+      className="flex max-w-[14rem] flex-col gap-1 whitespace-normal text-left text-2xs text-text-secondary"
       title={`영상 ID: ${candidate.video_id}`}
     >
       <span className="truncate font-medium text-foreground">
@@ -375,7 +389,7 @@ function CandidateSource({
         </button>
       ) : null}
       {candidate.video_is_excluded ? (
-        <span className="text-[11px] text-warning">출처 영상 제외 유지</span>
+        <span className="text-2xs text-warning">출처 영상 제외 유지</span>
       ) : null}
     </div>
   );

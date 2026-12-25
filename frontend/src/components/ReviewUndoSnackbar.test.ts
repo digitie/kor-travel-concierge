@@ -87,7 +87,8 @@ it("알림 밖의 Escape는 기본 동작을 막지 않고 되돌리기 기회�
 
 it("처리 중에는 되돌리기와 닫기를 막고 Escape도 무시한다", async () => {
   await render({ pending: true, error: "복구 결과를 확인하지 못했습니다." });
-  expect(button("되돌리기").disabled).toBe(true);
+  // 누른 단추는 초점을 잃지 않게 aria-disabled로 막는다.
+  expect(button("되돌리기").getAttribute("aria-disabled")).toBe("true");
   expect(button("되돌리기 알림 닫기").disabled).toBe(true);
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("복구 결과를 확인하지 못했습니다.");
   const inside = toast()!;

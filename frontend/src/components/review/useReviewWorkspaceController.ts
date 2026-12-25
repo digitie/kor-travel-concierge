@@ -1030,7 +1030,7 @@ export function useReviewWorkspaceController() {
     candidates,
     candidateCacheRefreshError,
   });
-  const { candidateActionPending } = reviewCandidateActionStatus({
+  const { candidateActionPending, pendingCandidateAction } = reviewCandidateActionStatus({
     resolveMutation,
     deleteCandidatesMutation,
     reopenMutation,
@@ -1143,6 +1143,7 @@ export function useReviewWorkspaceController() {
     triageRemaining,
     lastProcessed,
     candidateActionPending,
+    pendingCandidateAction,
     reviewUndoStateRef,
     requestCandidateReopen,
     reviewUndoError,

@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type {
   DestinationExportFormat,
   DestinationFacets,
@@ -27,6 +28,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PanelHeader } from "@/components/panels";
 import { PlaceDetailView } from "@/components/PlaceDetailView";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -471,9 +473,11 @@ function DestinationList({
           type="button"
           size="xs"
           variant="ghost"
+          loading={isRefreshing}
           disabled={isBusy}
           onClick={onRefresh}
         >
+          <ButtonIcon loading={isRefreshing} />
           {isRefreshing ? "새로고침 중…" : "목록 새로고침"}
         </Button>
       </div>
@@ -1047,7 +1051,7 @@ function DestinationRows({
                   <span
                     aria-hidden="true"
                     data-marker-number={number}
-                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums ${
+                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-bold tabular-nums ${
                       isSelected
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted text-muted-foreground"
@@ -1088,7 +1092,7 @@ function DestinationRows({
       {errorMessage ? (
         <div className="flex flex-col gap-2">
           <p role="alert" className="text-sm text-destructive">
-            {errorMessage}
+            <ErrorText>{errorMessage}</ErrorText>
           </p>
           {places.length === 0 ? (
             <Button type="button" variant="outline" onClick={onRefresh}>
@@ -1106,9 +1110,11 @@ function DestinationRows({
           <Button
             type="button"
             variant="outline"
+            loading={isFetchingMore}
             disabled={isBusy}
             onClick={onLoadMore}
           >
+            <ButtonIcon loading={isFetchingMore} />
             {isFetchingMore ? "불러오는 중…" : "장소 더 불러오기"}
           </Button>
         </div>

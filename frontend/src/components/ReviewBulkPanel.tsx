@@ -3,6 +3,7 @@
 import { Loader2Icon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
+import { ButtonIcon } from "@/components/ButtonIcon";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -811,10 +812,8 @@ function BulkDialogActions({
           창 닫기 · 작업은 계속됨
         </Button>
       ) : (
-        <AlertDialogCancel asChild>
-          <Button type="button" size="sm" variant="outline" autoFocus>
-            {dialogState.phase === "ready" ? "취소" : "닫기"}
-          </Button>
+        <AlertDialogCancel size="sm" autoFocus>
+          {dialogState.phase === "ready" ? "취소" : "닫기"}
         </AlertDialogCancel>
       )}
 
@@ -825,12 +824,10 @@ function BulkDialogActions({
           variant={
             dialogState.intent.action === "reopen" ? "default" : "destructive"
           }
-          disabled={confirmGuarded}
+          loading={confirmGuarded}
           onClick={confirmReadyState}
         >
-          {confirmGuarded ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : null}
+          <ButtonIcon loading={confirmGuarded} />
           {formatCount(dialogState.exactCount)}건{" "}
           {actionLabel(dialogState.intent.action)} 시작
         </Button>
@@ -840,12 +837,10 @@ function BulkDialogActions({
         <Button
           type="button"
           size="sm"
-          disabled={retryGuarded}
+          loading={retryGuarded}
           onClick={retryOperation}
         >
-          {retryGuarded ? (
-            <Loader2Icon data-icon="inline-start" className="animate-spin" />
-          ) : null}
+          <ButtonIcon loading={retryGuarded} />
           {retryLabel}
         </Button>
       ) : null}

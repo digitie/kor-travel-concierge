@@ -17,7 +17,7 @@ ADR-24/ADR-36(`/api/v1` 버저닝·`X-API-Key` read scope), ADR-26(범용 featur
 ## 기본 원칙
 
 - 인증은 feature API와 동일하다. 외부 소비자에는 DB에서 발급한 `read` scope 키만 전달하고
-  `X-API-Key` header로 보낸다(`?key=`는 DB read 키에 한해 허용하지만 header를 권장한다).
+  `X-KTC-Api-Key`나 이미 쓰는 `X-API-Key` header로 보낸다(`?key=`는 DB read 키에 한해 허용하지만 header를 권장한다).
   `admin`·정적 키는 외부 소비자와 공유하지 않는다. 로컬 `APP_ENV=local/test/e2e`는 ADR-24에
   따라 무인증 우회가 가능하다.
 - "테마"는 두 종류다.
@@ -57,6 +57,8 @@ metadata를 더한 형태다.
   "name": "감천문화마을",
   "category": "관광지",
   "category_code_suggestion": "A02020700",
+  "lat": 35.09,
+  "lon": 129.01,
   "latitude": 35.09,
   "longitude": 129.01,
   "is_geocoded": true,
@@ -72,6 +74,8 @@ metadata를 더한 형태다.
   "source_channel_count": 2
 }
 ```
+
+좌표는 `lat`/`lon`을 읽는다. `latitude`/`longitude`는 이미 읽는 소비자를 위해 같은 값으로 남긴 옛 이름이다.
 
 `address.sigungu_code/sigungu_name`·`legal_dong_code/legal_dong_name`은 kor-travel-geo v2
 reverse 산물이며, **ADR-49 현재 구현**에 따라 geo 주소 데이터셋 릴리스 뒤

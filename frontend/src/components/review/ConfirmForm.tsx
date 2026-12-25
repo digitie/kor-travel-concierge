@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { MapPinIcon } from "lucide-react";
 
 import type { CategoryOption } from "@/lib/api";
@@ -9,6 +10,7 @@ import {
   type ReviewResolutionForm,
   type SelectedPlaceHit,
 } from "@/lib/review-provenance";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,12 +31,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import type { CandidateAction } from "@/components/review/review-workspace-model";
 import {
   PLACE_SEARCH_PROVIDER_LABELS,
   type ConfirmFormNearbyConflict,
 } from "@/components/review/types";
 
 export type ConfirmFormProps = {
+  candidateId: number;
   form: ReviewResolutionForm;
   selectedHit: SelectedPlaceHit | null;
   categories: readonly CategoryOption[];
@@ -44,7 +48,11 @@ export type ConfirmFormProps = {
   canSave: boolean;
   selectedActionable: boolean;
   candidateActionPending: boolean;
+  /** 이 후보에서 지금 진행 중인 처리. */
+  pendingAction: CandidateAction | null;
   resolutionError: string | null;
+  /** 처리 모드에는 같은 오류를 알리는 후보 목록이 없어 이 자리에서 알린다. 목록이 함께 있으면 두 번 읽히지 않게 끈다. */
+  announceResolutionError: boolean;
   nearbyConflict: ConfirmFormNearbyConflict | null;
   onNameChange: (value: string) => void;
   onLatitudeChange: (value: string) => void;
@@ -58,6 +66,7 @@ export type ConfirmFormProps = {
 };
 
 export function ConfirmForm({
+  candidateId,
   form,
   selectedHit,
   categories,
@@ -67,7 +76,9 @@ export function ConfirmForm({
   canSave,
   selectedActionable,
   candidateActionPending,
+  pendingAction,
   resolutionError,
+  announceResolutionError,
   nearbyConflict,
   onNameChange,
   onLatitudeChange,
@@ -104,8 +115,8 @@ export function ConfirmForm({
                 "주소 없음"}
             </span>
             <span className="font-mono text-muted-foreground">
-              {selectedHit.hit.latitude?.toFixed(5)}, {" "}
-              {selectedHit.hit.longitude?.toFixed(5)}
+              {selectedHit.hit.lat?.toFixed(5)}, {" "}
+              {selectedHit.hit.lon?.toFixed(5)}
             </span>
           </div>
         ) : (
@@ -165,25 +176,30 @@ export function ConfirmForm({
             </SelectGroup>
           </SelectContent>
         </Select>
-        <div className="grid grid-cols-2 gap-2">
+        {/* 처리 중에도 초점을 지키는 단추다. 다음 후보로 넘어가면 새로 만들어, 이어 누른 Enter가 다음 후보를 처리하지 않게 한다. */}
+        <div key={candidateId} className="grid grid-cols-2 gap-2">
           <Button
             type="button"
+            loading={pendingAction === "create_place"}
             disabled={!canSave || candidateActionPending}
             onClick={onSave}
           >
+            <ButtonIcon loading={pendingAction === "create_place"} />
             저장
           </Button>
           <Button
             type="button"
             variant="outline"
+            loading={pendingAction === "ignore"}
             disabled={!selectedActionable || candidateActionPending}
             onClick={onIgnore}
           >
+            <ButtonIcon loading={pendingAction === "ignore"} />
             제외
           </Button>
         </div>
         {resolutionError ? (
-          <p className="text-xs text-destructive">{resolutionError}</p>
+          <p role={announceResolutionError ? "alert" : undefined} className="text-xs text-destructive"><ErrorText>{resolutionError}</ErrorText></p>
         ) : null}
       </div>
 
@@ -252,10 +268,7 @@ export function ConfirmForm({
             ))}
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel
-              asChild><Button type="button" variant="outline" size="sm">
-                  취소
-                </Button></AlertDialogCancel>
+            <AlertDialogCancel size="sm">취소</AlertDialogCancel>
             <Button
               type="button"
               size="sm"

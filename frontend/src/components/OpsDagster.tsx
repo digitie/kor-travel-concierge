@@ -5,12 +5,14 @@ import {
   type OpsDagsterCatalog, type OpsRunDetail, type OpsRunListItem, type OpsScheduleList,
 } from "@kor-travel/ui/ops";
 import { createPaginationBar } from "@kor-travel/ui/pagination-bar";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Component, useState, type ReactNode } from "react";
 
 import { useOpsAccess, useOpsActions } from "@/components/OpsAccess";
-import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
+import { withErrorRequestId } from "@/lib/error-request-id";
+import { DAGSTER_ACCESS_MESSAGE, DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
 
 const runHref = (id: string) => "/ops?view=dagster&run=" + encodeURIComponent(id);
 const loadError = "Dagster 상태를 확인하지 못했습니다.";
@@ -25,10 +27,11 @@ function useDagster<T>(path: string, kind: keyof typeof dagsterData, enabled = t
   });
 }
 
-function Refresh({ failed, stale, refresh }: { failed: boolean; stale: boolean; refresh: () => void }) {
+function Refresh({ error, stale, refresh }: { error: Error | null | undefined; stale: boolean; refresh: () => void }) {
+  const message = loadError + (stale ? " 마지막 정상 조회를 표시합니다." : "");
   return <div className="space-y-2">
-    {failed && <p role="alert">{loadError} {stale && "마지막 정상 조회를 표시합니다."}</p>}
-    <button type="button" className="min-h-11 underline" onClick={refresh}>{failed ? "다시 시도" : "새로고침"}</button>
+    {error && <p role="alert"><ErrorText>{withErrorRequestId(message, error)}</ErrorText></p>}
+    <button type="button" className="min-h-11 underline" onClick={refresh}>{error ? "다시 시도" : "새로고침"}</button>
   </div>;
 }
 
@@ -52,12 +55,12 @@ function DagsterRun({ id }: { id: string }) {
   const { events, denied } = useOpsRunEvents({
     get: getEvents, runId: id, status: item?.status, scopeKey, allowed: canReadLogs && item?.run_id === id,
   });
-  if (denied || (item && item.run_id !== id)) throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
+  if (denied || (item && item.run_id !== id)) throw new DagsterAccessError(DAGSTER_ACCESS_MESSAGE);
   const domain = item?.tags["concierge/crawl_run_id"];
   return (
     <div className="space-y-3">
       <Link className="underline" href="/ops?view=dagster">실행 목록으로</Link>
-      <Refresh failed={run.isError} stale={!!item} refresh={() => void run.refetch()} />
+      <Refresh error={run.error} stale={!!item} refresh={() => void run.refetch()} />
       {item && <section data-testid="concierge-selected-run" className="space-y-2 break-all">
         <p>{item.run_id} · {item.status} · 시간 상한: {item.max_runtime_ms ? item.max_runtime_ms / 1000 + "초" : "미확인"}</p>
         {canReadLogs && run.data?.native && <a className="underline" href={run.data.native} target="_blank" rel="noreferrer">Dagster 실행 로그</a>}
@@ -74,16 +77,16 @@ function DagsterRun({ id }: { id: string }) {
 
 // 인증 만료 또는 접근 불가 응답이면 전체 패널을 내려 마지막 정상 결과와 조회 캐시를 함께 폐기한다.
 class AccessBoundary extends Component<{ children: ReactNode }> {
-  state = { denied: false };
+  state: { denied: string | null } = { denied: null };
 
   static getDerivedStateFromError(error: unknown) {
     if (!(error instanceof DagsterAccessError)) throw error;
-    return { denied: true };
+    return { denied: error.message };
   }
 
   render() {
-    return this.state.denied ? <div role="alert">관리자 권한과 실행의 존재 여부를 확인하세요.
-      <button type="button" className="ml-2 min-h-11 underline" onClick={() => this.setState({ denied: false })}>다시 시도</button>
+    return this.state.denied ? <div role="alert"><ErrorText>{this.state.denied}</ErrorText>
+      <button type="button" className="ml-2 min-h-11 underline" onClick={() => this.setState({ denied: null })}>다시 시도</button>
       <Link className="ml-2 underline" href="/ops?view=dagster">실행 목록으로</Link>
     </div> : this.props.children;
   }
@@ -118,13 +121,13 @@ function DagsterList() {
   return (
     <section data-testid="concierge-common-dagster" className="min-w-0 space-y-5">
       <p>수집 결과·중지·재시작은 <Link className="underline" href="/jobs">작업 화면</Link>에서 확인합니다.</p>
-      <Refresh failed={queries.some(q => q.isError)} stale={queries.some(q => q.isError && !!q.data)}
+      <Refresh error={queries.find(q => q.error)?.error} stale={queries.some(q => q.isError && !!q.data)}
         refresh={() => queries.forEach(q => void q.refetch())} />
       {catalog.data?.native && <a className="underline" href={catalog.data.native} target="_blank" rel="noreferrer">Dagster 코드 위치</a>}
       <DagsterCatalog data={catalog.data?.data ?? null} meta={catalog.data?.meta}
         loading={catalog.isLoading} links={{ run: runHref }} />
       <label className="block">실행 검색
-        <input type="search" className="block min-h-11 w-full max-w-md rounded border p-2" placeholder="작업명, 상태, 실행 ID"
+        <input type="search" className="block min-h-11 w-full max-w-md rounded border border-kt-control-line p-2" placeholder="작업명, 상태, 실행 ID"
           value={search} onChange={event => setSearch(event.target.value)} />
       </label>
       {([["active", "진행 중·대기", active], ["finished", "최근 종료", finished]] as const).map(([key, title, query]) => {
@@ -159,7 +162,7 @@ function Schedules() {
   const schedules = useDagster<OpsScheduleList>("schedules", "schedules");
   const { actions, restrict } = useOpsActions(() => void schedules.refetch());
   return <>
-    <Refresh failed={schedules.isError} stale={!!schedules.data} refresh={() => void schedules.refetch()} />
+    <Refresh error={schedules.error} stale={!!schedules.data} refresh={() => void schedules.refetch()} />
     <ScheduleBoard actions={schedules.isError ? undefined : actions} snapshotVersion={schedules.dataUpdatedAt}
       items={schedules.data?.data.items.map(restrict) ?? null} meta={schedules.data?.meta}
       loading={schedules.isLoading} links={{ run: runHref }} />
