@@ -592,6 +592,7 @@ function JobsPanel({
                         <ConfirmActionButton
                           title={`${target.target_label ?? target.display_name ?? target.source_value} 반복 작업을 삭제할까요?`}
                           description="예약된 반복 수집이 중단됩니다. 이미 수집한 영상과 장소는 남습니다."
+                          confirmLabel="삭제"
                           onConfirm={() => onDeleteTarget(target.id)}
                           trigger={
                             <Button

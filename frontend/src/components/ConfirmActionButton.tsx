@@ -12,7 +12,8 @@ export function ConfirmActionButton({
   trigger,
   title,
   description,
-  confirmLabel = "삭제",
+  confirmLabel,
+  confirmDisabled = false,
   confirmVariant = "destructive",
   onConfirm,
 }: {
@@ -20,7 +21,10 @@ export function ConfirmActionButton({
   trigger: ReactElement;
   title: string;
   description?: ReactNode;
-  confirmLabel?: string;
+  /** 무엇을 하는지 적은 동사. */
+  confirmLabel: string;
+  /** 창을 연 뒤 조건이 바뀌어 더는 실행할 수 없을 때. */
+  confirmDisabled?: boolean;
   confirmVariant?: "default" | "destructive" | "outline";
   onConfirm: () => void;
 }) {
@@ -46,6 +50,7 @@ export function ConfirmActionButton({
             type="button"
             size="sm"
             variant={confirmVariant}
+            disabled={confirmDisabled}
             onClick={() => {
               if (confirmed.current) return;
               confirmed.current = true;

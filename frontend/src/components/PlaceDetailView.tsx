@@ -18,6 +18,7 @@ import { AdminOnly } from "@/components/AdminOnly";
 import { DetailSection } from "@/components/detail";
 import { Metric } from "@/components/panels";
 import { ButtonIcon } from "@/components/ButtonIcon";
+import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -58,7 +59,6 @@ export function PlaceDetailView({
     queryFn: () => getPlaceDetail(placeId),
   });
   const detail = detailQuery.data;
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null);
   const [transcriptTab, setTranscriptTab] = useState("raw");
   const expandedVideo = useMemo(
@@ -189,9 +189,8 @@ export function PlaceDetailView({
 
       <AdminOnly>
         <PlaceLifecycleActions
-          confirmDelete={confirmDelete}
+          place={{ id: placeId, name: p.name }}
           deleteMutation={deleteMutation}
-          setConfirmDelete={setConfirmDelete}
         />
       </AdminOnly>
     </div>
@@ -581,58 +580,39 @@ function PlaceOverview({
 }
 
 function PlaceLifecycleActions({
-  confirmDelete,
+  place,
   deleteMutation,
-  setConfirmDelete,
 }: {
-  confirmDelete: boolean;
+  place: { id: number; name: string };
   deleteMutation: UseMutationResult<
     { deleted: boolean; place_id: number; reverted_candidates: number },
     Error,
     void,
     unknown
   >;
-  setConfirmDelete: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
   return (
     <div className="flex flex-col gap-2 border-t pt-3">
-      {confirmDelete ? (
-        <div className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-destructive">
-            정말 삭제할까요? 이 장소를 만든 검수 후보는 검수 큐로 되돌아갑니다.
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              loading={deleteMutation.isPending}
-              onClick={() => deleteMutation.mutate()}
-            >
-              <ButtonIcon loading={deleteMutation.isPending} />
-              삭제
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setConfirmDelete(false)}
-            >
-              취소
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setConfirmDelete(true)}
-        >
-          <Trash2Icon data-icon="inline-start" />
-          장소 삭제
-        </Button>
-      )}
+      <ConfirmActionButton
+        // 다른 장소로 넘어가면 앞 장소의 확인 창을 닫는다.
+        key={place.id}
+        title={`${place.name} 장소를 삭제할까요?`}
+        description="이 장소를 만든 검수 후보는 검수 목록으로 되돌아갑니다."
+        confirmLabel="삭제"
+        onConfirm={() => deleteMutation.mutate()}
+        trigger={
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="self-start"
+            loading={deleteMutation.isPending}
+          >
+            <ButtonIcon loading={deleteMutation.isPending} icon={Trash2Icon} />
+            장소 삭제
+          </Button>
+        }
+      />
       {deleteMutation.error ? (
         <p className="mt-1 text-xs text-destructive">
           {deleteMutation.error.message}

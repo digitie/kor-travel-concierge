@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminOnly } from "@/components/AdminOnly";
 import { DetailRow, DetailSection } from "@/components/detail";
 import { ButtonIcon } from "@/components/ButtonIcon";
+import { ConfirmActionButton } from "@/components/ConfirmActionButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -152,14 +153,10 @@ export function CandidateDetailView({
     queryFn: () => getCandidateTranscript(candidateId),
   });
   const detail = detailQuery.data;
-  const [confirmDeleteCandidateId, setConfirmDeleteCandidateId] = useState<
-    number | null
-  >(null);
   const [cacheRefreshError, setCacheRefreshError] = useState<{
     candidateId: number;
     message: string;
   } | null>(null);
-  const confirmDelete = confirmDeleteCandidateId === candidateId;
   const [transcriptTab, setTranscriptTab] = useState("raw");
   const transcriptRef = useRef<HTMLPreElement>(null);
   const transcriptText = transcriptQuery.data?.text ?? "";
@@ -302,11 +299,9 @@ export function CandidateDetailView({
         detailQuery={detailQuery}
         detail={detail}
         onRestoreRequested={onRestoreRequested}
-        confirmDelete={confirmDelete}
         deleteMutation={deleteMutation}
         destructiveActionsDisabled={destructiveActionsDisabled}
         candidateId={candidateId}
-        setConfirmDeleteCandidateId={setConfirmDeleteCandidateId}
         cacheRefreshError={cacheRefreshError}
       />
     </div>
@@ -469,11 +464,9 @@ function CandidateLifecycleActions({
   detailQuery,
   detail,
   onRestoreRequested,
-  confirmDelete,
   deleteMutation,
   destructiveActionsDisabled,
   candidateId,
-  setConfirmDeleteCandidateId,
   cacheRefreshError,
 }: {
   restorable: boolean;
@@ -483,13 +476,9 @@ function CandidateLifecycleActions({
   detailQuery: UseQueryResult<CandidateDetail, Error>;
   detail: CandidateDetail;
   onRestoreRequested: ((candidate: UnmatchedCandidate) => void) | undefined;
-  confirmDelete: boolean;
   deleteMutation: ReturnType<typeof useCandidateDeletion>["deleteMutation"];
   destructiveActionsDisabled: boolean;
   candidateId: number;
-  setConfirmDeleteCandidateId: React.Dispatch<
-    React.SetStateAction<number | null>
-  >;
   cacheRefreshError: { candidateId: number; message: string } | null;
 }) {
   return (
@@ -505,44 +494,30 @@ function CandidateLifecycleActions({
         />
       ) : (
         <AdminOnly>
-          {confirmDelete ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-destructive">
-                정말 삭제할까요? 삭제 후 제외·삭제 목록에서 복구할 수 있습니다.
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                loading={deleteMutation.isPending}
-                disabled={destructiveActionsDisabled}
-                onClick={() => deleteMutation.mutate(candidateId)}
-              >
-                <ButtonIcon loading={deleteMutation.isPending} />
-                삭제
-              </Button>
+          <ConfirmActionButton
+            // 다른 후보로 넘어가면 앞 후보의 확인 창을 닫는다.
+            key={candidateId}
+            title={`${c.ai_place_name} 후보를 삭제할까요?`}
+            description="삭제 후 제외·삭제 목록에서 이 후보를 복구할 수 있습니다."
+            confirmLabel="삭제"
+            confirmDisabled={destructiveActionsDisabled}
+            onConfirm={() => deleteMutation.mutate(candidateId)}
+            trigger={
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setConfirmDeleteCandidateId(null)}
+                loading={deleteMutation.isPending}
+                disabled={destructiveActionsDisabled}
               >
-                취소
+                <ButtonIcon
+                  loading={deleteMutation.isPending}
+                  icon={Trash2Icon}
+                />
+                후보 삭제
               </Button>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              loading={deleteMutation.isPending}
-              disabled={destructiveActionsDisabled}
-              onClick={() => setConfirmDeleteCandidateId(candidateId)}
-            >
-              <ButtonIcon loading={deleteMutation.isPending} icon={Trash2Icon} />
-              후보 삭제
-            </Button>
-          )}
+            }
+          />
         </AdminOnly>
       )}
       {deleteMutation.error ? (

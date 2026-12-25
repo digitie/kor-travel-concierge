@@ -2553,7 +2553,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
           '/api/v1/destinations/candidates/1' &&
         response.request().method() === 'DELETE',
     );
-    await dialog.getByRole('button', { name: '삭제', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
 
     const deleteResponse = await deleteResponsePromise;
     expect(deleteResponse.status()).toBe(409);
@@ -2590,7 +2590,7 @@ test.describe('검수 큐 자동 진행 E2E 검증', () => {
     await page.getByRole('button', { name: '자동 후보 1 상세' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: '후보 삭제' }).click();
-    await dialog.getByRole('button', { name: '삭제', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
 
     await expect
       .poll(
