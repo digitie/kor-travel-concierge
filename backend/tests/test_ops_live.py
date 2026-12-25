@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import importlib.util
 import json
@@ -769,6 +770,26 @@ async def test_bridge_binds_repository_before_background_poll(monkeypatch):
         assert options["failure_app_prefixes"] == ("ktc",)
     finally:
         await runtime.stop()
+
+
+@pytest.mark.parametrize("env,expected", [("production", 1), ("local", 0)])
+async def test_api_start_reads_collections_ahead_without_waiting(monkeypatch, env, expected):
+    """끝나지 않는 미리 읽기가 앱의 시작과 종료를 막지 않는다. 로컬에서는 공용 Dagster를 읽지 않는다."""
+    started = []
+
+    async def warm(self):
+        started.append(self)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("kortravelcommon.ops.collection_console.CollectionConsole.warm", warm)
+    monkeypatch.setattr(ops_api, "DagsterBridge", Mock(return_value=Mock(run=AsyncMock())))
+    monkeypatch.setattr(ops_api, "TelegramAlerter", Mock(return_value=Mock(enabled=False)))
+    _, runtime = _app(_settings(APP_ENV=env, KTC_OPS_DAGSTER_BRIDGE_ENABLED=True))
+    async with asyncio.timeout(3):
+        async with ops_api.ops_lifespan(runtime):
+            await asyncio.sleep(0)
+            assert started == [runtime.collections] * expected
+    assert runtime._warm_task is None or runtime._warm_task.cancelled()
 
 
 async def test_bridge_defers_unverified_log_and_failure_pages_before_commit(ops_db, monkeypatch):

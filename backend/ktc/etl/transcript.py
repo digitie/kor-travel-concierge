@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 
 @dataclass
@@ -254,6 +255,9 @@ def _classify_exception(exc: BaseException) -> str:
         "no closed captions",
     ):
         return TranscriptOutcomeCode.NO_CAPTIONS.value
+    # 나이 확인은 그 영상만의 문제다. 아래의 "sign in to confirm"(봇 확인)보다 먼저 가린다.
+    if has("confirm your age", "age restricted", "age-restricted", "agerestricted"):
+        return TranscriptOutcomeCode.NO_CAPTIONS.value
     # 429/요청 과다(차단보다 먼저 판정).
     if has("toomanyrequests", "429", "too many requests", "rate limit", "ratelimit"):
         return TranscriptOutcomeCode.RATE_LIMITED.value
@@ -277,8 +281,6 @@ def _classify_exception(exc: BaseException) -> str:
         "private video",
         "has been removed",
         "members-only",
-        "age restricted",
-        "age-restricted",
     ):
         return TranscriptOutcomeCode.NO_CAPTIONS.value
     # 네트워크/다운로드 실패.
@@ -601,6 +603,39 @@ def fetch_via_ytdlp(
     )
 
 
+def whisper_installed() -> bool:
+    try:
+        import yt_dlp  # type: ignore  # noqa: F401
+        from faster_whisper import WhisperModel  # type: ignore  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def resolve_whisper_model(model_size: str | None) -> str:
+    import os
+
+    return model_size or os.getenv("WHISPER_MODEL_SIZE", "base")
+
+
+def prepare_whisper_audio(video_id: str, pcm: Path) -> tuple[str, str] | None:
+    """전사할 소리를 `pcm`에 만든다. 실패하면 (결과 코드, 설명)을 돌려준다."""
+    from ktc.etl import whisper_audio
+
+    try:
+        source = whisper_audio.download(video_id, pcm.parent)
+    except Exception as exc:
+        return _classify_exception(exc), _exc_detail(exc)
+    if source is None:
+        return TranscriptOutcomeCode.DOWNLOAD_ERROR.value, "오디오 다운로드 실패"
+    try:
+        whisper_audio.to_pcm(source, pcm)
+    except Exception as exc:
+        return TranscriptOutcomeCode.PARSE_ERROR.value, _exc_detail(exc)
+    source.unlink()
+    return None
+
+
 def transcribe_via_whisper(
     video_id: str,
     *,
@@ -650,10 +685,7 @@ def transcribe_via_whisper(
             TranscriptOutcomeCode.DISABLED.value,
             detail="TRANSCRIPT_WHISPER_ENABLED 비활성",
         )
-    try:
-        import yt_dlp  # type: ignore
-        from faster_whisper import WhisperModel  # type: ignore
-    except ImportError:
+    if not whisper_installed():
         return done(
             TranscriptOutcomeCode.NOT_CONFIGURED.value,
             detail="yt-dlp/faster-whisper 미설치",
@@ -661,47 +693,22 @@ def transcribe_via_whisper(
     import tempfile
     from pathlib import Path
 
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    resolved_model_size = model_size or os.getenv("WHISPER_MODEL_SIZE", "base")
+    from ktc.etl import whisper_audio
+
     segments: list[TranscriptSegment] = []
     detected_language: str | None = None
     with tempfile.TemporaryDirectory() as tmp:
-        opts = {
-            "format": "bestaudio/best",
-            "socket_timeout": 20,
-            "retries": 2,
-            "fragment_retries": 2,
-            "outtmpl": str(Path(tmp) / "%(id)s.%(ext)s"),
-            "quiet": True,
-            "no_warnings": True,
-            "postprocessors": [
-                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3"}
-            ],
-        }
+        pcm = Path(tmp) / "audio.pcm"
+        failed = prepare_whisper_audio(video_id, pcm)
+        if failed is not None:
+            return done(failed[0], detail=failed[1])
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
-        except Exception as exc:
-            return done(_classify_exception(exc), detail=_exc_detail(exc))
-        audio = next(iter(sorted(Path(tmp).glob("*.mp3"))), None) or next(
-            iter(sorted(Path(tmp).glob("*"))), None
-        )
-        if audio is None:
-            return done(
-                TranscriptOutcomeCode.DOWNLOAD_ERROR.value, detail="오디오 다운로드 실패"
-            )
-        try:
-            model = WhisperModel(
-                resolved_model_size, device="cpu", compute_type="int8",
-                cpu_threads=2, num_workers=1,
-            )
-            whisper_segments, info = model.transcribe(str(audio))
-            detected_language = getattr(info, "language", None)
-            segments = [
-                TranscriptSegment(start=float(seg.start), text=seg.text.strip())
-                for seg in whisper_segments
-                if seg.text and seg.text.strip()
-            ]
+            model = whisper_audio.load_model(resolve_whisper_model(model_size))
+            for part in whisper_audio.split(pcm):
+                found, detected_language = whisper_audio.transcribe_part(
+                    model, pcm, part, detected_language
+                )
+                segments += [TranscriptSegment(start=start, text=text) for start, text in found]
         except Exception as exc:
             return done(TranscriptOutcomeCode.PARSE_ERROR.value, detail=_exc_detail(exc))
     if not segments:
@@ -966,14 +973,33 @@ async def transcribe_whisper_async(
                 outcome=TranscriptOutcomeCode.DISABLED.value,
                 detail="TRANSCRIPT_WHISPER_ENABLED 비활성",
             )
-        from ktc.etl.transcript_process import run_provider_process
+        from ktc.etl.transcript_process import transcribe_whisper_parts
 
-        return await run_provider_process(
-            TranscriptProviderName.WHISPER.value, video_id,
-            force=force, model_size=model_size,
-        )
+        return await transcribe_whisper_parts(video_id, model_size=model_size)
     except Exception as exc:
         return whisper_failure_attempt(exc, started=started)
+
+
+_TEMPORARY = {
+    TranscriptOutcomeCode.BLOCKED.value,
+    TranscriptOutcomeCode.RATE_LIMITED.value,
+    TranscriptOutcomeCode.DOWNLOAD_ERROR.value,
+    # 메모리 한도 초과처럼 까닭을 가리지 못한 실패도 여기에 들어온다.
+    TranscriptOutcomeCode.PARSE_ERROR.value,
+}
+
+
+def may_succeed_later(outcome: TranscriptOutcome) -> bool:
+    """자막을 얻지 못한 까닭이 다시 하면 풀릴 수 있는 것인가.
+
+    소리를 받아써 봤으면 그 결과로 판단한다. 말이 없거나 볼 수 없는 영상(`no_captions`)은 다시 해도 같다.
+    받아쓰기를 끈 곳에서는 자막 요청의 결과로 판단하고, 하나라도 자막이 없다고 답했으면 그 답을 따른다.
+    """
+    codes = [attempt.outcome for attempt in outcome.attempts]
+    if codes and outcome.attempts[-1].provider == TranscriptProviderName.WHISPER.value:
+        if codes[-1] in _TEMPORARY or codes[-1] == TranscriptOutcomeCode.NO_CAPTIONS.value:
+            return codes[-1] in _TEMPORARY
+    return TranscriptOutcomeCode.NO_CAPTIONS.value not in codes and any(c in _TEMPORARY for c in codes)
 
 
 def merge_outcomes(

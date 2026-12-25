@@ -92,6 +92,9 @@ Map adapter→실제 저장 3건으로 확인했다. 부분 성공 전파·최�
 
 ## 진행 중
 
+- [x] **긴 영상 받아쓰기의 메모리**: 소리를 5분쯤씩 말이 쉬는 곳에서 잘라 조각마다 새 프로세스에서 받아쓴다. 메모리 한도는 그대로다. 결과는 [작업 기록](journal.d/claude-common-115.md)에 있다.
+- [ ] **실패한 받아쓰기 다시 돌리기**: Common Python 1.15를 배포한 뒤에 한다. 그 전에는 돌리지 않는다. 짧은 영상 한두 개로 끝까지 되는지 본 다음, 길이별로 나눠 돌린다. 20분이 넘는 영상은 위 메모리 수정이 배포된 뒤에 돌린다.
+- [x] **터치 화면의 작업 이력 표**: 1280px보다 좁은 화면에서 칸의 여백과 진행 막대를 좁혀 820px과 1100px에서 세 단추가 모두 보인다.
 - [ ] **T-222 n150 live UI 러너 의존성 재사용**: 설치 키 + 트리 검사로 `npm ci`를 lockfile이 바뀐 실행에만, 설치는 nice/ionice·--prefer-offline. 남은 일: 리뷰·merge → n150 첫 실행이 stamp를 쓰고 다음 실행부터 `live_e2e_npm=reuse` 확인.
 - [ ] **T-219 Common heartbeat 고정·code server heartbeat healthcheck(H1 B)**: `kor-travel-common` 핀은 main의 py-v0.1.0.dev8 `060ee84`(dev7 heartbeat 수정 포함)를 쓰고 dagster 이미지 CMD를 `kortravelcommon.heartbeat run --probe kortravelcommon.dagster_heartbeat:code_server_probe` 래퍼로, HEALTHCHECK을 heartbeat 파일 `find -mmin +2`로 바꿨다. 남은 일: 리뷰·merge, Manager 운영 compose 전환(별도).
 

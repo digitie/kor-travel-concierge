@@ -157,7 +157,11 @@ async def _run_handler_with_session(
                 session,
                 run.id,
                 result=result,
-                final_message="일일 쿼터로 POI 추출을 보류했습니다(추후 재처리).",
+                final_message="일일 쿼터로 POI 추출을 보류했습니다(추후 재처리)."
+                + (
+                    f" 받아쓰지 못한 영상 {len(result['postponed_video_ids'])}개가 남았습니다."
+                    if result.get("postponed_video_ids") else ""
+                ),
                 final_level="warning",
             )
         else:
@@ -180,7 +184,40 @@ async def _run_handler_with_session(
             if owned_run is None:
                 await session.rollback()
                 return
-            await crawl_run_service.mark_done(session, run.id, result=result)
+            # 이 행을 잠근 채 다음 작업을 만들고 완료로 바꾸는 것까지 한 번에 저장한다.
+            next_payload = result.pop("next_payload", None)
+            left = len(result.get("postponed_video_ids") or [])
+            if next_payload and owned_run.cancel_requested:
+                result["postponed_reason"] = "중지 요청을 받았습니다"
+            elif next_payload:
+                following = await crawl_run_service.create_run(
+                    session,
+                    job_type=owned_run.job_type,
+                    source=owned_run.source,
+                    payload=next_payload,
+                    commit=False,
+                )
+                result["next_run_id"] = following.id
+            closing = {}
+            if result.get("postponed_reason"):
+                closing = {
+                    "final_message": f"영상 {left}개를 받아쓰지 못하고 멈췄습니다. "
+                    f"{result['postponed_reason']}. 나중에 다시 처리하세요.",
+                    "final_level": "warning",
+                }
+            elif next_payload:
+                closing = {
+                    "final_message": f"받아쓰지 못한 영상 {left}개를 다음 작업 "
+                    f"#{result['next_run_id']}에 맡기고 마쳤습니다."
+                }
+            if failed := result.get("failed_videos"):
+                # 실패한 영상이 있으면 성공으로만 보이지 않게 수를 남긴다.
+                closing = {
+                    "final_message": f"{closing.get('final_message') or '작업을 마쳤습니다.'} "
+                    f"처리하지 못한 영상이 {failed}개 있습니다. 까닭은 작업 로그에 있습니다.",
+                    "final_level": "warning",
+                }
+            await crawl_run_service.mark_done(session, run.id, result=result, **closing)
 
 
 async def _heartbeat_and_cancel_watch(

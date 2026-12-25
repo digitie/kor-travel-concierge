@@ -35,6 +35,7 @@ from kortravelcommon.ops.alert_delivery import (
     finish_alert,
 )
 from kortravelcommon.ops.capabilities import build_ops_capabilities
+from kortravelcommon.ops.collection_console import CollectionConsole
 from kortravelcommon.ops.dagster_bridge import BridgeRun, DagsterBridge, DagsterGraphQL
 from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.failure_processor import DeliveryResult, process_alerts
@@ -52,7 +53,7 @@ from sqlalchemy.pool import NullPool
 
 from ktc.api.ops_access import Viewer, ops_principal, ticket_scopes
 from ktc.api.ops_actions import ACTION_TARGETS, REPOSITORY, build_actions_router, dagster_graphql
-from ktc.api.ops_collections import build_collections_router
+from ktc.api.ops_collections import build_collections_router, build_console
 from ktc.api.ops_dagster import build_dagster_router
 from ktc.api.ops_reads import build_reads_router
 from ktc.api.ops_resources import build_resource_reader, build_resources_router
@@ -163,6 +164,8 @@ class OpsRuntime:
             and settings.KTC_OPS_DAGSTER_BRIDGE_ENABLED
             and not settings.is_local_env
         )
+        self.collections: CollectionConsole | None = None  # `build_router`가 채운다.
+        self._warm_task: asyncio.Task[None] | None = None
         self._bridge: DagsterBridge | None = None
         self._stop = asyncio.Event()
         self._bridge_task: asyncio.Task[None] | None = None
@@ -175,6 +178,9 @@ class OpsRuntime:
     async def start(self) -> None:
         if not self.bridge_enabled:
             return
+        if self.collections is not None:
+            # 첫 수집 화면이 Dagster를 읽는 동안 기다리지 않게 미리 읽는다. 끝나기를 기다리지 않고, 실패해도 뜬다.
+            self._warm_task = asyncio.create_task(self.collections.warm(), name="ktc-ops-warm")
         base = self.settings.KTC_DAGSTER_URL.rstrip("/")
         # 2~5초 polling이라 호출 로그에 남기지 않는다(하루 수만 행의 잡음 — 실패는 `dependency`·경고 로그로 본다).
         # `bounded_request`는 hook·감싼 transport가 아닌 평범한 client를 쓴다.
@@ -237,6 +243,9 @@ class OpsRuntime:
 
     async def stop(self) -> None:
         self._stop.set()
+        if self._warm_task is not None:
+            self._warm_task.cancel()
+            await asyncio.gather(self._warm_task, return_exceptions=True)
         if self._alert_task is not None:
             self._alert_task.cancel()
             await asyncio.gather(self._alert_task, return_exceptions=True)
@@ -294,7 +303,8 @@ def build_router(runtime: OpsRuntime) -> APIRouter:
     router.include_router(build_actions_router(runtime.engine, graphql, runtime.settings))
     resources = build_resource_reader(runtime.engine, runtime.settings)
     router.include_router(build_resources_router(resources))
-    router.include_router(build_collections_router(runtime.engine, graphql, resources, runtime.settings))
+    runtime.collections = build_console(runtime.engine, graphql, resources, runtime.settings)
+    router.include_router(build_collections_router(runtime.collections))
     if runtime.hub is not None:
         @router.get("/live/session", include_in_schema=False)
         async def live_session(access: Viewer) -> JSONResponse:

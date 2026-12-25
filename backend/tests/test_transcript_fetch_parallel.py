@@ -33,7 +33,7 @@ from ktc.etl.transcript import (
     TranscriptResult,
     TranscriptSegment,
 )
-from ktc.models import EvidenceSourceKind, ExtractedPlaceCandidate, YoutubeVideo
+from ktc.models import CrawlStatus, ExtractedPlaceCandidate, YoutubeVideo
 
 _RUNTIME = LlmRuntime(model="gemini-2.5-flash")
 
@@ -188,6 +188,49 @@ async def test_whisper_fetch_never_exceeds_concurrency_one_force_whisper_mode(
 
     assert peak == 1
     assert summary["failed_videos"] == 4
+
+
+async def test_whisper_starts_no_new_video_when_the_run_is_short_of_time(session, monkeypatch):
+    """받아쓴 자막은 모두 끝난 뒤 저장한다. 실행이 한도에 걸려 끝나면 앞선 결과까지 잃는다."""
+    videos = await _seed_videos(session, "ctim", 3)
+    for video in videos:
+        video.description_raw = "설명만으로도 후보를 뽑을 만큼 긴 글입니다. " * 20
+    await session.commit()
+    settings = batch_poi_service.get_settings().model_copy(
+        update={"KTC_DAGSTER_MAX_RUNTIME_SECONDS": 60, "WHISPER_VIDEO_TIMEOUT_SECONDS": 50}
+    )
+    monkeypatch.setattr(batch_poi_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(transcript_correction, "correct_transcript", _passthrough_correct())
+    monkeypatch.setattr(batch_poi, "extract_batch", _no_candidates_extract())
+    started, attempts = [], []
+
+    async def whisper_fetcher(video_id: str) -> TranscriptAttempt:
+        started.append(video_id)
+        await asyncio.sleep(0.01)
+        return TranscriptAttempt(
+            provider="whisper",
+            outcome="success",
+            result=TranscriptResult(
+                video_id=video_id, source="whisper", segments=[TranscriptSegment(0.0, "가짜 말")]
+            ),
+        )
+
+    async def record(video_id: str, found: list[TranscriptAttempt]) -> None:
+        attempts.extend((video_id, item.detail) for item in found)
+
+    summary = await batch_poi_service.process_video_batch(
+        session, InMemoryMediaStore(), videos=videos, runtime=_RUNTIME,
+        caption_fetcher=None, whisper_fetcher=whisper_fetcher, attempt_recorder=record,
+    )
+
+    # 첫 영상은 언제나 한다. 그래야 다시 처리할 때마다 하나씩은 끝난다.
+    assert started == [videos[0].video_id]
+    assert summary["processed_videos"] == 1 and summary["failed_videos"] == 0
+    # 설명이 길어도 설명만으로 끝내지 않는다. 끝내면 완료가 되어 다시 받아쓰지 않는다.
+    assert summary["postponed_video_ids"] == [video.video_id for video in videos[1:]]
+    assert [video.crawl_status for video in videos] == ["summarized", "discovered", "discovered"]
+    # 받아쓰기를 하지 않았으므로 실패한 시도로 남기지 않는다.
+    assert [video_id for video_id, _ in attempts] == [videos[0].video_id]
 
 
 # --- 3. 병렬 구간 세션 비공유 가드 -------------------------------------------
@@ -619,10 +662,10 @@ async def test_caption_fetcher_exception_is_isolated_and_reraised(session, monke
     assert ("transcript_fetch", "failure", "cerr01") in fetch_events
 
 
-async def test_whisper_fetcher_exception_falls_through_to_description(session, monkeypatch):
+async def test_whisper_fetcher_exception_fails_only_that_video(session, monkeypatch):
     """whisper_fetcher가 raise해도 배치 전체가 죽지 않고(Finding-1 fix), 해당 영상은
     구 순차 체인 `_run_provider`와 동일하게 분류된 whisper 실패 attempt를 얻어
-    description-fallback으로 이어진다(캡션 실패 후 whisper 예외 → parse_error)."""
+    실패로 남는다(캡션 실패 후 whisper 예외 → parse_error)."""
     video = YoutubeVideo(
         video_id="wexc0",
         title="설명 영상",
@@ -645,25 +688,6 @@ async def test_whisper_fetcher_exception_falls_through_to_description(session, m
     async def recorder(video_id, attempts):
         recorded[video_id] = [(a.provider, a.outcome, a.sequence) for a in attempts]
 
-    async def fake_extract(runtime, items, **kwargs):
-        alias = items[0][0]
-        return [
-            batch_poi.BatchExtractedPOI(
-                video_id=alias,
-                official_name="성심당 본점",
-                category_code="01050100",
-                is_domestic=True,
-                evidence_quote="성심당 본점에서 튀김소보로를 먹고",
-            )
-        ]
-
-    async def fake_geocode(session_, candidates, *, status_reporter=None):
-        return {"matched_places": 0, "needs_review_candidates": len(candidates)}
-
-    monkeypatch.setattr(transcript_correction, "correct_transcript", _passthrough_correct())
-    monkeypatch.setattr(batch_poi, "extract_batch", fake_extract)
-    monkeypatch.setattr(postprocess_service, "geocode_candidates", fake_geocode)
-
     # 예외 없이 완료된다(no batch-wide abort).
     summary = await batch_poi_service.process_video_batch(
         session,
@@ -675,16 +699,14 @@ async def test_whisper_fetcher_exception_falls_through_to_description(session, m
         attempt_recorder=recorder,
     )
 
-    assert summary["created_candidates"] == 1
-    assert summary["failed_videos"] == 0
+    assert summary["created_candidates"] == 0
+    assert summary["failed_videos"] == 1
     # raise된 whisper 예외가 분류된 whisper 실패 attempt로 흡수된다(RuntimeError→parse_error,
     # 구 _run_provider 예외 분기와 동일 매핑). caption None은 빈 attempts라 whisper 1건만.
     assert recorded["wexc0"] == [("whisper", "parse_error", 1)]
     refreshed = await session.get(YoutubeVideo, "wexc0")
     assert refreshed.transcript_source is None
     assert refreshed.transcript_failure_code == "parse_error"
-    # description-fallback 후보가 생성된다(자막·whisper 모두 실패 → 설명 단독 경로).
-    candidate = (
-        await session.execute(select(ExtractedPlaceCandidate))
-    ).scalar_one()
-    assert candidate.source_kind == EvidenceSourceKind.DESCRIPTION.value
+    # 다시 하면 될 수 있는 실패라, 설명이 길어도 설명만으로 끝내지 않는다.
+    assert refreshed.crawl_status == CrawlStatus.FAILED
+    assert (await session.execute(select(ExtractedPlaceCandidate))).first() is None

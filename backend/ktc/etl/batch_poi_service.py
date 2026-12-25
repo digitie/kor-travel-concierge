@@ -36,8 +36,10 @@ from ktc.etl.place_name import normalize_place_name
 from ktc.etl.transcript import (
     TranscriptAttempt,
     TranscriptOutcome,
+    TranscriptOutcomeCode,
     TranscriptResult,
     canonical_provider,
+    may_succeed_later,
     merge_outcomes,
     whisper_failure_attempt,
 )
@@ -455,6 +457,18 @@ async def _persist_candidates(
     return created_candidates
 
 
+# 실행 하나의 시간 한도 가운데 받아쓰기에 쓰는 몫. 나머지는 자막 요청, 교정, 후보 추출에 남긴다.
+WHISPER_RUNTIME_SHARE = 5 / 6
+_FINISHED = {CrawlStatus.SUMMARIZED, CrawlStatus.GEOCODED, CrawlStatus.DONE}
+_YOUTUBE_BLOCKED = {TranscriptOutcomeCode.BLOCKED.value, TranscriptOutcomeCode.RATE_LIMITED.value}
+
+
+async def _has_candidates(session: AsyncSession, video_id: str) -> bool:
+    return await session.scalar(
+        select(ExtractedPlaceCandidate.id).where(ExtractedPlaceCandidate.video_id == video_id).limit(1)
+    ) is not None
+
+
 async def process_video_batch(
     session: AsyncSession,
     store: media_store.MediaStore,
@@ -486,7 +500,8 @@ async def process_video_batch(
     attempt 기록·ORM 반영·RustFS 저장·LLM 교정 등 나머지는 전부 순차(공유 세션,
     Phase 1c)로 처리한다 — 병렬 구간(1a/1b)은 `session`에 절대 접근하지 않는다.
     """
-    summary = {
+    began = time.monotonic()
+    summary: dict[str, Any] = {
         "processed_videos": 0,
         "corrected_videos": 0,
         "created_candidates": 0,
@@ -616,7 +631,26 @@ async def process_video_batch(
     # --- Phase 1b(순차, 동시성 1): 캡션이 최종 실패한 영상만 whisper 폴백. CPU 집약
     #     이라 gather 금지 — 반드시 한 번에 한 영상씩 실행한다(WHISPER_MAX_CONCURRENT) ---
     whisper_outcomes: dict[str, tuple[TranscriptAttempt, int]] = {}
+    postponed: list[str] = []
+    # 자막을 얻지 못한 영상에서 YouTube가 요청을 막았는지. 막혔으면 부르는 쪽이 다음 작업을 만들지 않는다.
+    youtube_blocked = any(
+        attempt.outcome in _YOUTUBE_BLOCKED
+        for outcome, _elapsed in caption_outcomes.values()
+        if outcome.result is None
+        for attempt in outcome.attempts
+    )
+    whisper_blocked = False
     if whisper_fetcher is not None:
+        # 자막은 1c에서야 저장한다. 실행 한도에 걸려 앞서 받아쓴 것까지 잃지 않게, 영상 하나를 끝까지
+        # 받아쓰고 뒤 단계를 마칠 시간이 남았을 때만 새로 시작한다. 첫 영상은 언제나 해서, 미룬 영상을
+        # 이어받는 작업마다 하나 이상은 끝난다.
+        settings = get_settings()
+        whisper_until = (
+            began
+            + settings.KTC_DAGSTER_MAX_RUNTIME_SECONDS * WHISPER_RUNTIME_SHARE
+            - settings.WHISPER_VIDEO_TIMEOUT_SECONDS
+        )
+        whisper_started = False
         for vid in fresh_video_ids:
             if vid in caption_exceptions:
                 continue  # 예외 영상은 Phase 1c에서 그대로 전파한다(whisper 불필요).
@@ -626,6 +660,11 @@ async def process_video_batch(
             if outcome.result is not None:
                 continue  # 캡션 성공 — whisper 불필요.
             started = time.monotonic()
+            # 소리를 받다가 막혔으면 남은 영상도 요청하지 않는다. 계속 요청하면 차단이 길어진다.
+            if whisper_blocked or (whisper_started and started > whisper_until):
+                postponed.append(vid)
+                continue
+            whisper_started = True
             try:
                 attempt = await whisper_fetcher(vid)
             except Exception as exc:
@@ -636,6 +675,10 @@ async def process_video_batch(
                 attempt = whisper_failure_attempt(exc, started=started)
             elapsed_ms = int((time.monotonic() - started) * 1000)
             whisper_outcomes[vid] = (attempt, elapsed_ms)
+            whisper_blocked = attempt.outcome in _YOUTUBE_BLOCKED
+    if postponed:
+        summary["postponed_video_ids"] = postponed
+        summary["youtube_blocked"] = youtube_blocked or whisper_blocked
 
     # 1) 영상별 자막 확보 → 교정 → raw/교정본 저장(Phase 1c, 순차·공유 세션).
     #    (alias, video, asset_id, corrected) 수집.
@@ -666,6 +709,22 @@ async def process_video_batch(
                     )
                     raise exc
                 caption_outcome, elapsed_ms = caption_outcomes[video.video_id]
+                if video.video_id in postponed:
+                    # 자막이 없다고 판정한 것이 아니다. 설명만으로 처리하면 완료가 되어 다시 받아쓰지 않으므로
+                    # 상태를 그대로 두고 다음 작업에 맡긴다.
+                    if attempt_recorder is not None and caption_outcome.attempts:
+                        await attempt_recorder(video.video_id, caption_outcome.attempts)
+                    await _report_stage(
+                        stage_reporter,
+                        "transcript_fetch",
+                        outcome="deferred",
+                        elapsed_ms=elapsed_ms,
+                        item_ref=video.video_id,
+                        detail="YouTube가 요청을 막아 받아쓰지 않음" if whisper_blocked
+                        else "실행 시간이 모자라 받아쓰지 않음",
+                    )
+                    await _report(status_reporter, f"{label}은(는) 이 작업에서 받아쓰지 않았습니다.")
+                    continue
                 whisper_entry = whisper_outcomes.get(video.video_id)
                 if whisper_entry is not None:
                     whisper_attempt, whisper_elapsed_ms = whisper_entry
@@ -677,9 +736,12 @@ async def process_video_batch(
                 # 요약 캐시(성공 provider·최종 실패 코드)를 attempts에서 파생 갱신한다.
                 if attempt_recorder is not None and outcome.attempts:
                     await attempt_recorder(video.video_id, outcome.attempts)
-                video.transcript_source = outcome.success_provider
-                video.transcript_failure_code = outcome.failure_code
                 transcript = outcome.result
+                finished_before = video.crawl_status in _FINISHED
+                # 다시 처리하다 실패해도 전에 얻은 자막의 출처를 지우지 않는다.
+                if transcript is not None or not (finished_before and video.transcript_source):
+                    video.transcript_source = outcome.success_provider
+                    video.transcript_failure_code = outcome.failure_code
                 attempts_line = _attempts_one_line(outcome)
                 if transcript is None or not transcript.segments:
                     detail = (
@@ -695,6 +757,27 @@ async def process_video_batch(
                         item_ref=video.video_id,
                         detail=detail,
                     )
+                    if finished_before and await _has_candidates(session, video.video_id):
+                        # 전에 끝난 영상을 다시 처리했지만 새로 얻은 것이 없다. 확정하거나 제외한 장소와 검수
+                        # 후보, 완료 상태를 그대로 둔다. 설명에서 다시 뽑으면 이름만 다른 후보가 늘 수 있다.
+                        summary["failed_videos"] += 1
+                        await _report(
+                            status_reporter,
+                            f"{label}의 자막을 다시 얻지 못했습니다. 지금 있는 결과를 그대로 둡니다. "
+                            f"자막 사유: {attempts_line or '없음'}.",
+                        )
+                        continue
+                    if may_succeed_later(outcome):
+                        # 차단, 요청 한도, 시간·메모리 초과처럼 다시 하면 될 수 있는 실패다. 설명만으로 끝내면
+                        # 완료가 되어 다시 받아쓰지 않으므로 실패로 남긴다.
+                        video.crawl_status = CrawlStatus.FAILED
+                        summary["failed_videos"] += 1
+                        await _report(
+                            status_reporter,
+                            f"{label}의 자막을 얻지 못해 실패로 남깁니다. 나중에 다시 처리하세요. "
+                            f"자막 사유: {attempts_line or '없음'}.",
+                        )
+                        continue
                     # 자막 전 provider 최종 실패(T-164 판정). 영상을 폐기하는 대신 description
                     # 단독 경로(T-168, recall)를 시도한다: 저장된 설명(제목·태그 포함)이 임계
                     # 길이 이상이면 그 텍스트로 검수 전용 후보를 만든다(자동확정 금지). 이 경로는
@@ -971,9 +1054,8 @@ async def process_video_batch(
     summary["created_candidates"] += len(created_candidates)
 
     for item in batch.values():
-        video = item["video"]
-        if video.crawl_status != CrawlStatus.FAILED:
-            video.crawl_status = CrawlStatus.SUMMARIZED
+        # 전에 실패한 영상도 이번에 성공했으면 실패를 푼다.
+        item["video"].crawl_status = CrawlStatus.SUMMARIZED
     summary["processed_videos"] = len(batch)
     await session.commit()
     await _report(

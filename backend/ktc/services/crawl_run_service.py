@@ -752,8 +752,13 @@ async def mark_done(
     # quota_deferred는 state만 done인 비성공 종료이므로 원본 실패가 해소되지
     # 않았다. 이때는 재시작 시 이관한 superseded를 보존한다. 직속 재시작이
     # 보류된 뒤 그 run을 다시 시작하는 체인에서도 최초 실패까지 해소해야 한다.
-    quota_deferred = result is not None and result.get("quota_deferred") is True
-    if run.restart_of_run_id is not None and not quota_deferred:
+    # 받아쓰지 못한 영상을 남기고 멈췄거나 처리하지 못한 영상이 있는 작업도 마찬가지다.
+    unfinished = result is not None and (
+        result.get("quota_deferred") is True
+        or bool(result.get("postponed_reason"))
+        or bool(result.get("failed_videos"))
+    )
+    if run.restart_of_run_id is not None and not unfinished:
         ancestor_id = run.restart_of_run_id
         seen = {run.id}
         while ancestor_id is not None and ancestor_id not in seen:
@@ -833,6 +838,24 @@ async def create_restart_run(
         if commit:
             await session.commit()
         return existing, False
+
+    if origin.job_type == "poi_batch" and payload:
+        # 이어받은 작업이 남아 있을 때 다시 시작하면 같은 영상을 두 작업이 처리한다.
+        root = payload.get("followup_root") or origin.id
+        active = await session.execute(
+            select(CrawlRun.id, CrawlRun.payload_json).where(
+                CrawlRun.job_type == "poi_batch",
+                CrawlRun.state.in_([RunState.PENDING, RunState.RUNNING]),
+                CrawlRun.payload_json.contains('"followup_root"'),
+            )
+        )
+        for active_id, text in active:
+            if json.loads(text).get("followup_root") == root:
+                raise ValueError(
+                    f"같은 영상을 처리할 작업 #{active_id}이 남아 있습니다. 끝난 뒤 다시 시작하세요"
+                )
+        # 사람이 다시 시작하면 이어 만든 횟수를 처음부터 센다. 뿌리는 남겨 다음 다시 시작도 막을 수 있게 한다.
+        payload = {k: v for k, v in payload.items() if k != "followups"} | {"followup_root": root}
 
     run = await create_run(
         session,

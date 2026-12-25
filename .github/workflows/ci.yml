@@ -35,7 +35,7 @@ jobs:
 
   policy:
     # 의존성 버전, 문서, 작업 일지, 할 일, migration, 경보 규칙, 설치 계약. 설정은 kor-travel-common.policy.toml.
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@84829748eb41b48bca812483b7ec5d844f4f567c
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@3bb99bee97d64e87beab2a279f1f219e09fb35e0
 
   backend:
     # 이미지(Dockerfile.python)와 같은 requirements·constraints로 설치하고 실제 PostGIS에서 돈다.
@@ -154,7 +154,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@84829748eb41b48bca812483b7ec5d844f4f567c
+      - uses: digitie/kor-travel-common/.github/actions/gate@3bb99bee97d64e87beab2a279f1f219e09fb35e0
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |

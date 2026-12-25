@@ -15,11 +15,11 @@ from ktc.models.collection import COLLECTION_LOADS, SCHEDULE_SETTINGS
 from ktc.services.collection_catalog import CATALOG, RECURRING, read_recurring_targets
 
 
-def build_collections_router(
+def build_console(
     engine: AsyncEngine, graphql: GraphQL, resources: ResourceReader, settings: Settings
-) -> APIRouter:
+) -> CollectionConsole:
     # `applier`를 주지 않아 주기를 바꾸는 동작은 등록되지 않는다.
-    console = CollectionConsole(
+    return CollectionConsole(
         CATALOG,
         location=settings.KTC_DAGSTER_LOCATION,
         graphql=graphql,
@@ -31,6 +31,9 @@ def build_collections_router(
         app_labels={settings.KTC_DAGSTER_LOCATION: "Concierge"},
         targets={RECURRING: lambda: read_recurring_targets(engine)},
     )
+
+
+def build_collections_router(console: CollectionConsole) -> APIRouter:
     return build_ops_read_router(
         OpsReaders(**console.readers()),
         authenticate=require_viewer,

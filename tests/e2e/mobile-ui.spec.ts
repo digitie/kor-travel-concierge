@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { candidates, login, mockApi } from "./common-ui-fixtures";
+import { candidates, envelope, login, mockApi, run } from "./common-ui-fixtures";
 
 // 2026-11-23 prod 이미지 0956fa6b 격리 점검(390/320/1440)에서 나온 결함의 회귀 검사:
 // 입력·탭 포커스 이중화, /status 요약값 말줄임, 모바일 44px 미만 터치 표적, 지도 worker 콘솔 오류,
@@ -518,13 +518,21 @@ for (const width of [390, 320] as const) {
 }
 
 // 태블릿처럼 손가락으로 쓰는 넓은 화면에서는 공용 단추와 입력 칸이 44px이 된다. 커진 만큼 표와 도구 줄이 넘치지 않아야 한다.
-for (const width of [820, 1100, 1440] as const) {
+for (const width of [820, 1100, 1280, 1440] as const) {
   test(`넓은 터치 화면에서도 넘치지 않는다 ${width}`, async ({ browser }, info) => {
     test.setTimeout(120_000);
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await mockApi(page);
     await mockDetailAndStatus(page);
+    // 실패한 작업의 줄이 가장 넓다. 배지가 둘이고 시각 셋과 띄어쓰기 없는 긴 주소가 든 오류가 있다.
+    const failed = {
+      ...run, state: "failed", attention: "open", progress: 0.35, restart_of_run_id: "common-ui-run", retry_count: 3,
+      current_message: "검증 영상의 자막을 찾지 못했고 설명도 짧아 건너뜁니다. 자막 사유: 시간 초과.",
+      last_error: "HTTPSConnectionPool: https://video.example.test/" + "very-long-path-segment/".repeat(8),
+      started_at: "2026-11-11T00:01:00Z", finished_at: "2026-11-11T05:59:00Z",
+    };
+    await page.route(url => url.pathname === "/api/v1/runs", route => route.fulfill({ json: envelope([failed]) }));
     await login(page, "/jobs");
     const failures: string[] = [];
     for (const path of MOBILE_PAGES) {
@@ -541,6 +549,18 @@ for (const width of [820, 1100, 1440] as const) {
         // 한 칸에 나란한 두 단추가 겹치거나 줄이 나뉘지 않는다.
         const [a, b] = [(await detail.boundingBox())!, (await remove.boundingBox())!];
         if (Math.min(a.height, b.height) < 43.5 || Math.abs(a.y - b.y) > 1 || a.x + a.width > b.x) failures.push(`검수 표 단추 ${JSON.stringify([a, b])}`);
+      }
+      if (path === "/jobs") {
+        // 표를 옆으로 밀지 않아도 상세·다시 시작·삭제가 모두 보인다. 문서 폭으로는 표 안의 넘침을 알 수 없다.
+        const table = page.locator("[data-slot=table-container]").filter({ has: page.getByRole("button", { name: /다시 시작/ }) });
+        await expect(table).toHaveCount(1);
+        await expect(table.getByText(/^HTTPSConnectionPool/)).toBeVisible();
+        const hidden = await table.evaluate(el => {
+          let box: HTMLElement | null = el as HTMLElement, most = 0;
+          for (let i = 0; box && i < 3; i++, box = box.parentElement) most = Math.max(most, box.scrollWidth - box.clientWidth);
+          return most;
+        });
+        if (hidden > 1) failures.push(`작업 이력 표가 ${hidden}px 가려짐`);
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (overflow > 1) failures.push(`${path} 가로 넘침 ${overflow}px`);

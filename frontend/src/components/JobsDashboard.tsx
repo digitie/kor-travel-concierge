@@ -217,8 +217,8 @@ function RunStatusTable({
             header: () => <>상태</>,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3",
             },
             cell: ({ row: { original: run } }) => (
               <>
@@ -236,8 +236,8 @@ function RunStatusTable({
             header: () => <>작업/대상</>,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3",
             },
             cell: ({ row: { original: run } }) => (
               <>
@@ -271,8 +271,8 @@ function RunStatusTable({
             header: DefaultCategoryHeader,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2 whitespace-nowrap",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3 whitespace-nowrap",
             },
             cell: ({ row: { original: run } }) => (
               <>
@@ -289,8 +289,8 @@ function RunStatusTable({
             header: () => <>진행</>,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3",
             },
             cell: ({ row: { original: run } }) => (
               <>
@@ -299,7 +299,7 @@ function RunStatusTable({
                   label="진행률"
                   text={progressPercent(run)}
                   tone={crawlRunStatus(run).tone}
-                  width="md"
+                  width="sm"
                 />
               </>
             ),
@@ -309,17 +309,17 @@ function RunStatusTable({
             header: () => <>메시지</>,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3",
             },
             cell: ({ row: { original: run } }) => (
               <>
                 <div className="max-w-[22rem] text-text-secondary">
-                  <p className="line-clamp-2 whitespace-normal">
+                  <p className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]">
                     {redactText(run.current_message ?? run.status_logs.at(-1)?.message ?? "-")}
                   </p>
                   {run.last_error ? (
-                    <p className="line-clamp-1 text-destructive">
+                    <p className="line-clamp-1 whitespace-normal text-destructive [overflow-wrap:anywhere]">
                       {redactText(run.last_error)}
                     </p>
                   ) : null}
@@ -332,8 +332,8 @@ function RunStatusTable({
             header: () => <>시간</>,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3",
             },
             cell: ({ row: { original: run } }) => (
               <>
@@ -350,8 +350,8 @@ function RunStatusTable({
             header: () => <>액션</>,
             enableSorting: false,
             meta: {
-              cellClassName: "px-3 py-3 align-top",
-              headerClassName: "px-3 py-2 text-right",
+              cellClassName: "px-2 py-3 align-top xl:px-3",
+              headerClassName: "px-2 py-2 xl:px-3 text-right",
             },
             cell: ({ row: { original: run } }) => (
               <>
