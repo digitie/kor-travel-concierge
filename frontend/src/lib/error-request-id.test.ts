@@ -8,4 +8,5 @@ it("받은 오류의 요청 번호만 화면 문구에 옮긴다", () => {
   expect(withErrorRequestId("읽지 못했습니다.", received)).toBe("읽지 못했습니다. (요청 번호 req-1)");
   expect(withErrorRequestId("읽지 못했습니다.", new TypeError("Failed to fetch"))).toBe("읽지 못했습니다.");
   expect(withErrorRequestId("읽지 못했습니다.", null)).toBe("읽지 못했습니다.");
+  expect(withErrorRequestId("읽지 못했습니다.", new TypeError("Failed to fetch"), received)).toBe("읽지 못했습니다. (요청 번호 req-1)");
 });

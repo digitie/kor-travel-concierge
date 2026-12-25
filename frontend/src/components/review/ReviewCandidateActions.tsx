@@ -22,6 +22,19 @@ import {
   SquareIcon,
 } from "lucide-react";
 
+/** 처리 모드에는 후보 목록이 없어, 목록이 알리던 멈춘 이유를 편집 영역에 보인다. */
+export function ReviewStopReason({ show, reason }: { show: boolean; reason: string | null }) {
+  if (!show || !reason) return null;
+  return (
+    <p
+      className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
+      role="alert"
+    >
+      <ErrorText>{reason}</ErrorText>
+    </p>
+  );
+}
+
 function RemovedCandidateRecoveryPanel({
   candidate,
   authoritativeCandidate,
@@ -269,15 +282,7 @@ export function ReviewCandidateActions(
   if (!selected) return null;
 
   // 저장 폼이 없는 상태에서도 처리 모드가 멈춘 이유를 알린다.
-  const stopReason =
-    isTriage && candidateActionError ? (
-      <p
-        className="rounded-control border border-destructive bg-destructive-tint p-2 text-xs text-destructive"
-        role="alert"
-      >
-        <ErrorText>{candidateActionError}</ErrorText>
-      </p>
-    ) : null;
+  const stopReason = <ReviewStopReason show={isTriage} reason={candidateActionError} />;
 
   if (selected.review_state !== "needs_review") {
     return (

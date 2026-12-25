@@ -37,7 +37,7 @@ function Overview() {
   const active = runs.isSuccess ? runs.data : undefined;
   const inbox = failures.isSuccess ? failures.data : undefined;
   const meta = active?.meta ?? inbox?.meta;
-  if (!meta) return <p role="alert"><ErrorText>{withErrorRequestId("실행과 실패 알림을 조회하지 못했습니다. 30초마다 다시 확인합니다.", runs.error ?? failures.error)}</ErrorText></p>;
+  if (!meta) return <p role="alert"><ErrorText>{withErrorRequestId("실행과 실패 알림을 조회하지 못했습니다. 30초마다 다시 확인합니다.", runs.error, failures.error)}</ErrorText></p>;
   const partial = Boolean(active?.meta.page?.next_cursor);
   const items = active?.data.items;
   // 자원 API의 대기열은 인스턴스 전체 값이다. 이 앱의 실행 목록만 센다.

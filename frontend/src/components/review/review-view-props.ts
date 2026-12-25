@@ -507,6 +507,8 @@ export function reviewCandidateActionsProps(
 }
 
 const reviewEmptySelectionKeys = [
+  "isTriage",
+  "candidateActionError",
   "candidateAdvancePending",
   "candidateInitialLoading",
   "candidateLoadError",

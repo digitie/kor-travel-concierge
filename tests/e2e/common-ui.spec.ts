@@ -105,6 +105,20 @@ for (const width of [390, 1440]) {
     await expect(alert).toHaveCount(1);
     await expect(alert).toBeInViewport();
     await page.screenshot({ path: info.outputPath("changed.png") });
+    // 직접 다음 후보로 옮기면 앞 후보의 이유가 따라가지 않는다.
+    await page.keyboard.press("j");
+    await expect(page.getByPlaceholder("장소명으로 검색 (Google·Kakao·Naver·Gemini)")).toHaveValue(/검증 장소/);
+    await expect(alert).toHaveCount(0);
+    // 목록/관리에서 난 오류도 처리 모드로 따라오지 않는다.
+    mode = "ok";
+    await page.goto("/review?candidate=9&mode=table");
+    await expect(exclude).toBeEnabled({ timeout: 20_000 });
+    mode = "down";
+    await exclude.click();
+    await expect(alert).toHaveCount(1, { timeout: 20_000 });
+    await page.getByRole("button", { name: "처리 모드", exact: true }).click();
+    await expect(page.getByText("처리 진행", { exact: true })).toBeVisible();
+    await expect(alert).toHaveCount(0);
     expect(resolves).toBe(0);
   });
 }

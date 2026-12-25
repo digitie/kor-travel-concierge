@@ -1103,7 +1103,14 @@ export function useReviewWorkspaceController() {
     void candidatesQuery.fetchNextPage({ cancelRefetch: false });
   }
 
+  // 목록/관리에서 난 오류가 처리 모드의 후보에 붙어 보이지 않게 한다(반대도 같다).
+  function changeReviewMode(mode: typeof reviewMode) {
+    setCandidateActionError(null);
+    setReviewMode(mode);
+  }
+
   function retryCandidateLoad() {
+    setCandidateActionError(null);
     setDeepLinkNotFound(null);
     initialSelectionDoneRef.current = false;
     if (deepLinkedCandidateId != null) {
@@ -1287,6 +1294,6 @@ export function useReviewWorkspaceController() {
     reviewUndoState,
     shortcutHelpOpen,
     reviewMode,
-    setReviewMode,
+    setReviewMode: changeReviewMode,
   };
 }
