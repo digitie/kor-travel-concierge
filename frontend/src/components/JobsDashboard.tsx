@@ -315,11 +315,11 @@ function RunStatusTable({
             cell: ({ row: { original: run } }) => (
               <>
                 <div className="max-w-[22rem] text-text-secondary">
-                  <p className="line-clamp-2 whitespace-normal">
+                  <p className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]">
                     {redactText(run.current_message ?? run.status_logs.at(-1)?.message ?? "-")}
                   </p>
                   {run.last_error ? (
-                    <p className="line-clamp-1 text-destructive">
+                    <p className="line-clamp-1 whitespace-normal text-destructive [overflow-wrap:anywhere]">
                       {redactText(run.last_error)}
                     </p>
                   ) : null}

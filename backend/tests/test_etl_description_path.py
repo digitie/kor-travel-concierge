@@ -13,6 +13,7 @@ import asyncio
 import json
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from ktc.etl import (
@@ -28,7 +29,12 @@ from ktc.etl.geocode_service import (
 from ktc.etl.geocoding import GeocodeCandidate, GeocodeDecision
 from ktc.etl.llm_client import LlmRuntime
 from ktc.etl.media_store import InMemoryMediaStore
-from ktc.etl.transcript import TranscriptResult, TranscriptSegment
+from ktc.etl.transcript import (
+    TranscriptAttempt,
+    TranscriptOutcome,
+    TranscriptResult,
+    TranscriptSegment,
+)
 from ktc.models import (
     CrawlStatus,
     EvidenceSourceKind,
@@ -659,3 +665,47 @@ def test_build_description_text_boundaries():
         )
         == ""
     )
+
+
+@pytest.mark.parametrize(
+    ("captions", "whisper", "retry"),
+    [
+        # 받아써 봤으면 그 결과를 따른다. 자막이 없다는 답은 받아쓰기의 일시 오류를 가리지 않는다.
+        (["no_captions"], "blocked", True),
+        (["no_captions"], "rate_limited", True),
+        (["no_captions"], "download_error", True),  # 시간 초과
+        (["no_captions"], "parse_error", True),  # 메모리 초과
+        (["blocked", "rate_limited"], "no_captions", False),  # 말이 없는 영상
+        # 받아쓰기를 껐으면 자막 요청의 결과를 따른다.
+        (["blocked", "download_error"], "disabled", True),
+        (["blocked", "no_captions"], "disabled", False),
+        (["rate_limited"], None, True),
+        (["no_captions"], None, False),
+        (["not_configured"], "not_configured", False),
+    ],
+)
+async def test_only_a_final_answer_is_replaced_by_the_description(
+    session, monkeypatch, captions, whisper, retry
+):
+    """설명이 길어도, 다시 하면 자막을 얻을 수 있는 영상은 설명만으로 끝내지 않는다."""
+    video = await _make_video(session, video_id="descretry", description=_LONG_DESCRIPTION)
+
+    async def no_captions(vid):
+        return TranscriptOutcome(
+            result=None, attempts=[TranscriptAttempt(provider="yt_dlp", outcome=code) for code in captions]
+        )
+
+    async def listen(vid):
+        return TranscriptAttempt(provider="whisper", outcome=whisper)
+
+    async def no_places(runtime, items, **kwargs):
+        return []
+
+    monkeypatch.setattr(batch_poi, "extract_batch", no_places)
+    summary = await batch_poi_service.process_video_batch(
+        session, InMemoryMediaStore(), videos=[video], runtime=LlmRuntime(model="gemini-2.5-flash"),
+        caption_fetcher=no_captions, whisper_fetcher=listen if whisper else None,
+    )
+
+    assert video.crawl_status == (CrawlStatus.FAILED if retry else CrawlStatus.SUMMARIZED)
+    assert (summary["failed_videos"], summary["processed_videos"]) == ((1, 0) if retry else (0, 1))

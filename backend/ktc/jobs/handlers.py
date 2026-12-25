@@ -330,6 +330,10 @@ async def _enqueue_poi_batches(
     return run_ids
 
 
+# 작업마다 영상이 하나 이상 줄고 한 작업은 보통 10개까지라 여기에 닿지 않는다. 잘못됐을 때 끝을 정해 둔다.
+MAX_FOLLOWUPS = 10
+
+
 async def poi_batch_handler(session: AsyncSession, run: CrawlRun) -> dict[str, Any]:
     """묶음 POI 작업: 영상별 자막 교정 → 묶음(≤10) POI 추출 → 후보 생성 → 지오코딩.
 
@@ -426,11 +430,40 @@ async def poi_batch_handler(session: AsyncSession, run: CrawlRun) -> dict[str, A
             elapsed_ms=int((time.monotonic() - total_started) * 1000),
             detail=f"videos={len(videos)}",
         )
+    postponed = summary.get("postponed_video_ids") or []
+    followups = _int_from_payload(payload, "followups", 0, minimum=0)
+    if not postponed:
+        stopped = None
+    elif _is_quota_deferred(summary):
+        stopped = "Gemini 일일 한도에 걸렸습니다"
+    elif summary.get("youtube_blocked"):
+        stopped = "YouTube가 요청을 막았습니다"
+    elif len(postponed) >= len(videos):
+        stopped = "이 작업에서 남은 영상이 줄지 않았습니다"
+    elif followups >= MAX_FOLLOWUPS:
+        stopped = f"이어서 만든 작업이 상한({MAX_FOLLOWUPS}번)에 닿았습니다"
+    else:
+        # 같은 조건의 다음 작업에 맡긴다. 이 작업을 완료로 바꾸는 트랜잭션에서 실행 코어가 만든다
+        # (`execution`). 그래서 중지나 재시도 때 잘못 만들거나 두 번 만들지 않는다.
+        stopped = None
+        summary["next_payload"] = {
+            **payload,
+            "video_ids": postponed,
+            "source_job_id": run.id,
+            "followups": followups + 1,
+            "followup_root": payload.get("followup_root") or run.id,
+        }
+    if stopped:
+        summary["postponed_reason"] = stopped
     # 일일 쿼터 보류 시에는 DONE으로 표시하지 않는다 — 영상을 DISCOVERED로 두어
     # 다음 PT일/수동 재실행 때 재처리되게 한다(중복은 dedup으로 방지).
     if not _is_quota_deferred(summary):
         for video in videos:
-            if video.crawl_status != CrawlStatus.FAILED:
+            if video.video_id in postponed:
+                # 멈췄으면 주기 수집이 저절로 다시 넣지 않게 실패로 남긴다. 전에 끝난 영상은 그대로 둔다.
+                if stopped and video.crawl_status == CrawlStatus.DISCOVERED:
+                    video.crawl_status = CrawlStatus.FAILED
+            elif video.crawl_status != CrawlStatus.FAILED:
                 video.crawl_status = CrawlStatus.DONE
         await session.commit()
         await report_status("POI 배치 작업을 완료했습니다.", 1.0)

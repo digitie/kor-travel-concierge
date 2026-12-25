@@ -48,6 +48,8 @@ def _install_fake_whisper(monkeypatch, captured: dict) -> None:
             return False
 
         def download(self, urls):
+            # 받지 못한 조각을 건너뛰면 말이 빠진 자막이 성공으로 저장된다.
+            assert self.opts["skip_unavailable_fragments"] is False
             Path(self.opts["outtmpl"] % {"ext": "webm"}).write_bytes(b"fake-audio")
 
     ydl_mod = types.ModuleType("yt_dlp")

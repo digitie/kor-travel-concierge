@@ -193,6 +193,9 @@ async def test_whisper_fetch_never_exceeds_concurrency_one_force_whisper_mode(
 async def test_whisper_starts_no_new_video_when_the_run_is_short_of_time(session, monkeypatch):
     """받아쓴 자막은 모두 끝난 뒤 저장한다. 실행이 한도에 걸려 끝나면 앞선 결과까지 잃는다."""
     videos = await _seed_videos(session, "ctim", 3)
+    for video in videos:
+        video.description_raw = "설명만으로도 후보를 뽑을 만큼 긴 글입니다. " * 20
+    await session.commit()
     settings = batch_poi_service.get_settings().model_copy(
         update={"KTC_DAGSTER_MAX_RUNTIME_SECONDS": 60, "WHISPER_VIDEO_TIMEOUT_SECONDS": 50}
     )
@@ -222,8 +225,12 @@ async def test_whisper_starts_no_new_video_when_the_run_is_short_of_time(session
 
     # 첫 영상은 언제나 한다. 그래야 다시 처리할 때마다 하나씩은 끝난다.
     assert started == [videos[0].video_id]
-    assert summary["processed_videos"] == 1 and summary["failed_videos"] == 2
-    assert all("다시 처리하세요" in detail for _, detail in attempts[1:])
+    assert summary["processed_videos"] == 1 and summary["failed_videos"] == 0
+    # 설명이 길어도 설명만으로 끝내지 않는다. 끝내면 완료가 되어 다시 받아쓰지 않는다.
+    assert summary["postponed_video_ids"] == [video.video_id for video in videos[1:]]
+    assert [video.crawl_status for video in videos] == ["summarized", "discovered", "discovered"]
+    # 받아쓰기를 하지 않았으므로 실패한 시도로 남기지 않는다.
+    assert [video_id for video_id, _ in attempts] == [videos[0].video_id]
 
 
 # --- 3. 병렬 구간 세션 비공유 가드 -------------------------------------------

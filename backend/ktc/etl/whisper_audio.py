@@ -29,6 +29,8 @@ def download(video_id: str, directory: Path) -> Path | None:
         "socket_timeout": 20,
         "retries": 2,
         "fragment_retries": 2,
+        # 기본값은 받지 못한 조각을 건너뛰고 성공으로 끝낸다. 그러면 말이 빠진 자막이 저장된다.
+        "skip_unavailable_fragments": False,
         "outtmpl": str(directory / "audio.%(ext)s"),
         "quiet": True,
         "no_warnings": True,

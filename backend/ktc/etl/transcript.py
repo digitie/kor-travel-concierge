@@ -979,6 +979,28 @@ async def transcribe_whisper_async(
         return whisper_failure_attempt(exc, started=started)
 
 
+_TEMPORARY = {
+    TranscriptOutcomeCode.BLOCKED.value,
+    TranscriptOutcomeCode.RATE_LIMITED.value,
+    TranscriptOutcomeCode.DOWNLOAD_ERROR.value,
+    # 메모리 한도 초과처럼 까닭을 가리지 못한 실패도 여기에 들어온다.
+    TranscriptOutcomeCode.PARSE_ERROR.value,
+}
+
+
+def may_succeed_later(outcome: TranscriptOutcome) -> bool:
+    """자막을 얻지 못한 까닭이 다시 하면 풀릴 수 있는 것인가.
+
+    소리를 받아써 봤으면 그 결과로 판단한다. 말이 없거나 볼 수 없는 영상(`no_captions`)은 다시 해도 같다.
+    받아쓰기를 끈 곳에서는 자막 요청의 결과로 판단하고, 하나라도 자막이 없다고 답했으면 그 답을 따른다.
+    """
+    codes = [attempt.outcome for attempt in outcome.attempts]
+    if codes and outcome.attempts[-1].provider == TranscriptProviderName.WHISPER.value:
+        if codes[-1] in _TEMPORARY or codes[-1] == TranscriptOutcomeCode.NO_CAPTIONS.value:
+            return codes[-1] in _TEMPORARY
+    return TranscriptOutcomeCode.NO_CAPTIONS.value not in codes and any(c in _TEMPORARY for c in codes)
+
+
 def merge_outcomes(
     caption: TranscriptOutcome, whisper_attempt: TranscriptAttempt | None
 ) -> TranscriptOutcome:
