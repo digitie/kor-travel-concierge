@@ -23,6 +23,36 @@ test("공통 로그인은 외부 redirect를 정규화하고 Pretendard를 적�
   await expect(page).toHaveURL("http://127.0.0.1:13119/");
 });
 
+test("장소 삭제가 실패하면 요청 번호를 보이고 초점은 누른 단추로 돌아온다", async ({ page }) => {
+  await mockApi(page);
+  let deletes = 0;
+  await page.route(/\/v1\/destinations\/11\/detail$/, route => route.fulfill({ json: {
+    place: { ...places[0], place_id: 11, description: null, detailed_research_content: null },
+    stats: { mention_count: 1, video_count: 1, channel_count: 1 }, source_videos: [],
+  } }));
+  await page.route(/\/v1\/destinations\/11(\?.*)?$/, async route => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    deletes += 1;
+    await route.fulfill({ status: 503, headers: { "X-Request-ID": "req-delete-1" }, json: { detail: "지금은 지울 수 없습니다." } });
+  });
+  await login(page, "/place/11");
+  const trigger = page.getByRole("button", { name: "장소 삭제" });
+  const dialog = page.getByRole("alertdialog");
+  await trigger.click();
+  await dialog.getByRole("button", { name: "취소" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await dialog.getByRole("button", { name: "삭제", exact: true }).click();
+  const error = page.getByRole("alert").filter({ hasText: "지금은 지울 수 없습니다." });
+  await expect(error.getByText("req-delete-1", { exact: true })).toBeVisible();
+  await expect(error.getByRole("button", { name: "요청 번호 복사" })).toBeVisible();
+  await expect(trigger).toBeFocused();
+  expect(deletes).toBe(1);
+  await page.goto("/jobs");
+  await expect(page).toHaveTitle("수집 파이프라인 - 작업");
+});
+
 test("작업 공통 표는 셀·자막 확장·확인 취소 포커스·재실행을 보존한다", async ({ page }) => {
   const calls = await mockApi(page);
   const errors: string[] = [];
