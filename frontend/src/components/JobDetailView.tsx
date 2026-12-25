@@ -79,7 +79,7 @@ export function DataLoadError({
           type="button"
           size="xs"
           variant="outline"
-          className="w-fit border-destructive text-destructive hover:bg-destructive/10"
+          className="w-fit border-destructive text-destructive hover:bg-destructive-tint"
           onClick={onRetry}
         >
           다시 시도

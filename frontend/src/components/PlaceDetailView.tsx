@@ -493,13 +493,13 @@ function PlaceVideoEvidence({
               <TabsContent value="raw" className="mt-2">
                 <pre
                   ref={attachTranscript}
-                  className="max-h-72 overflow-y-auto rounded-lg border bg-muted/30 p-2 text-xs whitespace-pre-wrap"
+                  className="max-h-72 overflow-y-auto rounded-lg border bg-surface-row p-2 text-xs whitespace-pre-wrap"
                 >
                   {transcriptText}
                 </pre>
               </TabsContent>
               <TabsContent value="clean" className="mt-2">
-                <pre className="max-h-72 overflow-y-auto rounded-lg border bg-muted/30 p-2 text-xs whitespace-pre-wrap">
+                <pre className="max-h-72 overflow-y-auto rounded-lg border bg-surface-row p-2 text-xs whitespace-pre-wrap">
                   {cleanTranscript(transcriptText)}
                 </pre>
               </TabsContent>
