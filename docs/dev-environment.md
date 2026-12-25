@@ -56,7 +56,7 @@
    cd ..
    ./ktcctl api
    ```
-   서버는 `http://localhost:12601`에서 실행되며(`ktcctl api` 기본값은 host 고정 포트 `12601`에 바인딩), API 명세(Swagger UI)는 `http://localhost:12601/docs`에서 확인할 수 있습니다(`/docs`와 `/redoc`은 `APP_ENV=local/test/e2e`에서만 열립니다. `/openapi.json`은 늘 있습니다). REST 엔드포인트는 `/api/v1` 프리픽스 아래에 있고(`/health`·`/`만 버전 없음) `X-API-Key` 인증을 받습니다. DB `read` 키는 명시된 공급 GET만, DB/static `admin` header 키는 일반 운영 API까지 허용하고 `/admin/*`는 BFF proxy만 허용합니다. 로컬(`APP_ENV=local/test/e2e`)은 무인증 우회합니다(ADR-24·ADR-36).
+   서버는 `http://localhost:12601`에서 실행되며(`ktcctl api` 기본값은 host 고정 포트 `12601`에 바인딩), API 명세(Swagger UI)는 `http://localhost:12601/docs`에서 확인할 수 있습니다(`/docs`와 `/redoc`은 `APP_ENV=local/test/e2e`에서만 열립니다. `/openapi.json`은 늘 있습니다). REST 엔드포인트는 `/api/v1` 프리픽스 아래에 있고(`/`·`/health`·`/readyz`·`/version`만 버전 없음) `X-KTC-Api-Key`나 `X-API-Key` 인증을 받습니다. DB `read` 키는 명시된 공급 GET만, DB/static `admin` header 키는 일반 운영 API까지 허용하고 `/admin/*`는 BFF proxy만 허용합니다. 로컬(`APP_ENV=local/test/e2e`)은 무인증 우회합니다(ADR-24·ADR-36).
 
 ---
 

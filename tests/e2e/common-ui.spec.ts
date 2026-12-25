@@ -391,7 +391,7 @@ for (const width of [390, 1024, 1100, 1280, 1440]) {
     ];
     const items = names.map((name, index) => ({
       ...places[0], place_id: 21 + index, name, category: index ? "문화시설·박물관·미술관" : "고궁", mention_count: 128,
-      longitude: 126.97 + index / 100, road_address: "서울특별시 종로구 사직로 161 (세종로)",
+      lon: 126.97 + index / 100, road_address: "서울특별시 종로구 사직로 161 (세종로)",
     }));
     await page.route(/\/api\/v1\/destinations(\?|$)/, route => route.fulfill({
       json: { ...envelope(items), total: 1234, has_more: true, next_cursor: "next" },

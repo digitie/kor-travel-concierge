@@ -70,6 +70,15 @@ def test_selected_hit_public_errors_hide_request_values(searched, selected, suff
             {"client_operation_id": "00000000-0000-4000-8000-000000000001", "expected_revision": 1,
              "action": "create_place", "longitude": 127.0},
         ),
+        (
+            # 새 이름이 함께 있어도 고른 검색 결과 안의 옛 이름을 조용히 버리지 않는다.
+            "/api/v1/destinations/unmatched/1/resolve",
+            {"client_operation_id": "00000000-0000-4000-8000-000000000001", "expected_revision": 1,
+             "action": "create_place",
+             "selected_hit": {"provider": "kakao", "query": "q", "name": "n", "lat": 37.0, "lon": 127.0,
+                              "latitude": 37.0, "searched_at": "2026-11-11T00:00:00Z",
+                              "selected_at": "2026-11-11T00:00:01Z"}},
+        ),
     ],
 )
 def test_old_coordinate_names_are_rejected(path, body) -> None:
