@@ -295,25 +295,25 @@ function RunProgressPanel({
               {run.target_type_label ?? targetTypeDisplayLabel(run.target_type)}
             </Badge>
           </div>
-          <h2 className="break-words text-[18px] font-bold leading-snug">
+          <h2 className="break-words text-md font-bold leading-snug">
             {targetName}
           </h2>
-          <p className="mt-2 line-clamp-2 text-[13px] text-text-secondary">
+          <p className="mt-2 line-clamp-2 text-xs text-text-secondary">
             {redactText(run.last_error ?? run.current_message ?? runResultLabel(result, Boolean(run.result)))}
           </p>
-          <p className="mt-2 break-all font-mono text-[11px] text-text-secondary">
+          <p className="mt-2 break-all font-mono text-2xs text-text-secondary">
             {run.job_id}
           </p>
           {run.restart_of_run_id ? (
             <Link
               href={`/jobs/${run.restart_of_run_id}`}
-              className="mt-1 inline-flex text-[12px] font-bold text-primary underline-offset-2 hover:underline"
+              className="mt-1 inline-flex text-2xs font-bold text-primary underline-offset-2 hover:underline"
             >
               원본 작업 #{run.restart_of_run_id}
             </Link>
           ) : null}
         </div>
-        <div className="flex w-full shrink-0 flex-col gap-2 text-[12px] text-text-secondary lg:w-72">
+        <div className="flex w-full shrink-0 flex-col gap-2 text-2xs text-text-secondary lg:w-72">
           <OpsMeter
             ratio={run.progress ?? 0}
             label="진행률"
@@ -343,10 +343,10 @@ function TargetProgressPanel({ target }: { target: SourceTargetSummary }) {
             targetTypeDisplayLabel(target.target_type)}
         </Badge>
       </div>
-      <h2 className="mt-2 break-words text-[18px] font-bold leading-snug">
+      <h2 className="mt-2 break-words text-md font-bold leading-snug">
         {targetName}
       </h2>
-      <p className="mt-2 text-[13px] text-text-secondary">
+      <p className="mt-2 text-xs text-text-secondary">
         다음 실행 {formatKstTime(target.next_crawl_at)} · 최근 실행{" "}
         {formatKstTime(target.last_crawled_at)}
       </p>
@@ -440,7 +440,7 @@ function RunPlacesTable({
                 <button
                   type="button"
                   onClick={() => onOpenPlace(place)}
-                  className="ml-auto block text-[12px] font-medium text-primary hover:underline"
+                  className="ml-auto block text-2xs font-medium text-primary hover:underline"
                 >
                   {place.status === "confirmed" ? "장소" : "검수"}
                 </button>
@@ -511,7 +511,7 @@ function CollectedVideosTable({
                   <span className="line-clamp-2">{video.title}</span>
                   <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
                 </a>
-                <span className="font-mono text-[11px] text-text-secondary">
+                <span className="font-mono text-2xs text-text-secondary">
                   {video.video_id}
                 </span>
               </>

@@ -14,7 +14,7 @@ export function HelpTip({ children, label = "도움말" }: { children: ReactNode
       className="relative inline-flex size-5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-[color,background-color] duration-fast ease-out after:absolute after:-inset-2 max-md:after:inset-0 hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       icon={<CircleHelpIcon className="size-3.5" />}
       side="top"
-      contentClassName="w-auto max-w-72 text-[12px] leading-relaxed text-text-secondary"
+      contentClassName="w-auto max-w-72 text-2xs leading-relaxed text-text-secondary"
     >
       {children}
     </ClickHelpTip>

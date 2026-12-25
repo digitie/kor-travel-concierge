@@ -349,7 +349,7 @@ function HarvestFields({
           {...form.register("targetValue")}
         />
         {detected ? (
-          <p id={targetIds.hintId} className="text-[12px] text-text-secondary" aria-live="polite">
+          <p id={targetIds.hintId} className="text-2xs text-text-secondary" aria-live="polite">
             자동 인식:{" "}
             <span className="font-medium text-brand">
               {targetTypeDisplayLabel(detected.kind)}

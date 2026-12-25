@@ -1047,7 +1047,7 @@ function DestinationRows({
                   <span
                     aria-hidden="true"
                     data-marker-number={number}
-                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums ${
+                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-bold tabular-nums ${
                       isSelected
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted text-muted-foreground"

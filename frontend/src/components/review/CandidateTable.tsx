@@ -253,7 +253,7 @@ const CandidateCell = memo(function CandidateCell({
             {candidate.is_domestic === false ? (
               <Badge variant="outline">해외</Badge>
             ) : null}
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {sourceKindLabel(candidate.source_kind)} · 등록{" "}
               {formatDateTimeShort(candidate.created_at)}
             </span>
@@ -331,7 +331,7 @@ function CandidateName({ candidate }: { candidate: UnmatchedCandidate }) {
           {groundingStatusLabel(candidate.grounding_status)}
         </Badge>
       </span>
-      <span className="text-[12px] text-text-secondary">
+      <span className="text-2xs text-text-secondary">
         {categoryDisplayLabel(candidate.candidate_category)}
       </span>
     </div>
@@ -350,7 +350,7 @@ function CandidateSource({
 >) {
   return (
     <div
-      className="flex max-w-[14rem] flex-col gap-1 whitespace-normal text-left text-[12px] text-text-secondary"
+      className="flex max-w-[14rem] flex-col gap-1 whitespace-normal text-left text-2xs text-text-secondary"
       title={`영상 ID: ${candidate.video_id}`}
     >
       <span className="truncate font-medium text-foreground">
@@ -375,7 +375,7 @@ function CandidateSource({
         </button>
       ) : null}
       {candidate.video_is_excluded ? (
-        <span className="text-[11px] text-warning">출처 영상 제외 유지</span>
+        <span className="text-2xs text-warning">출처 영상 제외 유지</span>
       ) : null}
     </div>
   );

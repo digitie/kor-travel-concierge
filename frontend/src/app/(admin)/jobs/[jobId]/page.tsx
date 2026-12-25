@@ -173,7 +173,7 @@ function VideoStatsSection({
 
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-[15px] font-bold">영상 처리</h2>
+      <h2 className="text-sm font-bold">영상 처리</h2>
 
       <StatStrip
         ariaLabel="영상 처리 요약"
@@ -236,7 +236,7 @@ function VideoStatsSection({
                         <span className="line-clamp-2">{stat.title}</span>
                         <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
                       </a>
-                      <span className="font-mono text-[11px] text-text-secondary">
+                      <span className="font-mono text-2xs text-text-secondary">
                         {stat.video_id}
                       </span>
                     </>
@@ -258,7 +258,7 @@ function VideoStatsSection({
                   enableSorting: false,
                   cell: ({ row: { original: stat } }) => (
                     <>
-                      <div className="flex flex-col gap-1 text-[12px] text-text-secondary">
+                      <div className="flex flex-col gap-1 text-2xs text-text-secondary">
                         <span>자동 {stat.poi_auto.toLocaleString()}</span>
                         <span>
                           검수 대기 {stat.poi_needs_review.toLocaleString()}

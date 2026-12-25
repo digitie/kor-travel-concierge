@@ -136,7 +136,7 @@ export function JobsDashboard() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-text-secondary">
+        <p className="text-xs text-text-secondary">
           진행 중·대기 작업과 종료된 작업 이력을 한 곳에서 관리합니다.
         </p>
         <RefreshButton onClick={refresh} />
@@ -242,7 +242,7 @@ function RunStatusTable({
             cell: ({ row: { original: run } }) => (
               <>
                 <div className="flex max-w-[20rem] flex-col gap-1 whitespace-normal">
-                  <span className="text-[11px] font-bold text-text-secondary">
+                  <span className="text-2xs font-bold text-text-secondary">
                     {run.target_type_label ??
                       targetTypeDisplayLabel(run.target_type)}
                     {" · "}
@@ -251,13 +251,13 @@ function RunStatusTable({
                   <span className="font-bold leading-snug">
                     {targetLabel(run)}
                   </span>
-                  <span className="font-mono text-[11px] text-text-secondary">
+                  <span className="font-mono text-2xs text-text-secondary">
                     {run.job_id}
                   </span>
                   {run.restart_of_run_id ? (
                     <Link
                       href={`/jobs/${run.restart_of_run_id}`}
-                      className="w-fit text-[11px] font-bold text-primary underline-offset-2 hover:underline"
+                      className="w-fit text-2xs font-bold text-primary underline-offset-2 hover:underline"
                     >
                       원본 작업 #{run.restart_of_run_id}
                     </Link>
@@ -337,7 +337,7 @@ function RunStatusTable({
             },
             cell: ({ row: { original: run } }) => (
               <>
-                <div className="flex flex-col text-[12px] text-text-secondary">
+                <div className="flex flex-col text-2xs text-text-secondary">
                   <span>등록 {formatKstTime(run.created_at)}</span>
                   <span>시작 {formatKstTime(run.started_at)}</span>
                   <span>종료 {formatKstTime(run.finished_at)}</span>

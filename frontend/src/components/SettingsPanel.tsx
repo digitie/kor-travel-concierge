@@ -274,8 +274,8 @@ function AiEngineSettings({ settings, canEdit }: { settings: RuntimeSettings; ca
             id={promptIds.hintId}
             className={
               prepromptTooLong
-                ? "text-right text-[12px] text-destructive"
-                : "text-right text-[12px] text-text-secondary"
+                ? "text-right text-2xs text-destructive"
+                : "text-right text-2xs text-text-secondary"
             }
           >
             {preprompt.length.toLocaleString()} /{" "}

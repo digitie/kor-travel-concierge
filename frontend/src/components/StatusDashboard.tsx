@@ -134,10 +134,10 @@ export function StatusDashboard() {
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div>
           <p className="ktc-eyebrow mb-1">실시간 관측</p>
-          <h2 className="text-[22px] leading-tight font-extrabold tracking-[-0.035em]">
+          <h2 className="text-lg leading-tight font-extrabold tracking-[-0.035em]">
             운영 요약
           </h2>
-          <p className="mt-1 text-[13px] text-text-secondary">
+          <p className="mt-1 text-xs text-text-secondary">
             수집 큐, 저장소, 검수 병목을 한눈에 확인합니다.
           </p>
         </div>
@@ -318,11 +318,11 @@ function LoginEventHistory({
                 </span>
                 <OpsToneBadge entry={loginOutcomeStatus(event.outcome)} />
               </div>
-              <p className="mt-1 text-[12px] text-text-secondary">
+              <p className="mt-1 text-2xs text-text-secondary">
                 {formatKstTime(event.created_at)} ·{" "}
                 {event.attempted_username || "-"} · {event.reason || "-"}
               </p>
-              <p className="truncate text-[12px] text-text-secondary">
+              <p className="truncate text-2xs text-text-secondary">
                 {event.client_ip || "unknown ip"}
               </p>
             </div>
@@ -371,7 +371,7 @@ function AuditEventHistory({
                 <span className="font-medium">
                   {auditActionLabel(log.action)}
                 </span>
-                <span className="text-[12px] text-text-secondary">
+                <span className="text-2xs text-text-secondary">
                   {formatKstTime(log.created_at)}
                 </span>
               </div>

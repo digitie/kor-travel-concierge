@@ -220,7 +220,7 @@ function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession>
               </SelectGroup>
             </SelectContent>
           </Select>
-          <p className="text-[12px] text-text-secondary">
+          <p className="text-2xs text-text-secondary">
             {endpoint.description}
           </p>
         </Field>
@@ -345,7 +345,7 @@ function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession>
           ) : probe.data ? (
             <ResponseView result={probe.data} />
           ) : probe.error ? (
-            <p className="text-[13px] text-destructive">
+            <p className="text-xs text-destructive">
               {probe.error}
             </p>
           ) : (

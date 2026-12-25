@@ -18,13 +18,13 @@ export function SupplyApiHeading({
       <div className="flex items-center gap-1">
         <div>
           <p className="ktc-eyebrow mb-1">{eyebrow}</p>
-          <h2 className="text-[18px] font-extrabold tracking-[-0.025em]">
+          <h2 className="text-md font-extrabold tracking-[-0.025em]">
             {title}
           </h2>
         </div>
         <HelpTip>{help}</HelpTip>
       </div>
-      <p className="text-[13px] text-text-secondary">{children}</p>
+      <p className="text-xs text-text-secondary">{children}</p>
     </div>
   );
 }

@@ -131,7 +131,7 @@ function RunActionStatus({
       {error && showFeedback ? (
         <p
           role="alert"
-          className="max-w-64 text-right text-[11px] text-destructive"
+          className="max-w-64 text-right text-2xs text-destructive"
         >
           {error.message}
         </p>
@@ -139,7 +139,7 @@ function RunActionStatus({
       {restartBehavior === "refresh" && restartResult && showFeedback ? (
         <p
           role="status"
-          className="max-w-64 text-right text-[11px] text-text-secondary"
+          className="max-w-64 text-right text-2xs text-text-secondary"
         >
           {restartResult.created
             ? "새 작업을 등록했습니다."
@@ -154,7 +154,7 @@ function RunActionStatus({
       ) : stopRequested && showFeedback ? (
         <p
           role="status"
-          className="max-w-64 text-right text-[11px] text-text-secondary"
+          className="max-w-64 text-right text-2xs text-text-secondary"
         >
           중지를 요청했습니다.
         </p>

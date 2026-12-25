@@ -244,13 +244,13 @@ function ActiveRunSummary({
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <OpsToneBadge entry={crawlRunStatus(run)} />
             <div className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-bold leading-snug">
+              <span className="truncate text-xs font-bold leading-snug">
                 {runTargetValue(run)}
                 <span className="ml-1 font-normal text-text-secondary">
                   · {run.job_type_label ?? jobTypeDisplayLabel(run.job_type)}
                 </span>
               </span>
-              <span className="truncate text-[12px] text-text-secondary">
+              <span className="truncate text-2xs text-text-secondary">
                 {run.current_message ??
                   latestRunLog(run) ??
                   "상세 로그 대기 중"}
@@ -258,7 +258,7 @@ function ActiveRunSummary({
             </div>
           </div>
         ) : (
-          <span className="text-[13px] text-text-secondary">
+          <span className="text-xs text-text-secondary">
             실행 중이거나 대기 중인 작업이 없습니다.
           </span>
         )}
@@ -307,7 +307,7 @@ function OneTimeJobsPanel({
                 cell: ({ row: { original: run } }) => (
                   <>
                     <div className="flex max-w-[18rem] flex-col gap-1 whitespace-normal">
-                      <span className="text-[11px] font-bold tracking-[0.05em] text-text-secondary uppercase">
+                      <span className="text-2xs font-bold tracking-[0.05em] text-text-secondary uppercase">
                         {run.target_type_label ??
                           targetTypeDisplayLabel(run.target_type)}
                       </span>
@@ -336,7 +336,7 @@ function OneTimeJobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: run } }) => (
                   <>
-                    <span className="text-[13px] text-text-secondary">
+                    <span className="text-xs text-text-secondary">
                       {formatDateTimeShort(run.finished_at ?? run.created_at)}
                     </span>
                   </>
@@ -437,7 +437,7 @@ function JobsPanel({
                       title={target.target_label ?? target.display_name ?? target.source_value}
                       onClick={() => onDetailTarget(target)}
                     >
-                      <span className="truncate text-[11px] font-bold tracking-[0.05em] text-text-secondary uppercase">
+                      <span className="truncate text-2xs font-bold tracking-[0.05em] text-text-secondary uppercase">
                         {target.target_type_label ??
                           targetTypeDisplayLabel(target.target_type)}
                       </span>
@@ -457,9 +457,9 @@ function JobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (
                   <>
-                    <div className="flex flex-col text-[13px]">
+                    <div className="flex flex-col text-xs">
                       <span>{intervalLabel(target.scan_interval_minutes)}</span>
-                      <span className="text-[12px] text-text-secondary">
+                      <span className="text-2xs text-text-secondary">
                         회당 {target.max_videos ?? "-"}개
                       </span>
                     </div>
@@ -489,13 +489,13 @@ function JobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (
                   <>
-                    <div className="flex flex-col text-[13px]">
+                    <div className="flex flex-col text-xs">
                       <span>
                         {target.max_runs === 0
                           ? `무한 (${target.run_count}회)`
                           : `${target.run_count}/${target.max_runs}회`}
                       </span>
-                      <span className="text-[12px] text-text-secondary">
+                      <span className="text-2xs text-text-secondary">
                         최근 {formatTime(target.last_crawled_at)}
                       </span>
                     </div>
@@ -509,7 +509,7 @@ function JobsPanel({
                 meta: { cellClassName: undefined, headerClassName: undefined },
                 cell: ({ row: { original: target } }) => (
                   <>
-                    <div className="flex flex-col text-[12px] text-text-secondary">
+                    <div className="flex flex-col text-2xs text-text-secondary">
                       <span>다음 {formatDateTime(target.next_crawl_at)}</span>
                       <span>스캔 {formatDateTime(target.last_scan_at)}</span>
                     </div>
@@ -533,11 +533,11 @@ function JobsPanel({
                         }
                       />
                       {target.last_scan_error ? (
-                        <span className="line-clamp-2 text-[12px] text-destructive">
+                        <span className="line-clamp-2 text-2xs text-destructive">
                           {target.last_scan_error}
                         </span>
                       ) : (
-                        <span className="text-[12px] text-text-secondary">
+                        <span className="text-2xs text-text-secondary">
                           실패 {target.scan_failure_count}회
                         </span>
                       )}
