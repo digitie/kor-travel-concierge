@@ -824,19 +824,21 @@ export function useReviewWorkspaceController() {
         }
         if (error) {
           setCandidateActionError(
-            `후보의 최신 상태를 확인하지 못해 처리하지 않았습니다: ${error.message}`,
+            `${command.candidateName} 후보의 최신 상태를 확인하지 못해 처리하지 않았습니다: ${error.message}`,
           );
           return;
         }
         const latest = data?.list_item;
         if (!latest || latest.id !== command.candidateId) {
-          setCandidateActionError("후보의 최신 상태를 확인하지 못했습니다.");
+          setCandidateActionError(
+            `${command.candidateName} 후보의 최신 상태를 확인하지 못해 처리하지 않았습니다.`,
+          );
           return;
         }
         setSelectedCandidateSnapshot(latest);
         if (!isReviewCandidateActionable(latest)) {
           setCandidateActionError(
-            `후보 상태가 ${candidateReviewStateLabel(latest.review_state)}(으)로 변경되어 처리하지 않았습니다.`,
+            `${command.candidateName} 후보의 상태가 ${candidateReviewStateLabel(latest.review_state)}(으)로 변경되어 처리하지 않았습니다.`,
           );
           return;
         }
