@@ -4,6 +4,10 @@
   - 이름은 그 PR처럼 응답의 경계에서만 바꾼다. 저장한 검수 근거와 감사 기록은 그대로 둔다.
   - 테마 API, Map이 읽는 내보내기, MCP는 외부 계약이라 바꾸지 않는다. 장소 목록과 상세는 읽기 키로도 부를 수 있으므로 시작할 때 다른 곳에서 읽는지 먼저 확인한다.
 
+## 2026-12-25 — [향후] 지표 수집 인증 맞추기(T-345)
+
+- [ ] **T-345 [향후] 지표 수집 인증을 Common PA-5에 맞춘다** — 중앙 Prometheus가 보낼 수 있는 인증은 Bearer 하나다. `/metrics`가 공용 `web.metrics_auth.bearer_metrics_dependency`로 지표 전용 토큰을 받게 한다. 순서: Manager의 Prometheus가 토큰을 먼저 보내게 하고, 수집을 확인한 뒤 앱이 토큰을 요구하게 한다. 토큰의 환경 변수 이름은 Manager 담당과 먼저 맞춘다. 끝나면 기존 전용 헤더 방식은 없앤다.
+
 ## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일(T-343)
 
 - [ ] **T-343 [향후] 베이스 이미지 통일·최적화** — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
