@@ -12,7 +12,7 @@ import { Component, useState, type ReactNode } from "react";
 
 import { useOpsAccess, useOpsActions } from "@/components/OpsAccess";
 import { withErrorRequestId } from "@/lib/error-request-id";
-import { DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
+import { DAGSTER_ACCESS_MESSAGE, DagsterAccessError, dagsterData, readDagster } from "@/lib/dagster";
 
 const runHref = (id: string) => "/ops?view=dagster&run=" + encodeURIComponent(id);
 const loadError = "Dagster 상태를 확인하지 못했습니다.";
@@ -55,7 +55,7 @@ function DagsterRun({ id }: { id: string }) {
   const { events, denied } = useOpsRunEvents({
     get: getEvents, runId: id, status: item?.status, scopeKey, allowed: canReadLogs && item?.run_id === id,
   });
-  if (denied || (item && item.run_id !== id)) throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
+  if (denied || (item && item.run_id !== id)) throw new DagsterAccessError(DAGSTER_ACCESS_MESSAGE);
   const domain = item?.tags["concierge/crawl_run_id"];
   return (
     <div className="space-y-3">
@@ -77,16 +77,16 @@ function DagsterRun({ id }: { id: string }) {
 
 // 인증 만료 또는 접근 불가 응답이면 전체 패널을 내려 마지막 정상 결과와 조회 캐시를 함께 폐기한다.
 class AccessBoundary extends Component<{ children: ReactNode }> {
-  state = { denied: false };
+  state: { denied: string | null } = { denied: null };
 
   static getDerivedStateFromError(error: unknown) {
     if (!(error instanceof DagsterAccessError)) throw error;
-    return { denied: true };
+    return { denied: error.message };
   }
 
   render() {
-    return this.state.denied ? <div role="alert">관리자 권한과 실행의 존재 여부를 확인하세요.
-      <button type="button" className="ml-2 min-h-11 underline" onClick={() => this.setState({ denied: false })}>다시 시도</button>
+    return this.state.denied ? <div role="alert"><ErrorText>{this.state.denied}</ErrorText>
+      <button type="button" className="ml-2 min-h-11 underline" onClick={() => this.setState({ denied: null })}>다시 시도</button>
       <Link className="ml-2 underline" href="/ops?view=dagster">실행 목록으로</Link>
     </div> : this.props.children;
   }

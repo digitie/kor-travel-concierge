@@ -93,6 +93,7 @@ function RemovedCandidateRecoveryPanel({
 }
 
 function ReviewCandidateConfirmation({
+  isTriage,
   form,
   activeSelectedHit,
   categoriesQuery,
@@ -132,6 +133,7 @@ function ReviewCandidateConfirmation({
           ? pendingCandidateAction.action
           : null
       }
+      announceResolutionError={isTriage}
       resolutionError={
         resolveMutation.error &&
         resolveMutation.variables?.candidateId === selected.id &&

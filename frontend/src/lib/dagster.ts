@@ -23,6 +23,7 @@ export const dagsterData = {
   events: z.object({ items: z.array(z.object({ log_id: id, level: id, message: z.string() })) }),
 };
 
+export const DAGSTER_ACCESS_MESSAGE = "관리자 권한과 실행의 존재 여부를 확인하세요.";
 export class DagsterAccessError extends Error { readonly status = 403; }
 
 export function nativeLink(header: string | null) {
@@ -37,11 +38,10 @@ export async function readDagster<T>(path: string, shape: z.ZodType, signal: Abo
     cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
   if ([401, 403, 404].includes(response.status)) {
-    throw new DagsterAccessError("관리자 권한과 실행의 존재 여부를 확인하세요.");
+    throw new DagsterAccessError(withRequestId(DAGSTER_ACCESS_MESSAGE, readRequestId(await response.json().catch(() => null), response.headers)));
   }
   if (!response.ok) {
-    const failure: unknown = await response.json().catch(() => null);
-    throw new Error(withRequestId("Dagster 조회 실패", readRequestId(failure, response.headers)));
+    throw new Error(withRequestId("Dagster 조회 실패", readRequestId(await response.json().catch(() => null), response.headers)));
   }
   const body: OpsEnvelope<T> = await response.json();
   // 공용 계약에 선택 필드가 추가되어도 보존하고 화면에 필요한 구조는 교체 전에 검사한다.

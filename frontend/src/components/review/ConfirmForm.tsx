@@ -51,6 +51,8 @@ export type ConfirmFormProps = {
   /** 이 후보에서 지금 진행 중인 처리. */
   pendingAction: CandidateAction | null;
   resolutionError: string | null;
+  /** 처리 모드에는 같은 오류를 알리는 후보 목록이 없어 이 자리에서 알린다. 목록이 함께 있으면 두 번 읽히지 않게 끈다. */
+  announceResolutionError: boolean;
   nearbyConflict: ConfirmFormNearbyConflict | null;
   onNameChange: (value: string) => void;
   onLatitudeChange: (value: string) => void;
@@ -76,6 +78,7 @@ export function ConfirmForm({
   candidateActionPending,
   pendingAction,
   resolutionError,
+  announceResolutionError,
   nearbyConflict,
   onNameChange,
   onLatitudeChange,
@@ -196,8 +199,7 @@ export function ConfirmForm({
           </Button>
         </div>
         {resolutionError ? (
-          // 같은 내용을 후보 목록의 알림이 읽어 준다. 여기에도 alert를 두면 두 번 읽힌다.
-          <p className="text-xs text-destructive"><ErrorText>{resolutionError}</ErrorText></p>
+          <p role={announceResolutionError ? "alert" : undefined} className="text-xs text-destructive"><ErrorText>{resolutionError}</ErrorText></p>
         ) : null}
       </div>
 

@@ -14,8 +14,10 @@ describe("Dagster 공용 조회", () => {
     expect(fetch).toHaveBeenCalledWith("/api/v1/admin/ops/dagster/runs", expect.objectContaining({ cache: "no-store" }));
   });
   it.each([401, 403, 404])("접근할 수 없는 결과를 구별한다 %s", async status => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
-    await expect(read()).rejects.toBeInstanceOf(DagsterAccessError);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status, headers: { "X-Request-ID": "req-denied" } })));
+    const error = await read().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(DagsterAccessError);
+    expect((error as Error).message).toContain("(요청 번호 req-denied)");
   });
   it.each([
     Response.json({ detail: "x", request_id: "req-body" }, { status: 503, headers: { "X-Request-ID": "req-header" } }),
