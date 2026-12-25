@@ -122,6 +122,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # 다른 origin의 화면도 오류를 알릴 때 쓸 요청 ID를 읽을 수 있어야 한다.
+        expose_headers=["X-Request-ID"],
     )
 
     @app.middleware("http")
@@ -203,7 +205,15 @@ def create_app() -> FastAPI:
         async with database.engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
 
-    @app.get("/readyz")
+    @app.get(
+        "/readyz",
+        responses={
+            503: {
+                "description": "DB에 닿지 못해 준비되지 않았다. 본문의 모양은 200과 같다.",
+                "content": {"application/json": {"schema": {}}},
+            }
+        },
+    )
     async def readyz() -> JSONResponse:
         """DB에 2초 안에 닿을 때만 준비 완료다. 실패 원문은 응답에 싣지 않는다."""
         probe = await bounded_probe(_database_ping, timeout_seconds=2.0)

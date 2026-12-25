@@ -135,3 +135,4 @@ def test_readyz_reports_database_reachability(monkeypatch) -> None:
         "error_type": "OSError",
     }
     assert "db-host-secret-marker" not in down.text
+    assert "503" in create_app().openapi()["paths"]["/readyz"]["get"]["responses"]

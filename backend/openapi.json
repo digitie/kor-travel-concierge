@@ -13693,6 +13693,14 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "DB에 닿지 못해 준비되지 않았다. 본문의 모양은 200과 같다."
           }
         },
         "summary": "Readyz"
