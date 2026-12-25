@@ -75,14 +75,16 @@ def test_part_reads_only_its_samples_and_returns_times_in_the_original(tmp_path)
     class Model:
         def transcribe(self, audio, language=None):
             heard.update(audio=audio, language=language)
-            return iter([SimpleNamespace(start=1.5, text=" 서울 "), SimpleNamespace(start=2, text=" ")]), (
+            found = [(1.5, " 서울 "), (2, " "), (2.7, "부산"), (2.9, "서울"), (9, "서울")]
+            return iter([SimpleNamespace(start=at, text=text) for at, text in found]), (
                 SimpleNamespace(language="ko")
             )
 
     segments, language = whisper_audio.transcribe_part(Model(), path, (12 * RATE, 15 * RATE), None)
 
     assert np.array_equal(np.round(heard["audio"] * 32_768), samples[12 * RATE : 15 * RATE])
-    assert segments == [(13.5, "서울")]
+    # 조각(3초)의 끝 0.2초나 그 뒤에서 시작한 문장은 모델이 빈 소리에서 지어낸 말이다.
+    assert segments == [(13.5, "서울"), (14.7, "부산")]
     assert (heard["language"], language) == (None, "ko")
     # 첫 조각에서 알아낸 언어를 다음 조각에 그대로 쓴다.
     whisper_audio.transcribe_part(Model(), path, (0, RATE), "en")

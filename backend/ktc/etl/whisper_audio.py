@@ -96,9 +96,12 @@ def transcribe_part(
     samples = np.fromfile(pcm, dtype="<i2", count=end - start, offset=start * 2)
     found, info = model.transcribe(samples.astype(np.float32) / 32768.0, language=language)
     offset = start / SAMPLE_RATE
+    # 모델은 조각 끝에 빈 소리를 채워 30초로 만들어 푼다. 가끔 그 빈 곳에서 앞말을 되풀이해 지어내므로, 말이
+    # 쉬는 곳으로 고른 끝 0.2초나 그 뒤에서 시작한 문장은 버린다. 그곳에는 받아쓸 말이 없다.
+    last = (end - start - _QUIET_FRAMES // 2 * _FRAME) / SAMPLE_RATE
     segments = [
         (round(offset + float(item.start), 3), item.text.strip())
         for item in found
-        if item.text and item.text.strip()
+        if item.text and item.text.strip() and float(item.start) < last
     ]
     return segments, language or getattr(info, "language", None)
