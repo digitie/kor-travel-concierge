@@ -113,6 +113,9 @@ def create_app() -> FastAPI:
         description="Travel Concierge Admin UI 운영 API",
         version="0.1.0",
         lifespan=lifespan,
+        # 문서 화면은 로컬에서만 연다(공용 규약 S12). 명세 `/openapi.json`은 어디서나 준다.
+        docs_url="/docs" if settings.is_local_env else None,
+        redoc_url="/redoc" if settings.is_local_env else None,
     )
 
     # CORS: 개발·E2E에서 사용하는 프론트엔드 origin을 허용한다.
