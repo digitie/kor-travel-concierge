@@ -125,8 +125,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        # 다른 origin의 화면도 오류를 알릴 때 쓸 요청 ID를 읽을 수 있어야 한다.
-        expose_headers=["X-Request-ID"],
+        # 다른 origin의 화면도 오류를 알릴 때 쓸 요청 번호와, 다시 물을 때까지 기다릴 시간을 읽을 수 있어야 한다.
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
 
     @app.middleware("http")
