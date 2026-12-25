@@ -37,11 +37,12 @@ export async function readDagster<T>(path: string, shape: z.ZodType, signal: Abo
   const response = await fetch("/api/v1/admin/ops/dagster/" + path, {
     cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
-  if ([401, 403, 404].includes(response.status)) {
-    throw new DagsterAccessError(withRequestId(DAGSTER_ACCESS_MESSAGE, readRequestId(await response.json().catch(() => null), response.headers)));
-  }
   if (!response.ok) {
-    throw new Error(withRequestId("Dagster 조회 실패", readRequestId(await response.json().catch(() => null), response.headers)));
+    const requestId = readRequestId(await response.json().catch(() => null), response.headers);
+    if ([401, 403, 404].includes(response.status)) {
+      throw new DagsterAccessError(withRequestId(DAGSTER_ACCESS_MESSAGE, requestId));
+    }
+    throw new Error(withRequestId("Dagster 조회 실패", requestId));
   }
   const body: OpsEnvelope<T> = await response.json();
   // 공용 계약에 선택 필드가 추가되어도 보존하고 화면에 필요한 구조는 교체 전에 검사한다.
