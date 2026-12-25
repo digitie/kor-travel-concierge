@@ -164,6 +164,7 @@ export function JobsDashboard() {
               </p>
             ) : null}
             <RunStatusTable
+              label="진행 중인 작업"
               runs={queueRuns}
               empty="실행 중이거나 대기 중인 작업이 없습니다."
               onActionFeedback={setRunActionFeedback}
@@ -190,10 +191,12 @@ export function JobsDashboard() {
 }
 
 function RunStatusTable({
+  label,
   runs,
   empty,
   onActionFeedback,
 }: {
+  label: string;
   runs: CrawlRunSummary[];
   empty: string;
   onActionFeedback: (feedback: RunActionFeedback) => void;
@@ -207,171 +210,171 @@ function RunStatusTable({
   }
 
   return (
-    <div className="max-h-[28rem] overflow-auto rounded-panel border border-border">
-      <LiveTable
-        data={runs}
-        getRowId={(run) => String(run.job_id)}
-        columns={[
-          {
-            id: "column-0",
-            header: () => <>상태</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <div className="flex max-w-36 flex-wrap gap-1">
-                  <OpsToneBadge entry={crawlRunStatus(run)} />
-                  {run.attention ? (
-                    <OpsToneBadge entry={crawlRunAttention(run.attention)} />
-                  ) : null}
-                </div>
-              </>
-            ),
+    <LiveTable
+      containerClassName="max-h-[28rem] rounded-panel border border-border"
+      ariaLabel={label}
+      data={runs}
+      getRowId={(run) => String(run.job_id)}
+      columns={[
+        {
+          id: "column-0",
+          header: () => <>상태</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3",
           },
-          {
-            id: "column-1",
-            header: () => <>작업/대상</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <div className="flex max-w-[20rem] flex-col gap-1 whitespace-normal">
-                  <span className="text-2xs font-bold text-text-secondary">
-                    {run.target_type_label ??
-                      targetTypeDisplayLabel(run.target_type)}
-                    {" · "}
-                    {run.job_type_label ?? jobTypeDisplayLabel(run.job_type)}
-                  </span>
-                  <span className="font-bold leading-snug">
-                    {targetLabel(run)}
-                  </span>
-                  <span className="font-mono text-2xs text-text-secondary">
-                    {run.job_id}
-                  </span>
-                  {run.restart_of_run_id ? (
-                    <Link
-                      href={`/jobs/${run.restart_of_run_id}`}
-                      className="w-fit text-2xs font-bold text-primary underline-offset-2 hover:underline"
-                    >
-                      원본 작업 #{run.restart_of_run_id}
-                    </Link>
-                  ) : null}
-                </div>
-              </>
-            ),
+          cell: ({ row: { original: run } }) => (
+            <>
+              <div className="flex max-w-36 flex-wrap gap-1">
+                <OpsToneBadge entry={crawlRunStatus(run)} />
+                {run.attention ? (
+                  <OpsToneBadge entry={crawlRunAttention(run.attention)} />
+                ) : null}
+              </div>
+            </>
+          ),
+        },
+        {
+          id: "column-1",
+          header: () => <>작업/대상</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3",
           },
-          {
-            id: "column-2",
-            header: DefaultCategoryHeader,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3 whitespace-nowrap",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <Badge variant="outline">
-                  {categoryDisplayLabel(
-                    run.default_category_label ?? run.default_category_code,
-                  )}
-                </Badge>
-              </>
-            ),
-          },
-          {
-            id: "column-3",
-            header: () => <>진행</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <OpsMeter
-                  ratio={run.progress}
-                  label="진행률"
-                  text={progressPercent(run)}
-                  tone={crawlRunStatus(run).tone}
-                  width="sm"
-                />
-              </>
-            ),
-          },
-          {
-            id: "column-4",
-            header: () => <>메시지</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <div className="max-w-[22rem] text-text-secondary">
-                  <p className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]">
-                    {redactText(run.current_message ?? run.status_logs.at(-1)?.message ?? "-")}
-                  </p>
-                  {run.last_error ? (
-                    <p className="line-clamp-1 whitespace-normal text-destructive [overflow-wrap:anywhere]">
-                      {redactText(run.last_error)}
-                    </p>
-                  ) : null}
-                </div>
-              </>
-            ),
-          },
-          {
-            id: "column-5",
-            header: () => <>시간</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <div className="flex flex-col text-2xs text-text-secondary">
-                  <span>등록 {formatKstTime(run.created_at)}</span>
-                  <span>시작 {formatKstTime(run.started_at)}</span>
-                  <span>종료 {formatKstTime(run.finished_at)}</span>
-                </div>
-              </>
-            ),
-          },
-          {
-            id: "column-6",
-            header: () => <>액션</>,
-            enableSorting: false,
-            meta: {
-              cellClassName: "px-2 py-3 align-top xl:px-3",
-              headerClassName: "px-2 py-2 xl:px-3 text-right",
-            },
-            cell: ({ row: { original: run } }) => (
-              <>
-                <div className="flex flex-wrap items-start justify-end gap-1">
+          cell: ({ row: { original: run } }) => (
+            <>
+              <div className="flex max-w-[20rem] flex-col gap-1 whitespace-normal">
+                <span className="text-2xs font-bold text-text-secondary">
+                  {run.target_type_label ??
+                    targetTypeDisplayLabel(run.target_type)}
+                  {" · "}
+                  {run.job_type_label ?? jobTypeDisplayLabel(run.job_type)}
+                </span>
+                <span className="font-bold leading-snug">
+                  {targetLabel(run)}
+                </span>
+                <span className="font-mono text-2xs text-text-secondary">
+                  {run.job_id}
+                </span>
+                {run.restart_of_run_id ? (
                   <Link
-                    href={`/jobs/${run.job_id}`}
-                    className={`${buttonVariants({ variant: "outline", size: "xs" })} ${ACTION_BUTTON_WIDTH_CLASS}`}
+                    href={`/jobs/${run.restart_of_run_id}`}
+                    className="w-fit text-2xs font-bold text-primary underline-offset-2 hover:underline"
                   >
-                    상세
+                    원본 작업 #{run.restart_of_run_id}
                   </Link>
-                  <RunActionButtons run={run} onFeedback={onActionFeedback} />
-                </div>
-              </>
-            ),
+                ) : null}
+              </div>
+            </>
+          ),
+        },
+        {
+          id: "column-2",
+          header: DefaultCategoryHeader,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3 whitespace-nowrap",
           },
-        ]}
-        stickyHeader
-        manualSorting
-      />
-    </div>
+          cell: ({ row: { original: run } }) => (
+            <>
+              <Badge variant="outline">
+                {categoryDisplayLabel(
+                  run.default_category_label ?? run.default_category_code,
+                )}
+              </Badge>
+            </>
+          ),
+        },
+        {
+          id: "column-3",
+          header: () => <>진행</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3",
+          },
+          cell: ({ row: { original: run } }) => (
+            <>
+              <OpsMeter
+                ratio={run.progress}
+                label="진행률"
+                text={progressPercent(run)}
+                tone={crawlRunStatus(run).tone}
+                width="sm"
+              />
+            </>
+          ),
+        },
+        {
+          id: "column-4",
+          header: () => <>메시지</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3",
+          },
+          cell: ({ row: { original: run } }) => (
+            <>
+              <div className="max-w-[22rem] text-text-secondary">
+                <p className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]">
+                  {redactText(run.current_message ?? run.status_logs.at(-1)?.message ?? "-")}
+                </p>
+                {run.last_error ? (
+                  <p className="line-clamp-1 whitespace-normal text-destructive [overflow-wrap:anywhere]">
+                    {redactText(run.last_error)}
+                  </p>
+                ) : null}
+              </div>
+            </>
+          ),
+        },
+        {
+          id: "column-5",
+          header: () => <>시간</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3",
+          },
+          cell: ({ row: { original: run } }) => (
+            <>
+              <div className="flex flex-col text-2xs text-text-secondary">
+                <span>등록 {formatKstTime(run.created_at)}</span>
+                <span>시작 {formatKstTime(run.started_at)}</span>
+                <span>종료 {formatKstTime(run.finished_at)}</span>
+              </div>
+            </>
+          ),
+        },
+        {
+          id: "column-6",
+          header: () => <>액션</>,
+          enableSorting: false,
+          meta: {
+            cellClassName: "px-2 py-3 align-top xl:px-3",
+            headerClassName: "px-2 py-2 xl:px-3 text-right",
+          },
+          cell: ({ row: { original: run } }) => (
+            <>
+              <div className="flex flex-wrap items-start justify-end gap-1">
+                <Link
+                  href={`/jobs/${run.job_id}`}
+                  className={`${buttonVariants({ variant: "outline", size: "xs" })} ${ACTION_BUTTON_WIDTH_CLASS}`}
+                >
+                  상세
+                </Link>
+                <RunActionButtons run={run} onFeedback={onActionFeedback} />
+              </div>
+            </>
+          ),
+        },
+      ]}
+      stickyHeader
+      manualSorting
+    />
   );
 }
 
@@ -586,6 +589,7 @@ function RunHistoryContent({
         </div>
       ) : null}
       <RunStatusTable
+        label="작업 이력"
         runs={historyRuns}
         empty="완료된 작업 이력이 없습니다."
         onActionFeedback={setRunActionFeedback}

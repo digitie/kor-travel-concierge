@@ -301,81 +301,80 @@ function OneTimeJobsPanel({
         </p>
       ) : null}
       {runs.length > 0 ? (
-        <div className="overflow-x-auto">
-          <LiveTable
-            data={runs}
-            getRowId={(run) => String(run.job_id)}
-            columns={[
-              {
-                id: "column-0",
-                header: () => <>대상</>,
-                enableSorting: false,
-                meta: { cellClassName: undefined, headerClassName: undefined },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <div className="flex max-w-[18rem] flex-col gap-1 whitespace-normal">
-                      <span className="text-2xs font-bold text-text-secondary">
-                        {run.target_type_label ??
-                          targetTypeDisplayLabel(run.target_type)}
-                      </span>
-                      <span className="font-bold leading-snug">
-                        {runTargetValue(run)}
-                      </span>
-                    </div>
-                  </>
-                ),
-              },
-              {
-                id: "column-1",
-                header: () => <>상태</>,
-                enableSorting: false,
-                meta: { cellClassName: undefined, headerClassName: undefined },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <OpsToneBadge entry={crawlRunStatus(run)} />
-                  </>
-                ),
-              },
-              {
-                id: "column-2",
-                header: () => <>최근 실행</>,
-                enableSorting: false,
-                meta: { cellClassName: undefined, headerClassName: undefined },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <span className="text-xs text-text-secondary">
-                      {formatDateTimeShort(run.finished_at ?? run.created_at)}
+        <LiveTable
+          ariaLabel="최근 1회성 수집"
+          data={runs}
+          getRowId={(run) => String(run.job_id)}
+          columns={[
+            {
+              id: "column-0",
+              header: () => <>대상</>,
+              enableSorting: false,
+              meta: { cellClassName: undefined, headerClassName: undefined },
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <div className="flex max-w-[18rem] flex-col gap-1 whitespace-normal">
+                    <span className="text-2xs font-bold text-text-secondary">
+                      {run.target_type_label ??
+                        targetTypeDisplayLabel(run.target_type)}
                     </span>
-                  </>
-                ),
+                    <span className="font-bold leading-snug">
+                      {runTargetValue(run)}
+                    </span>
+                  </div>
+                </>
+              ),
+            },
+            {
+              id: "column-1",
+              header: () => <>상태</>,
+              enableSorting: false,
+              meta: { cellClassName: undefined, headerClassName: undefined },
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <OpsToneBadge entry={crawlRunStatus(run)} />
+                </>
+              ),
+            },
+            {
+              id: "column-2",
+              header: () => <>최근 실행</>,
+              enableSorting: false,
+              meta: { cellClassName: undefined, headerClassName: undefined },
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <span className="text-xs text-text-secondary">
+                    {formatDateTimeShort(run.finished_at ?? run.created_at)}
+                  </span>
+                </>
+              ),
+            },
+            {
+              id: "column-3",
+              header: () => <>액션</>,
+              enableSorting: false,
+              meta: {
+                cellClassName: undefined,
+                headerClassName: "text-right",
               },
-              {
-                id: "column-3",
-                header: () => <>액션</>,
-                enableSorting: false,
-                meta: {
-                  cellClassName: undefined,
-                  headerClassName: "text-right",
-                },
-                cell: ({ row: { original: run } }) => (
-                  <>
-                    <div className="flex flex-wrap items-start justify-end gap-1">
-                      <Link
-                        href={`/jobs/${run.job_id}`}
-                        className={`${buttonVariants({ variant: "outline", size: "xs" })} ${ACTION_BUTTON_WIDTH_CLASS}`}
-                      >
-                        상세
-                      </Link>
-                      <RunActionButtons run={run} />
-                    </div>
-                  </>
-                ),
-              },
-            ]}
-            stickyHeader
-            manualSorting
-          />
-        </div>
+              cell: ({ row: { original: run } }) => (
+                <>
+                  <div className="flex flex-wrap items-start justify-end gap-1">
+                    <Link
+                      href={`/jobs/${run.job_id}`}
+                      className={`${buttonVariants({ variant: "outline", size: "xs" })} ${ACTION_BUTTON_WIDTH_CLASS}`}
+                    >
+                      상세
+                    </Link>
+                    <RunActionButtons run={run} />
+                  </div>
+                </>
+              ),
+            },
+          ]}
+          stickyHeader
+          manualSorting
+        />
       ) : (
         <div className="px-3">
           <EmptyState>

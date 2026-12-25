@@ -218,79 +218,79 @@ function VideoStatsSection({
         ) : stats.length === 0 ? (
           <EmptyState>수집된 영상이 없습니다.</EmptyState>
         ) : (
-          <div className="max-h-[34rem] overflow-auto rounded-panel border border-border">
-            <LiveTable
-              data={stats}
-              columns={[
-                {
-                  id: "video-0",
-                  header: "영상",
-                  enableSorting: false,
-                  cell: ({ row: { original: stat } }) => (
-                    <>
-                      <a
-                        href={stat.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex min-w-0 items-start gap-1 font-medium"
-                      >
-                        <span className="line-clamp-2">{stat.title}</span>
-                        <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
-                      </a>
-                      <span className="font-mono text-2xs text-text-secondary">
-                        {stat.video_id}
+          <LiveTable
+            containerClassName="max-h-[34rem] rounded-panel border border-border"
+            ariaLabel="영상 처리 통계"
+            data={stats}
+            columns={[
+              {
+                id: "video-0",
+                header: "영상",
+                enableSorting: false,
+                cell: ({ row: { original: stat } }) => (
+                  <>
+                    <a
+                      href={stat.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex min-w-0 items-start gap-1 font-medium"
+                    >
+                      <span className="line-clamp-2">{stat.title}</span>
+                      <ExternalLinkIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+                    </a>
+                    <span className="font-mono text-2xs text-text-secondary">
+                      {stat.video_id}
+                    </span>
+                  </>
+                ),
+              },
+              {
+                id: "video-1",
+                header: "POI",
+                enableSorting: false,
+                cell: ({ row: { original: stat } }) => (
+                  <>
+                    <Badge variant="secondary">POI {stat.poi_total}</Badge>
+                  </>
+                ),
+              },
+              {
+                id: "video-2",
+                header: "상태",
+                enableSorting: false,
+                cell: ({ row: { original: stat } }) => (
+                  <>
+                    <div className="flex flex-col gap-1 text-2xs text-text-secondary">
+                      <span>자동 {stat.poi_auto.toLocaleString()}</span>
+                      <span>
+                        검수 대기 {stat.poi_needs_review.toLocaleString()}
                       </span>
-                    </>
-                  ),
-                },
-                {
-                  id: "video-1",
-                  header: "POI",
-                  enableSorting: false,
-                  cell: ({ row: { original: stat } }) => (
-                    <>
-                      <Badge variant="secondary">POI {stat.poi_total}</Badge>
-                    </>
-                  ),
-                },
-                {
-                  id: "video-2",
-                  header: "상태",
-                  enableSorting: false,
-                  cell: ({ row: { original: stat } }) => (
-                    <>
-                      <div className="flex flex-col gap-1 text-2xs text-text-secondary">
-                        <span>자동 {stat.poi_auto.toLocaleString()}</span>
-                        <span>
-                          검수 대기 {stat.poi_needs_review.toLocaleString()}
-                        </span>
-                        <span>완료 {stat.poi_resolved.toLocaleString()}</span>
-                      </div>
-                    </>
-                  ),
-                },
-                {
-                  id: "video-3",
-                  header: "액션",
-                  enableSorting: false,
-                  cell: ({ row: { original: stat } }) => (
-                    <VideoStatActions
-                      stat={stat}
-                      expanded={Boolean(expanded[stat.video_id])}
-                      onToggle={() => toggleTranscript(stat.video_id)}
-                    />
-                  ),
-                },
-              ]}
-              getRowId={(stat) => stat.video_id}
-              stickyHeader
-              renderRowDetails={(stat) =>
-                expanded[stat.video_id] ? (
-                  <VideoStatTranscript stat={stat} />
-                ) : null
-              }
-            />
-          </div>
+                      <span>완료 {stat.poi_resolved.toLocaleString()}</span>
+                    </div>
+                  </>
+                ),
+              },
+              {
+                id: "video-3",
+                header: "액션",
+                enableSorting: false,
+                cell: ({ row: { original: stat } }) => (
+                  <VideoStatActions
+                    stat={stat}
+                    expanded={Boolean(expanded[stat.video_id])}
+                    onToggle={() => toggleTranscript(stat.video_id)}
+                  />
+                ),
+              },
+            ]}
+            getRowId={(stat) => stat.video_id}
+            stickyHeader
+            renderRowDetails={(stat) =>
+              expanded[stat.video_id] ? (
+                <VideoStatTranscript stat={stat} />
+              ) : null
+            }
+          />
         )}
       </Panel>
     </section>
