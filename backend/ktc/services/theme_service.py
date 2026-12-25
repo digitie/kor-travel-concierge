@@ -60,6 +60,9 @@ def _theme_place_payload(
         "category": place.category,
         # Gemini가 고른 8자리 카테고리 제안(미확정이면 '0'). `feature_id` 확정은 consumer 책임.
         "category_code_suggestion": place.category_code_suggestion,
+        # `lat`/`lon`이 공용 규약의 이름이다(M6). 옛 이름은 이미 읽는 소비자를 위해 같은 값으로 남긴다.
+        "lat": place.latitude,
+        "lon": place.longitude,
         "latitude": place.latitude,
         "longitude": place.longitude,
         "is_geocoded": place.is_geocoded,

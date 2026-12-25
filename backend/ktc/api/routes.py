@@ -190,8 +190,8 @@ class HarvestStatus(BaseModel):
     result: dict[str, Any] | None = None
 
 
-# 요청 본문과 장소 검색 응답은 좌표를 `lat`/`lon`으로 적는다(공용 규약 M6). 서비스, 저장 기록, MCP는 `latitude`/`longitude`를
-# 그대로 쓰므로 이름은 요청과 응답의 경계에서만 바꾼다.
+# 요청 본문과 장소 검색 응답은 좌표를 `lat`/`lon`으로 적는다(공용 규약 M6). 장소 응답은 옛 이름을 읽는 소비자가 있을 수 있어
+# 두 이름을 함께 준다. 서비스, 저장 기록, MCP는 `latitude`/`longitude`를 그대로 쓰므로 이름은 요청과 응답의 경계에서만 바꾼다.
 _COORDINATE_NAMES = {"lat": "latitude", "lon": "longitude"}
 _API_COORDINATE_NAMES = {stored: name for name, stored in _COORDINATE_NAMES.items()}
 
@@ -206,6 +206,11 @@ def _stored_names(value: Any) -> Any:
 def _api_names(value: dict[str, Any]) -> dict[str, Any]:
     """장소 검색 결과의 좌표 이름을 API의 이름으로 바꾼다."""
     return {_API_COORDINATE_NAMES.get(key, key): item for key, item in value.items()}
+
+
+def _with_api_names(value: dict[str, Any]) -> dict[str, Any]:
+    """장소 응답에 `lat`/`lon`을 더한다. 옛 이름도 같은 값으로 남긴다."""
+    return {**value, "lat": value["latitude"], "lon": value["longitude"]}
 
 
 class _CoordinateRequest(BaseModel):
@@ -2143,7 +2148,7 @@ async def resolve_unmatched_candidate(
             status_code=409,
             detail={
                 "code": "nearby_place_confirmation_required",
-                "nearby_places": exc.nearby_places,
+                "nearby_places": [_with_api_names(place) for place in exc.nearby_places],
             },
         ) from exc
     except place_service.CandidateRevisionConflictError as exc:
@@ -2625,7 +2630,7 @@ async def get_place_merge_suggestions(
     return {
         "place_id": place_id,
         "suggestions": [
-            {
+            _with_api_names({
                 "place_id": suggestion.place.place_id,
                 "name": suggestion.place.name,
                 "official_address": suggestion.place.official_address,
@@ -2634,7 +2639,7 @@ async def get_place_merge_suggestions(
                 "longitude": suggestion.place.longitude,
                 "category": suggestion.place.category,
                 "distance_m": round(suggestion.distance_m, 1),
-            }
+            })
             for suggestion in suggestions
         ],
     }
@@ -2866,7 +2871,7 @@ async def get_destination_detail(
     )
 
     return {
-        "place": {
+        "place": _with_api_names({
             "place_id": place.place_id,
             "name": place.name,
             "category": place.category,
@@ -2883,7 +2888,7 @@ async def get_destination_detail(
             "description": place.description,
             "gemini_enriched_description": place.gemini_enriched_description,
             "detailed_research_content": place.detailed_research_content,
-        },
+        }),
         "stats": {
             "mention_count": total_mentions,
             "video_count": len(by_video),
@@ -3784,7 +3789,7 @@ def _login_event_payload(event) -> LoginEventSummary:
 
 
 def _place_payload(place) -> dict[str, Any]:
-    return {
+    return _with_api_names({
         "place_id": place.place_id,
         "name": place.name,
         "description": place.description,
@@ -3801,7 +3806,7 @@ def _place_payload(place) -> dict[str, Any]:
         "legal_dong_name": place.legal_dong_name,
         "api_source": place.api_source,
         "is_geocoded": place.is_geocoded,
-    }
+    })
 
 
 def _safe_confidence_score(value: Any) -> float | None:

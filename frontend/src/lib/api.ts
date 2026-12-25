@@ -140,8 +140,8 @@ export type DestinationSummary = {
   name: string;
   description?: string | null;
   gemini_enriched_description?: string | null;
-  latitude: number;
-  longitude: number;
+  lat: number;
+  lon: number;
   category: string | null;
   category_code_suggestion?: string | null;
   sigungu_code?: string | null;
@@ -420,8 +420,8 @@ export type CandidateMutationPlace = {
   gemini_enriched_description: string | null;
   official_address: string | null;
   road_address: string | null;
-  latitude: number;
-  longitude: number;
+  lat: number;
+  lon: number;
   category: string | null;
   category_code_suggestion: string | null;
   sigungu_code: string | null;
@@ -1762,8 +1762,8 @@ export type PlaceDetail = {
     legal_dong_name: string | null;
     official_address: string | null;
     road_address: string | null;
-    latitude: number | null;
-    longitude: number | null;
+    lat: number | null;
+    lon: number | null;
     is_geocoded: boolean;
     description: string | null;
     gemini_enriched_description: string | null;

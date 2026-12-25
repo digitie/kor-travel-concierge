@@ -530,8 +530,8 @@ function PlaceOverview({
     legal_dong_name: string | null;
     official_address: string | null;
     road_address: string | null;
-    latitude: number | null;
-    longitude: number | null;
+    lat: number | null;
+    lon: number | null;
     is_geocoded: boolean;
     description: string | null;
     gemini_enriched_description: string | null;
@@ -570,9 +570,9 @@ function PlaceOverview({
           ) : null}
         </div>
       ) : null}
-      {p.latitude != null && p.longitude != null ? (
+      {p.lat != null && p.lon != null ? (
         <p className="text-xs text-muted-foreground">
-          {p.latitude.toFixed(5)}, {p.longitude.toFixed(5)}
+          {p.lat.toFixed(5)}, {p.lon.toFixed(5)}
         </p>
       ) : null}
     </div>

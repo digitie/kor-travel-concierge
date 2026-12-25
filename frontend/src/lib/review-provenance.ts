@@ -124,8 +124,8 @@ function normalizeNearbyPlace(value: unknown): NearbyPlaceCandidate | null {
   const placeId = asNumber(item?.place_id);
   const name = typeof item?.name === "string" ? item.name : null;
   const distanceMeters = asNumber(item?.distance_m ?? item?.distance_meters);
-  const latitude = asNumber(item?.latitude);
-  const longitude = asNumber(item?.longitude);
+  const latitude = asNumber(item?.lat);
+  const longitude = asNumber(item?.lon);
   if (
     placeId == null ||
     name == null ||

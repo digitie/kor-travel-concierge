@@ -1185,6 +1185,11 @@ async def test_candidate_and_place_detail_and_delete(
     assert place_detail.status_code == 200
     pj = place_detail.json()
     assert pj["place"]["name"] == "감천문화마을"
+    # 장소 응답은 공용 규약의 이름과 옛 이름을 같은 값으로 함께 준다.
+    listed = (await client.get("/api/v1/destinations")).json()["items"][0]
+    for place_json in (pj["place"], listed):
+        assert (place_json["lat"], place_json["lon"]) == (place_json["latitude"], place_json["longitude"])
+        assert place_json["lat"] is not None
     assert pj["place"]["detailed_research_content"] == "딥리서치 결과"
     assert pj["stats"]["mention_count"] == 2
     assert pj["stats"]["video_count"] == 1
@@ -2802,6 +2807,8 @@ async def test_resolve_candidate_nearby_409_then_explicit_decisions_and_audit(
     assert detail["nearby_places"][0]["place_id"] == existing_id
     assert detail["nearby_places"][0]["distance_m"] < 100
     assert detail["nearby_places"][0]["name_compatible"] is False
+    nearby = detail["nearby_places"][0]
+    assert (nearby["lat"], nearby["lon"]) == (nearby["latitude"], nearby["longitude"])
 
     merged = await client.post(
         f"/api/v1/destinations/unmatched/{merge_candidate_id}/resolve",
@@ -3337,3 +3344,15 @@ async def test_correct_place_takes_lat_and_lon(client, session_factory):
         assert (place.latitude, place.longitude) == (35.2, 129.2)
         (log,) = [row for row in await audit_service.list_recent(s) if row.action == "place.correct"]
         assert json.loads(log.payload_json) == {"latitude": 35.2, "longitude": 129.2}
+
+
+async def test_merge_suggestions_give_both_coordinate_names(client, session_factory):
+    from ktc.models import TravelPlace
+
+    async with session_factory() as s:
+        base = TravelPlace(name="성심당", latitude=36.3271, longitude=127.4270, is_geocoded=True)
+        s.add_all([base, TravelPlace(name="성심당 본점", latitude=36.3272, longitude=127.4271, is_geocoded=True)])
+        await s.commit()
+        place_id = base.place_id
+    (found,) = (await client.get(f"/api/v1/destinations/{place_id}/merge-suggestions")).json()["suggestions"]
+    assert (found["lat"], found["lon"]) == (found["latitude"], found["longitude"]) == (36.3272, 127.4271)
