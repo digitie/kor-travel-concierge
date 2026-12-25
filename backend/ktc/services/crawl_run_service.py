@@ -752,9 +752,11 @@ async def mark_done(
     # quota_deferred는 state만 done인 비성공 종료이므로 원본 실패가 해소되지
     # 않았다. 이때는 재시작 시 이관한 superseded를 보존한다. 직속 재시작이
     # 보류된 뒤 그 run을 다시 시작하는 체인에서도 최초 실패까지 해소해야 한다.
-    # 받아쓰지 못한 영상을 남기고 멈춘 작업도 마찬가지다.
+    # 받아쓰지 못한 영상을 남기고 멈췄거나 처리하지 못한 영상이 있는 작업도 마찬가지다.
     unfinished = result is not None and (
-        result.get("quota_deferred") is True or bool(result.get("postponed_reason"))
+        result.get("quota_deferred") is True
+        or bool(result.get("postponed_reason"))
+        or bool(result.get("failed_videos"))
     )
     if run.restart_of_run_id is not None and not unfinished:
         ancestor_id = run.restart_of_run_id

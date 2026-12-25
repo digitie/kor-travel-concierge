@@ -334,6 +334,8 @@ async def test_reprocessing_without_a_transcript_changes_nothing(
     await run_pending(session_factory)
 
     assert [run.state for run in await _runs(session_factory)] == [RunState.DONE]
+    [run] = await _runs(session_factory)
+    assert "처리하지 못한 영상이 1개 있습니다" in run.current_message
     assert heard and await _candidates(session_factory) == before
     assert (await _statuses(session_factory))["v1"] == "done"
 

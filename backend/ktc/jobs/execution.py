@@ -210,6 +210,13 @@ async def _run_handler_with_session(
                     "final_message": f"받아쓰지 못한 영상 {left}개를 다음 작업 "
                     f"#{result['next_run_id']}에 맡기고 마쳤습니다."
                 }
+            if failed := result.get("failed_videos"):
+                # 실패한 영상이 있으면 성공으로만 보이지 않게 수를 남긴다.
+                closing = {
+                    "final_message": f"{closing.get('final_message') or '작업을 마쳤습니다.'} "
+                    f"처리하지 못한 영상이 {failed}개 있습니다. 까닭은 작업 로그에 있습니다.",
+                    "final_level": "warning",
+                }
             await crawl_run_service.mark_done(session, run.id, result=result, **closing)
 
 
