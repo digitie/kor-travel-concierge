@@ -27,7 +27,7 @@ export const AppErrorPanel = createAppErrorPanel({
         }
       >
         <div className="w-full max-w-md rounded-panel border border-border bg-card p-6">
-          <p className="ktc-eyebrow">UI Runtime Error</p>
+          <p className="ktc-eyebrow">화면 오류</p>
           <Heading className="mt-2 text-lg font-extrabold tracking-[-0.03em] text-text-strong">
             {title}
           </Heading>
