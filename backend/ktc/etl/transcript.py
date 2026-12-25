@@ -255,6 +255,9 @@ def _classify_exception(exc: BaseException) -> str:
         "no closed captions",
     ):
         return TranscriptOutcomeCode.NO_CAPTIONS.value
+    # 나이 확인은 그 영상만의 문제다. 아래의 "sign in to confirm"(봇 확인)보다 먼저 가린다.
+    if has("confirm your age", "age restricted", "age-restricted", "agerestricted"):
+        return TranscriptOutcomeCode.NO_CAPTIONS.value
     # 429/요청 과다(차단보다 먼저 판정).
     if has("toomanyrequests", "429", "too many requests", "rate limit", "ratelimit"):
         return TranscriptOutcomeCode.RATE_LIMITED.value
@@ -278,8 +281,6 @@ def _classify_exception(exc: BaseException) -> str:
         "private video",
         "has been removed",
         "members-only",
-        "age restricted",
-        "age-restricted",
     ):
         return TranscriptOutcomeCode.NO_CAPTIONS.value
     # 네트워크/다운로드 실패.

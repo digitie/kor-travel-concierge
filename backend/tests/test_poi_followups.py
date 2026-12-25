@@ -254,7 +254,26 @@ async def test_restart_waits_for_the_following_job(session, session_factory, hea
     again, created = await crawl_run_service.create_restart_run(session, second, source="web")
     payload = handlers.load_payload(again)
     # 사람이 다시 시작하면 새로 센다.
-    assert created and "followups" not in payload and "followup_root" not in payload
+    assert created and "followups" not in payload and payload["followup_root"] == first
+
+    # 다시 시작한 작업이 또 이어져도 처음 작업의 다시 시작을 막는다.
+    await run_pending(session_factory)
+    following = (await _runs(session_factory))[-1].id
+    assert following > again.id
+    with pytest.raises(ValueError, match=f"#{following}"):
+        await crawl_run_service.create_restart_run(session, first, source="web")
+
+
+async def test_a_failed_video_is_finished_when_a_retry_succeeds(session, session_factory, heard, outcomes):
+    """실패한 영상을 다시 받아쓰면 완료가 되고, 그 뒤의 일반 작업은 다시 받아쓰지 않는다."""
+    seen = []
+    for outcome, payload in (("parse_error", {}), ("success", {}), ("success", {})):
+        outcomes["v1"] = outcome
+        await _start(session, {**payload, "video_ids": ["v1"]})
+        await run_pending(session_factory)
+        seen.append((len(heard), (await _statuses(session_factory))["v1"]))
+
+    assert seen == [(1, "failed"), (2, "done"), (2, "done")]
 
 
 async def test_the_following_job_waits_behind_others(session, session_factory, heard):

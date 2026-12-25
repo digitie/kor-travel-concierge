@@ -850,10 +850,10 @@ async def create_restart_run(
         for active_id, text in active:
             if json.loads(text).get("followup_root") == root:
                 raise ValueError(
-                    f"이어받은 작업 #{active_id}이 남아 있습니다. 끝난 뒤 다시 시작하세요"
+                    f"같은 영상을 처리할 작업 #{active_id}이 남아 있습니다. 끝난 뒤 다시 시작하세요"
                 )
-        # 사람이 다시 시작하면 이어 만든 횟수를 처음부터 센다.
-        payload = {k: v for k, v in payload.items() if k not in ("followups", "followup_root")}
+        # 사람이 다시 시작하면 이어 만든 횟수를 처음부터 센다. 뿌리는 남겨 다음 다시 시작도 막을 수 있게 한다.
+        payload = {k: v for k, v in payload.items() if k != "followups"} | {"followup_root": root}
 
     run = await create_run(
         session,

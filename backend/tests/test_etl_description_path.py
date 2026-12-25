@@ -34,6 +34,7 @@ from ktc.etl.transcript import (
     TranscriptOutcome,
     TranscriptResult,
     TranscriptSegment,
+    _classify_exception,
 )
 from ktc.models import (
     CrawlStatus,
@@ -709,3 +710,15 @@ async def test_only_a_final_answer_is_replaced_by_the_description(
 
     assert video.crawl_status == (CrawlStatus.FAILED if retry else CrawlStatus.SUMMARIZED)
     assert (summary["failed_videos"], summary["processed_videos"]) == ((1, 0) if retry else (0, 1))
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("Sign in to confirm your age. This video may be inappropriate for some users.", "no_captions"),
+        ("Sign in to confirm you're not a bot.", "blocked"),
+    ],
+)
+def test_an_age_check_is_not_a_block(message, code):
+    """나이 제한 영상 하나를 차단으로 보면 나머지 영상을 요청하지 않는다."""
+    assert _classify_exception(RuntimeError(message)) == code

@@ -1054,9 +1054,8 @@ async def process_video_batch(
     summary["created_candidates"] += len(created_candidates)
 
     for item in batch.values():
-        video = item["video"]
-        if video.crawl_status != CrawlStatus.FAILED:
-            video.crawl_status = CrawlStatus.SUMMARIZED
+        # 전에 실패한 영상도 이번에 성공했으면 실패를 푼다.
+        item["video"].crawl_status = CrawlStatus.SUMMARIZED
     summary["processed_videos"] = len(batch)
     await session.commit()
     await _report(
