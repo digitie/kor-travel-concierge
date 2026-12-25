@@ -111,3 +111,35 @@ def test_pcm_keeps_length_and_pitch_and_reports_a_broken_file(tmp_path):
     source.write_bytes(b"not audio")
     with pytest.raises(RuntimeError, match="소리 변환 실패"):
         whisper_audio.to_pcm(source, target)
+
+
+@pytest.mark.parametrize(
+    ("pause", "found_at"),
+    # 짧게 쉬면 다음 말이 경계 0.1초 앞에서 시작한다. 길게 쉬면 경계 뒤에서 시작한다.
+    [(0.1, 290.2), (0.6, 290.6)],
+)
+def test_speech_starting_at_the_cut_is_found_exactly_once(tmp_path, pause, found_at):
+    path = tmp_path / "audio.pcm"
+    samples = _pcm(path, 400)
+    samples[int(290 * RATE) :] //= 4  # 다음 말이 작아 쉬는 곳의 처음부터 가장 조용하다.
+    samples[int(285 * RATE) : int(285.04 * RATE)] = 0
+    samples[int(290 * RATE) : int((290 + pause) * RATE)] = 0
+    samples.tofile(path)
+
+    class Model:
+        """쉬었다가 소리가 다시 나는 곳마다 문장 하나로 받아쓴다."""
+
+        def transcribe(self, audio, language=None):
+            loud = np.abs(audio).reshape(-1, RATE // 50).max(axis=1) > 0
+            starts = np.flatnonzero(loud & ~np.concatenate([[False], loud[:-1]])) / 50
+            return iter([SimpleNamespace(start=at, text="말") for at in starts]), (
+                SimpleNamespace(language="ko")
+            )
+
+    parts = whisper_audio.split(path)
+    assert [end / RATE for _, end in parts] == [290.2, 400]
+    found = [whisper_audio.transcribe_part(Model(), path, part, "ko")[0] for part in parts]
+
+    # 끝 0.2초에서 시작한 말은 앞 조각에서 버려도 그 소리가 이어지는 다음 조각에서 나온다.
+    assert [at for at, _ in found[0]] == [0, 285.04]
+    assert [at for at, _ in found[1]] == [found_at]
