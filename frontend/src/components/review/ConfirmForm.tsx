@@ -261,10 +261,7 @@ export function ConfirmForm({
             ))}
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel
-              asChild><Button type="button" variant="outline" size="sm">
-                  취소
-                </Button></AlertDialogCancel>
+            <AlertDialogCancel size="sm">취소</AlertDialogCancel>
             <Button
               type="button"
               size="sm"
