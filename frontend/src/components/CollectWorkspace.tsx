@@ -314,7 +314,7 @@ function OneTimeJobsPanel({
                 cell: ({ row: { original: run } }) => (
                   <>
                     <div className="flex max-w-[18rem] flex-col gap-1 whitespace-normal">
-                      <span className="text-2xs font-bold tracking-[0.05em] text-text-secondary uppercase">
+                      <span className="text-2xs font-bold text-text-secondary">
                         {run.target_type_label ??
                           targetTypeDisplayLabel(run.target_type)}
                       </span>
@@ -445,7 +445,7 @@ function JobsPanel({
                       title={target.target_label ?? target.display_name ?? target.source_value}
                       onClick={() => onDetailTarget(target)}
                     >
-                      <span className="truncate text-2xs font-bold tracking-[0.05em] text-text-secondary uppercase">
+                      <span className="truncate text-2xs font-bold text-text-secondary">
                         {target.target_type_label ??
                           targetTypeDisplayLabel(target.target_type)}
                       </span>
