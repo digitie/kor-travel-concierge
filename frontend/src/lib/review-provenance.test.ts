@@ -15,8 +15,8 @@ const kakaoHit: PlaceSearchHit = {
   name: "월정리 해변",
   address: "제주 제주시 구좌읍 월정리 1",
   road_address: "제주 제주시 해맞이해안로 1",
-  latitude: 33.556,
-  longitude: 126.795,
+  lat: 33.556,
+  lon: 126.795,
   category: "여행 > 관광명소",
   storage_allowed: true,
   storage_block_reason: null,
@@ -46,6 +46,8 @@ describe("검수 선택 provenance", () => {
     expect(input).toMatchObject({
       action: "create_place",
       correctedName: "월정리해수욕장",
+      lat: 33.5561,
+      lon: 126.7951,
       officialAddress: kakaoHit.address,
       roadAddress: kakaoHit.road_address,
       apiSource: "kakao",
@@ -56,6 +58,8 @@ describe("검수 선택 provenance", () => {
         searched_at: "2026-07-13T01:00:00Z",
         selected_at: "2026-07-13T01:00:03Z",
         name: "월정리 해변",
+        lat: 33.556,
+        lon: 126.795,
       },
     });
     expect(isSelectedHitModified({

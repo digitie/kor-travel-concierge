@@ -16,8 +16,8 @@ function hit(
     name,
     address: null,
     road_address: null,
-    latitude: 37.5,
-    longitude: 127.0,
+    lat: 37.5,
+    lon: 127.0,
     category: null,
     storage_allowed: true,
     storage_block_reason: null,
@@ -28,7 +28,7 @@ function hit(
 describe("selectableSearchHits", () => {
   it("좌표 없는 hit과 저장 불가 hit을 제외하고 Google 수동 확정을 포함한다", () => {
     const withCoords1 = hit("좌표1");
-    const noCoords = hit("좌표없음", { latitude: null, longitude: null });
+    const noCoords = hit("좌표없음", { lat: null, lon: null });
     const google = hit("구글", { provider: "google" as PlaceSearchProvider });
     const notAllowed = hit("미허용", { storage_allowed: false });
     const withCoords2 = hit("좌표2");
@@ -55,7 +55,7 @@ describe("searchHitShortcutNumber", () => {
 
   it("선택 불가 행(좌표 없음 등)에는 배지·단축키 번호를 붙이지 않는다", () => {
     const a = hit("a");
-    const noCoords = hit("좌표없음", { latitude: null, longitude: null });
+    const noCoords = hit("좌표없음", { lat: null, lon: null });
     const selectable = selectableSearchHits([a, noCoords]);
     // 좌표 없는 행은 selectable=false라 목록에 있어도 번호 없음.
     expect(searchHitShortcutNumber(selectable, noCoords, false)).toBeNull();

@@ -104,8 +104,8 @@ export function ConfirmForm({
                 "주소 없음"}
             </span>
             <span className="font-mono text-muted-foreground">
-              {selectedHit.hit.latitude?.toFixed(5)}, {" "}
-              {selectedHit.hit.longitude?.toFixed(5)}
+              {selectedHit.hit.lat?.toFixed(5)}, {" "}
+              {selectedHit.hit.lon?.toFixed(5)}
             </span>
           </div>
         ) : (

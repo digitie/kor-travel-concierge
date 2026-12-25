@@ -63,8 +63,8 @@ export function useReviewPlaceSelection({
     setForm((prev) => ({
       ...prev,
       name: hit.name,
-      latitude: hit.latitude == null ? "" : String(hit.latitude),
-      longitude: hit.longitude == null ? "" : String(hit.longitude),
+      latitude: hit.lat == null ? "" : String(hit.lat),
+      longitude: hit.lon == null ? "" : String(hit.lon),
     }));
     // 검색결과 카테고리 매칭이 되면 그 값을 쓰고, 실패하면 후보의 기본 카테고리를 유지한다.
     // 사용자가 드롭다운을 직접 바꾼 뒤에는 자동 매칭으로 덮어쓰지 않는다.
@@ -107,9 +107,9 @@ export function useReviewPlaceSelection({
       ...prev,
       name: gemini.best_name ?? prev.name,
       latitude:
-        gemini.latitude != null ? String(gemini.latitude) : prev.latitude,
+        gemini.lat != null ? String(gemini.lat) : prev.latitude,
       longitude:
-        gemini.longitude != null ? String(gemini.longitude) : prev.longitude,
+        gemini.lon != null ? String(gemini.lon) : prev.longitude,
     }));
   }
   return { selectHit, applyGemini };

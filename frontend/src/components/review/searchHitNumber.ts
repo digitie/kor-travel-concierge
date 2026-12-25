@@ -13,8 +13,8 @@ export function selectableSearchHits(
   return allHits.filter(
     (hit) =>
       isPlaceHitSelectable(hit) &&
-      hit.latitude != null &&
-      hit.longitude != null,
+      hit.lat != null &&
+      hit.lon != null,
   );
 }
 

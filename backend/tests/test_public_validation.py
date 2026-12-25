@@ -43,8 +43,8 @@ def test_selected_hit_public_errors_hide_request_values(searched, selected, suff
                 "provider": "kakao",
                 "query": "private-marker",
                 "name": "private-place",
-                "latitude": 37.0,
-                "longitude": 127.0,
+                "lat": 37.0,
+                "lon": 127.0,
                 "searched_at": searched,
                 "selected_at": selected,
             },
@@ -58,6 +58,36 @@ def test_selected_hit_public_errors_hide_request_values(searched, selected, suff
     assert message in error["msg"]
     for value in ("private-marker", "private-place", searched, selected):
         assert value not in response.text
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/v1/destinations/1/correct", {"latitude": 37.0, "longitude": 127.0}),
+        ("/api/v1/place-search/opinion", {"query": "q", "hits": [{"provider": "kakao", "name": "n", "latitude": 37.0}]}),
+        (
+            "/api/v1/destinations/unmatched/1/resolve",
+            {"client_operation_id": "00000000-0000-4000-8000-000000000001", "expected_revision": 1,
+             "action": "create_place", "longitude": 127.0},
+        ),
+    ],
+)
+def test_old_coordinate_names_are_rejected(path, body) -> None:
+    """배포 전에 열어 둔 화면이 옛 이름을 보내면 조용히 버리지 않고 새로 고치라고 알린다."""
+    response = TestClient(create_app()).post(path, json=body)
+    assert response.status_code == 422
+    (error,) = response.json()["detail"]
+    assert "lat과 lon" in error["msg"]
+
+
+def test_version_reports_service_and_commit(monkeypatch) -> None:
+    client = TestClient(create_app())
+    monkeypatch.delenv("KTC_GIT_COMMIT", raising=False)
+    assert client.get("/version").json() == {
+        "service": "kor-travel-concierge-api", "version": "0.1.0", "commit": None,
+    }
+    monkeypatch.setenv("KTC_GIT_COMMIT", "0" * 40)
+    assert client.get("/version").json()["commit"] == "0" * 40
 
 
 class _FakeConnection:

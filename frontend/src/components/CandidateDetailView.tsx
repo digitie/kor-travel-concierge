@@ -278,7 +278,7 @@ export function CandidateDetailView({
             {detail.sibling_candidates.map((sibling) => (
               <Link
                 key={sibling.id}
-                className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs transition-colors hover:bg-surface-subtle"
+                className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs transition-[background-color] hover:bg-surface-subtle"
                 href={siblingHref(sibling)}
               >
                 <span className="truncate">{sibling.ai_place_name}</span>

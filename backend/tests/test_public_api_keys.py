@@ -42,7 +42,7 @@ STATIC_KEY = "fake-operator-key-0Qw8Zr2Lm5Tb7Xc4"
 SITE = "https://map.example"
 READ = "/api/v1/destinations"
 ADMIN = "/api/v1/admin/public-api-keys"
-OPEN_PATHS = {"/", "/health", "/readyz", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+OPEN_PATHS = {"/", "/health", "/readyz", "/version", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 TABLES = {"public_api_keys", "public_api_keys_counters", "public_api_keys_usage"}
 
 

@@ -385,8 +385,8 @@ export type ResolveCandidateInput = {
   clientOperationId: string;
   placeId?: number;
   correctedName?: string;
-  latitude?: number;
-  longitude?: number;
+  lat?: number;
+  lon?: number;
   officialAddress?: string;
   roadAddress?: string;
   category?: string;
@@ -1275,8 +1275,8 @@ export async function resolveCandidate(
         client_operation_id: input.clientOperationId,
         place_id: input.placeId,
         corrected_name: input.correctedName,
-        latitude: input.latitude,
-        longitude: input.longitude,
+        lat: input.lat,
+        lon: input.lon,
         official_address: input.officialAddress,
         road_address: input.roadAddress,
         category: input.category,
@@ -1487,8 +1487,8 @@ export type PlaceSearchHit = {
   address: string | null;
   road_address: string | null;
   // 일부 provider 결과는 좌표가 없을 수 있다(역/주차장/플랫폼명 등) → null 허용.
-  latitude: number | null;
-  longitude: number | null;
+  lat: number | null;
+  lon: number | null;
   category: string | null;
   storage_allowed: boolean;
   storage_block_reason: string | null;
@@ -1503,15 +1503,15 @@ export type SelectedPlaceHitEvidence = {
   name: string;
   address: string | null;
   road_address: string | null;
-  latitude: number | null;
-  longitude: number | null;
+  lat: number | null;
+  lon: number | null;
   category: string | null;
 };
 
 export type PlaceOpinion = {
   best_name?: string;
-  latitude?: number;
-  longitude?: number;
+  lat?: number;
+  lon?: number;
   category?: string;
   confidence?: number;
   reason?: string;

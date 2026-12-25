@@ -116,7 +116,7 @@ export default function CandidateDetailPage() {
       <div className="ktc-workspace w-full max-w-3xl">
         <Link
           href="/review"
-          className="inline-flex items-center gap-1.5 text-sm font-bold text-text-secondary transition-colors hover:text-brand"
+          className="inline-flex items-center gap-1.5 text-sm font-bold text-text-secondary transition-[color] hover:text-brand"
         >
           <ArrowLeftIcon className="size-4" />
           검수 큐로

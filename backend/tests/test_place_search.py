@@ -300,6 +300,26 @@ async def test_place_search_endpoint_isolates_missing_keys(api_client, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_place_search_endpoint_returns_lat_and_lon(api_client, monkeypatch):
+    async def fake_secret(_session, _key):
+        return "test-key", None
+
+    async def found(*_args, **_kwargs):
+        return [place_search._hit("kakao", "감천문화마을", latitude=35.1, longitude=129.0)]
+
+    async def none(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(routes.settings_service, "try_get_secret", fake_secret)
+    monkeypatch.setattr(place_search, "search_google_places", none)
+    monkeypatch.setattr(place_search, "search_kakao", found)
+    monkeypatch.setattr(place_search, "search_naver_local", none)
+    body = (await api_client.get("/api/v1/place-search", params={"q": "감천문화마을"})).json()
+    assert (body["kakao"][0]["lat"], body["kakao"][0]["lon"]) == (35.1, 129.0)
+    assert not {"latitude", "longitude"} & body["kakao"][0].keys()
+
+
+@pytest.mark.asyncio
 async def test_place_search_opinion_endpoint_bounded(api_client, monkeypatch):
     # 빈 후보 → LLM 호출 없이 None.
     empty = await api_client.post(
@@ -313,8 +333,8 @@ async def test_place_search_opinion_endpoint_bounded(api_client, monkeypatch):
         "name": "감천문화마을",
         "address": None,
         "road_address": None,
-        "latitude": 35.1,
-        "longitude": 129.0,
+        "lat": 35.1,
+        "lon": 129.0,
         "category": None,
     }
     hit = {
@@ -322,12 +342,14 @@ async def test_place_search_opinion_endpoint_bounded(api_client, monkeypatch):
         "name": "감천문화마을",
         "address": None,
         "road_address": None,
-        "latitude": 35.1,
-        "longitude": 129.0,
+        "lat": 35.1,
+        "lon": 129.0,
         "category": None,
     }
 
     async def fake_opinion(runtime, *, query, hits, **kwargs):
+        # 안쪽은 저장하는 이름을 그대로 쓴다.
+        assert (hits[0]["latitude"], hits[0]["longitude"]) == (35.1, 129.0)
         return {
             "best_name": "감천문화마을",
             "latitude": 35.1,
@@ -351,7 +373,9 @@ async def test_place_search_opinion_endpoint_bounded(api_client, monkeypatch):
     assert ok.status_code == 200
     ok_body = ok.json()
     assert ok_body["error"] is None
-    assert ok_body["gemini"]["best_name"] == "감천문화마을"
+    assert ok_body["gemini"] == {
+        "best_name": "감천문화마을", "lat": 35.1, "lon": 129.0, "confidence": 0.9, "reason": "ok",
+    }
 
     # LLM 실패는 500이 아니라 gemini=null로 흡수.
     async def boom(runtime, *, query, hits, **kwargs):

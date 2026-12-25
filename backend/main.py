@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager, suppress
 
 import uvicorn
@@ -36,7 +37,7 @@ from sqlalchemy import text
 from ktc import telemetry
 from ktc.api import ops as ops_api
 from ktc.api import router
-from ktc.api.routes import SELECTED_HIT_ERRORS
+from ktc.api.routes import REQUEST_VALUE_ERRORS
 from ktc.core import database, ops_console
 from ktc.core.access_log import install_log_redaction
 from ktc.core.config import get_settings
@@ -154,7 +155,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         detail = safe_validation_errors(
-            exc.errors(), request=request, public_value_errors=SELECTED_HIT_ERRORS
+            exc.errors(), request=request, public_value_errors=REQUEST_VALUE_ERRORS
         )
         return JSONResponse(status_code=422, content={"detail": detail})
 
@@ -188,6 +189,15 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return liveness()
+
+    @app.get("/version")
+    def version() -> dict[str, str | None]:
+        """지금 도는 API의 판과 소스 커밋. 커밋 없이 만든 이미지에서는 null이다."""
+        return {
+            "service": "kor-travel-concierge-api",
+            "version": app.version,
+            "commit": os.environ.get("KTC_GIT_COMMIT") or None,
+        }
 
     async def _database_ping() -> None:
         async with database.engine.connect() as conn:
