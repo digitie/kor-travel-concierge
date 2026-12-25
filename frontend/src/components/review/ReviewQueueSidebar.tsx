@@ -101,8 +101,9 @@ export function ReviewQueueSidebar(
     updateReviewBulkDialogOpen,
   } = model;
   return (
-    // 한 줄로 쌓는 폭에서도 44px로 커진 고르기 아래에 후보 표가 보일 만큼 높이를 준다.
-    <aside className="flex min-h-0 max-h-[max(48vh,40rem)] flex-col gap-3 overflow-hidden border-b border-border bg-card p-4 lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
+    // 한 줄로 쌓는 폭에서도 44px로 커진 고르기 아래에 후보 표가 보일 만큼 높이를 주되,
+    // 머리글(48px)을 더해 667px 화면에서 일괄 처리 도구가 잘리지 않게 한다.
+    <aside className="flex min-h-0 max-h-[max(48vh,39.75rem)] flex-col gap-3 overflow-hidden border-b border-border bg-card p-4 lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-2">
         <p className="px-1 text-xs font-medium text-muted-foreground">
           {isRemovedView ? "제외·삭제된 후보" : "검수 대기 후보"}

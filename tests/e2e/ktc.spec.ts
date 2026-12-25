@@ -45,9 +45,9 @@ test.describe('Travel Concierge Admin UI E2E 검증', () => {
     await expect(page.getByRole('link', { name: /작업 상태/ })).toBeVisible();
     // 멀티페이지 내비(홈/수집/검수/작업) 링크를 접근성 role로 확인한다(T-192 IA 재편).
     const nav = page.getByRole('navigation');
-    await expect(nav.getByRole('link', { name: '수집' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: '검수' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: '작업' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: '수집', exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: '검수', exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: '작업', exact: true })).toBeVisible();
 
     expectRelevantConsoleErrors(errors).toEqual([]);
   });
