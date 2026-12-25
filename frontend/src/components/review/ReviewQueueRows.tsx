@@ -6,9 +6,9 @@ import {
 } from "./review-view-props";
 
 import { CandidateTable } from "@/components/review/CandidateTable";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { isReviewCandidateActionable } from "@/lib/review-list-state";
-import { Loader2Icon } from "lucide-react";
 
 import { type ReviewWorkspaceModel } from "./review-view-props";
 
@@ -26,7 +26,7 @@ export function ReviewQueueRows(
             size="sm"
             variant="outline"
             className="w-full"
-            disabled={candidatesQuery.isFetchingNextPage}
+            loading={candidatesQuery.isFetchingNextPage}
             onClick={() => {
               if (
                 !candidatesQuery.hasNextPage ||
@@ -39,9 +39,7 @@ export function ReviewQueueRows(
               });
             }}
           >
-            {candidatesQuery.isFetchingNextPage ? (
-              <Loader2Icon data-icon="inline-start" className="animate-spin" />
-            ) : null}
+            <ButtonIcon loading={candidatesQuery.isFetchingNextPage} />
             후보 더 불러오기
           </Button>
         </div>
@@ -70,6 +68,7 @@ function ReviewQueueContents({
   someLoadedCandidatesSelected,
   bulkSelectionLimitReached,
   candidateActionPending,
+  pendingCandidateAction,
   deepLinkItem,
   toggleAllLoadedCandidates,
   toggleCandidateSelection,
@@ -105,6 +104,7 @@ function ReviewQueueContents({
       someLoadedCandidatesSelected={someLoadedCandidatesSelected}
       bulkSelectionLimitReached={bulkSelectionLimitReached}
       candidateActionPending={candidateActionPending}
+      pendingCandidateId={pendingCandidateAction?.candidateId ?? null}
       removedMode={isRemovedView}
       isCandidateActionable={(candidate) =>
         isReviewCandidateActionable(

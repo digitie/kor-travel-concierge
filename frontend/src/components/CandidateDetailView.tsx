@@ -11,7 +11,6 @@ import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLinkIcon,
-  Loader2Icon,
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -20,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AdminOnly } from "@/components/AdminOnly";
 import { DetailRow, DetailSection } from "@/components/detail";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -208,9 +208,10 @@ export function CandidateDetailView({
           type="button"
           size="sm"
           variant="outline"
-          disabled={detailQuery.isFetching}
+          loading={detailQuery.isFetching}
           onClick={() => void detailQuery.refetch()}
         >
+          <ButtonIcon loading={detailQuery.isFetching} />
           다시 시도
         </Button>
       </div>
@@ -236,9 +237,10 @@ export function CandidateDetailView({
             type="button"
             size="xs"
             variant="outline"
-            disabled={detailQuery.isFetching}
+            loading={detailQuery.isFetching}
             onClick={() => void detailQuery.refetch()}
           >
+            <ButtonIcon loading={detailQuery.isFetching} />
             다시 확인
           </Button>
         </div>
@@ -512,12 +514,11 @@ function CandidateLifecycleActions({
                 type="button"
                 size="sm"
                 variant="destructive"
-                disabled={deleteMutation.isPending || destructiveActionsDisabled}
+                loading={deleteMutation.isPending}
+                disabled={destructiveActionsDisabled}
                 onClick={() => deleteMutation.mutate(candidateId)}
               >
-                {deleteMutation.isPending ? (
-                  <Loader2Icon data-icon="inline-start" className="animate-spin" />
-                ) : null}
+                <ButtonIcon loading={deleteMutation.isPending} />
                 삭제
               </Button>
               <Button
@@ -534,10 +535,11 @@ function CandidateLifecycleActions({
               type="button"
               size="sm"
               variant="outline"
-              disabled={destructiveActionsDisabled || deleteMutation.isPending}
+              loading={deleteMutation.isPending}
+              disabled={destructiveActionsDisabled}
               onClick={() => setConfirmDeleteCandidateId(candidateId)}
             >
-              <Trash2Icon data-icon="inline-start" />
+              <ButtonIcon loading={deleteMutation.isPending} icon={Trash2Icon} />
               후보 삭제
             </Button>
           )}
@@ -876,20 +878,16 @@ function CandidateRestoreAction({
       <Button
         type="button"
         size="sm"
+        loading={restorePending}
         disabled={
           actionsDisabled ||
-          restorePending ||
           detailQuery.isError ||
           detail.list_item.undo == null ||
           onRestoreRequested == null
         }
         onClick={() => onRestoreRequested?.(detail.list_item)}
       >
-        {restorePending ? (
-          <Loader2Icon data-icon="inline-start" className="animate-spin" />
-        ) : (
-          <RotateCcwIcon data-icon="inline-start" />
-        )}
+        <ButtonIcon loading={restorePending} icon={RotateCcwIcon} />
         복구
       </Button>
     </div>

@@ -18,6 +18,7 @@ import {
   ACTION_BUTTON_WIDTH_CLASS,
   RunActionButtons,
 } from "@/components/RunActionButtons";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -153,10 +154,10 @@ export function CollectWorkspace() {
               size="sm"
               variant="outline"
               className="w-full"
-              disabled={poiBatchMutation.isPending}
+              loading={poiBatchMutation.isPending}
               onClick={() => poiBatchMutation.mutate()}
             >
-              <ListChecksIcon data-icon="inline-start" />
+              <ButtonIcon loading={poiBatchMutation.isPending} icon={ListChecksIcon} />
               미처리 영상 POI 추출(묶음)
             </Button>
             <PoiBatchFeedback
@@ -184,8 +185,14 @@ export function CollectWorkspace() {
           onDetailTarget={setDetailTarget}
           onEditTarget={setEditTarget}
           onDeleteTarget={(id) => deleteTargetMutation.mutate(id)}
-          isDeleting={deleteTargetMutation.isPending}
-          isRunningNow={runNowMutation.isPending}
+          deletingTargetId={
+            deleteTargetMutation.isPending
+              ? deleteTargetMutation.variables
+              : null
+          }
+          runningTargetId={
+            runNowMutation.isPending ? runNowMutation.variables.id : null
+          }
         />
       </div>
 
@@ -388,8 +395,8 @@ function JobsPanel({
   onDetailTarget,
   onEditTarget,
   onDeleteTarget,
-  isDeleting,
-  isRunningNow,
+  deletingTargetId,
+  runningTargetId,
 }: {
   targets: SourceTargetSummary[];
   errorMessage: string | null;
@@ -397,8 +404,9 @@ function JobsPanel({
   onDetailTarget: (target: SourceTargetSummary) => void;
   onEditTarget: (target: SourceTargetSummary) => void;
   onDeleteTarget: (id: number) => void;
-  isDeleting: boolean;
-  isRunningNow: boolean;
+  /** 지금 처리 중인 대상. 다른 줄의 같은 단추는 그동안 막는다. */
+  deletingTargetId: number | null;
+  runningTargetId: number | null;
 }) {
   // #7: "지금 실행" 클릭 시 강제 다운로드 여부를 묻는 다이얼로그.
   const [runNowTarget, setRunNowTarget] = useState<SourceTargetSummary | null>(
@@ -560,13 +568,14 @@ function JobsPanel({
                         type="button"
                         size="xs"
                         className={ACTION_BUTTON_WIDTH_CLASS}
-                        disabled={isRunningNow}
+                        loading={runningTargetId === target.id}
+                        disabled={runningTargetId != null}
                         onClick={() => {
                           setRunNowForce(false);
                           setRunNowTarget(target);
                         }}
                       >
-                        <ZapIcon data-icon="inline-start" />
+                        <ButtonIcon loading={runningTargetId === target.id} icon={ZapIcon} />
                         실행
                       </Button>
                       <Button
@@ -590,10 +599,11 @@ function JobsPanel({
                               size="xs"
                               variant="destructive"
                               className={ACTION_BUTTON_WIDTH_CLASS}
-                              disabled={isDeleting}
+                              loading={deletingTargetId === target.id}
+                              disabled={deletingTargetId != null}
                               aria-label={`${target.target_label ?? target.display_name ?? target.source_value} 반복 삭제`}
                             >
-                              <Trash2Icon data-icon="inline-start" />
+                              <ButtonIcon loading={deletingTargetId === target.id} icon={Trash2Icon} />
                               삭제
                             </Button>
                           }
@@ -646,7 +656,7 @@ function JobsPanel({
             </DialogClose>
             <Button
               type="button"
-              disabled={isRunningNow}
+              disabled={runningTargetId != null}
               onClick={() => {
                 if (runNowTarget) onRunNow(runNowTarget.id, runNowForce);
                 setRunNowTarget(null);

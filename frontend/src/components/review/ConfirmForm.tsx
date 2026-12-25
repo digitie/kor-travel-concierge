@@ -9,6 +9,7 @@ import {
   type ReviewResolutionForm,
   type SelectedPlaceHit,
 } from "@/lib/review-provenance";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,6 +30,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import type { CandidateAction } from "@/components/review/review-workspace-model";
 import {
   PLACE_SEARCH_PROVIDER_LABELS,
   type ConfirmFormNearbyConflict,
@@ -44,6 +46,8 @@ export type ConfirmFormProps = {
   canSave: boolean;
   selectedActionable: boolean;
   candidateActionPending: boolean;
+  /** 이 후보에서 지금 진행 중인 처리. */
+  pendingAction: CandidateAction | null;
   resolutionError: string | null;
   nearbyConflict: ConfirmFormNearbyConflict | null;
   onNameChange: (value: string) => void;
@@ -67,6 +71,7 @@ export function ConfirmForm({
   canSave,
   selectedActionable,
   candidateActionPending,
+  pendingAction,
   resolutionError,
   nearbyConflict,
   onNameChange,
@@ -168,17 +173,21 @@ export function ConfirmForm({
         <div className="grid grid-cols-2 gap-2">
           <Button
             type="button"
+            loading={pendingAction === "create_place"}
             disabled={!canSave || candidateActionPending}
             onClick={onSave}
           >
+            <ButtonIcon loading={pendingAction === "create_place"} />
             저장
           </Button>
           <Button
             type="button"
             variant="outline"
+            loading={pendingAction === "ignore"}
             disabled={!selectedActionable || candidateActionPending}
             onClick={onIgnore}
           >
+            <ButtonIcon loading={pendingAction === "ignore"} />
             제외
           </Button>
         </div>

@@ -34,7 +34,7 @@ it("수동 조회 결과와 지연 응답은 같은 역할의 다음 계정에 �
     await act(async () => run()!.click());
     expect(host.textContent).toContain("첫 응답");
     await act(async () => run()!.click());
-    expect(run()?.disabled).toBe(true);
+    expect(run()?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await new Promise(resolve => setTimeout(resolve, 0));

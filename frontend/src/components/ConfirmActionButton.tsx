@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactElement, type ReactNode } from "react";
+import { useRef, type ReactElement, type ReactNode } from "react";
 
 import { TriggerConfirm } from "@kor-travel/ui/confirm-dialog";
 import { AlertDialogCancel, AlertDialogContent } from "@/components/ui/alert-dialog";
@@ -24,10 +24,15 @@ export function ConfirmActionButton({
   confirmVariant?: "default" | "destructive" | "outline";
   onConfirm: () => void;
 }) {
+  // 창이 닫히는 움직임 동안에도 단추는 남아 있다. 연 뒤 한 번만 실행한다.
+  const confirmed = useRef(false);
   return (
     <TriggerConfirm
       Content={AlertDialogContent}
       trigger={trigger}
+      onOpenChange={(open) => {
+        if (open) confirmed.current = false;
+      }}
       title={title}
       description={description}
       footer={(close) => (
@@ -42,6 +47,8 @@ export function ConfirmActionButton({
             size="sm"
             variant={confirmVariant}
             onClick={() => {
+              if (confirmed.current) return;
+              confirmed.current = true;
               close();
               onConfirm();
             }}

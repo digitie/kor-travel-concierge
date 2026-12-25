@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CandidateDetail, UnmatchedCandidate } from "@/lib/api";
-import { recoveryCandidateAuthority, reviewCoordinateValidation } from "./review-workspace-model";
+import { recoveryCandidateAuthority, reviewCandidateActionStatus, reviewCoordinateValidation } from "./review-workspace-model";
 
 function candidate(id: number): UnmatchedCandidate {
   return {
@@ -103,5 +103,52 @@ describe("검수 상태 분리 뒤 저장·복구 권한", () => {
     if (kind === "identity") value.candidate.id = 2;
     if (kind === "descriptor") value.list_item.undo = { candidate_id: 2, token: "test-only-invalid-descriptor" };
     expect(recoveryCandidateAuthority(value.list_item, value, false, false)).toBeNull();
+  });
+});
+
+describe("reviewCandidateActionStatus", () => {
+  const idle = {
+    resolveMutation: { isPending: false },
+    deleteCandidatesMutation: { isPending: false },
+    reopenMutation: { isPending: false },
+    detailDeletePending: false,
+    deepLinkValidationPending: false,
+    bulkBlocksCandidateActions: false,
+  };
+
+  it("누른 후보와 동작만 진행 중으로 고른다", () => {
+    expect(
+      reviewCandidateActionStatus({
+        ...idle,
+        resolveMutation: {
+          isPending: true,
+          variables: { candidateId: 7, action: "ignore" },
+        },
+      }),
+    ).toEqual({
+      candidateActionPending: true,
+      pendingCandidateAction: { candidateId: 7, action: "ignore" },
+    });
+    expect(
+      reviewCandidateActionStatus({
+        ...idle,
+        deleteCandidatesMutation: { isPending: true, variables: [{ id: 8 }] },
+      }).pendingCandidateAction,
+    ).toEqual({ candidateId: 8, action: "delete" });
+  });
+
+  it("다른 일로 막혔거나 이미 끝난 요청은 진행 중으로 보이지 않는다", () => {
+    expect(
+      reviewCandidateActionStatus({ ...idle, bulkBlocksCandidateActions: true }),
+    ).toEqual({ candidateActionPending: true, pendingCandidateAction: null });
+    expect(
+      reviewCandidateActionStatus({
+        ...idle,
+        resolveMutation: {
+          isPending: false,
+          variables: { candidateId: 7, action: "ignore" },
+        },
+      }),
+    ).toEqual({ candidateActionPending: false, pendingCandidateAction: null });
   });
 });

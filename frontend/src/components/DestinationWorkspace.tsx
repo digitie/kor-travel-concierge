@@ -27,6 +27,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PanelHeader } from "@/components/panels";
 import { PlaceDetailView } from "@/components/PlaceDetailView";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -471,9 +472,11 @@ function DestinationList({
           type="button"
           size="xs"
           variant="ghost"
+          loading={isRefreshing}
           disabled={isBusy}
           onClick={onRefresh}
         >
+          <ButtonIcon loading={isRefreshing} />
           {isRefreshing ? "새로고침 중…" : "목록 새로고침"}
         </Button>
       </div>
@@ -1106,9 +1109,11 @@ function DestinationRows({
           <Button
             type="button"
             variant="outline"
+            loading={isFetchingMore}
             disabled={isBusy}
             onClick={onLoadMore}
           >
+            <ButtonIcon loading={isFetchingMore} />
             {isFetchingMore ? "불러오는 중…" : "장소 더 불러오기"}
           </Button>
         </div>

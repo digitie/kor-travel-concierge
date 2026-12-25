@@ -648,9 +648,18 @@ export function reviewCandidateActionStatus({
   deepLinkValidationPending,
   bulkBlocksCandidateActions,
 }: {
-  resolveMutation: { isPending: boolean };
-  deleteCandidatesMutation: { isPending: boolean };
-  reopenMutation: { isPending: boolean };
+  resolveMutation: {
+    isPending: boolean;
+    variables?: Pick<ResolveCommand, "candidateId" | "action">;
+  };
+  deleteCandidatesMutation: {
+    isPending: boolean;
+    variables?: readonly Pick<DeleteCandidateTarget, "id">[];
+  };
+  reopenMutation: {
+    isPending: boolean;
+    variables?: Pick<ReopenCommand, "descriptor">;
+  };
   detailDeletePending: boolean;
   deepLinkValidationPending: boolean;
   bulkBlocksCandidateActions: boolean;
@@ -662,5 +671,38 @@ export function reviewCandidateActionStatus({
     detailDeletePending ||
     deepLinkValidationPending ||
     bulkBlocksCandidateActions;
-  return { candidateActionPending };
+  return {
+    candidateActionPending,
+    pendingCandidateAction: pendingCandidateActionOf({
+      resolveMutation,
+      deleteCandidatesMutation,
+      reopenMutation,
+    }),
+  };
+}
+
+export type CandidateAction = ResolveCommand["action"] | "delete" | "reopen";
+
+/** 누른 단추만 진행 중으로 보이도록 지금 처리하는 후보와 동작을 고른다. */
+function pendingCandidateActionOf({
+  resolveMutation: resolve,
+  deleteCandidatesMutation: remove,
+  reopenMutation: reopen,
+}: Pick<
+  Parameters<typeof reviewCandidateActionStatus>[0],
+  "resolveMutation" | "deleteCandidatesMutation" | "reopenMutation"
+>): { candidateId: number; action: CandidateAction } | null {
+  if (resolve.isPending && resolve.variables)
+    return {
+      candidateId: resolve.variables.candidateId,
+      action: resolve.variables.action,
+    };
+  const deleteTarget = remove.isPending ? remove.variables?.[0] : undefined;
+  if (deleteTarget) return { candidateId: deleteTarget.id, action: "delete" };
+  if (reopen.isPending && reopen.variables)
+    return {
+      candidateId: reopen.variables.descriptor.candidate_id,
+      action: "reopen",
+    };
+  return null;
 }

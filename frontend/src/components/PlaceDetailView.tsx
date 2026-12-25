@@ -11,12 +11,13 @@ import type {
 
 import { AiSearchPanel } from "@kor-travel/ui/ai-search";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLinkIcon, Loader2Icon, Trash2Icon } from "lucide-react";
+import { ExternalLinkIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AdminOnly } from "@/components/AdminOnly";
 import { DetailSection } from "@/components/detail";
 import { Metric } from "@/components/panels";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -605,15 +606,10 @@ function PlaceLifecycleActions({
               type="button"
               size="sm"
               variant="destructive"
-              disabled={deleteMutation.isPending}
+              loading={deleteMutation.isPending}
               onClick={() => deleteMutation.mutate()}
             >
-              {deleteMutation.isPending ? (
-                <Loader2Icon
-                  data-icon="inline-start"
-                  className="animate-spin"
-                />
-              ) : null}
+              <ButtonIcon loading={deleteMutation.isPending} />
               삭제
             </Button>
             <Button

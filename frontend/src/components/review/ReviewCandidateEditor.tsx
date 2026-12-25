@@ -9,6 +9,7 @@ import {
   reviewEmptySelectionStatus
 } from "./review-view-props";
 
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Button } from "@/components/ui/button";
 import { candidateReviewStateLabel } from "@/lib/display-labels";
 import { DEFAULT_REVIEW_LIST_STATE } from "@/lib/review-list-state";
@@ -35,9 +36,10 @@ export function ReviewCandidateEditor(
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={deepLinkDetailQuery.isFetching}
+                loading={deepLinkDetailQuery.isFetching}
                 onClick={() => void deepLinkDetailQuery.refetch()}
               >
+                <ButtonIcon loading={deepLinkDetailQuery.isFetching} />
                 상세 다시 확인
               </Button>
             </div>

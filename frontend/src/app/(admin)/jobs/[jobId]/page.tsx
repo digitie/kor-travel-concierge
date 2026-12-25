@@ -24,6 +24,7 @@ import { LiveTable } from "@/components/LiveTable";
 import { RunActionButtons } from "@/components/RunActionButtons";
 import { EmptyState, Panel, Section } from "@/components/panels";
 import { StatStrip } from "@/components/StatStrip";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { categoryDisplayLabel } from "@/lib/display-labels";
@@ -346,8 +347,9 @@ function VideoStatActions({
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={reprocess.isPending}
+                loading={reprocess.isPending}
               >
+                <ButtonIcon loading={reprocess.isPending} />
                 재실행
               </Button>
             }

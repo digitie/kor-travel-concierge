@@ -10,6 +10,7 @@ import {
 } from "./review-view-props";
 
 import { ReviewBulkPanel } from "@/components/ReviewBulkPanel";
+import { ButtonIcon } from "@/components/ButtonIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,7 +114,7 @@ export function ReviewQueueSidebar(
             variant="ghost"
             aria-label="검수 후보 수동 새로고침"
             title="현재 조건을 첫 페이지부터 새로고침"
-            disabled={candidatesQuery.isFetching}
+            loading={candidatesQuery.isFetching}
             onClick={() => {
               void restartCandidateSnapshot();
               void facetsQuery.refetch();
@@ -244,8 +245,9 @@ function ReviewReprocessCart({
           type="button"
           size="xs"
           onClick={() => reprocessMutation.mutate()}
-          disabled={reprocessMutation.isPending}
+          loading={reprocessMutation.isPending}
         >
+          <ButtonIcon loading={reprocessMutation.isPending} />
           선택 재처리
         </Button>
         <Button
@@ -283,7 +285,7 @@ function ReviewQueueRefreshError({
           type="button"
           size="xs"
           variant="outline"
-          disabled={candidatesQuery.isFetchingNextPage}
+          loading={candidatesQuery.isFetchingNextPage}
           onClick={() => {
             if (
               candidateCacheRefreshError ||
@@ -296,6 +298,7 @@ function ReviewQueueRefreshError({
             }
           }}
         >
+          <ButtonIcon loading={candidatesQuery.isFetchingNextPage} />
           다시 시도
         </Button>
       </div>
