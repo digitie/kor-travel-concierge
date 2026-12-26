@@ -69,6 +69,34 @@ test("읽지 못한 오류는 요청 번호를 나눠 보이고 상자에 스크
   expect(extra).toBe(0);
 });
 
+test("설정과 로그를 읽지 못하면 요청 번호와 복사 단추를 보인다", async ({ page }) => {
+  await mockApi(page);
+  const failed = (id: string) => ({ status: 503, headers: { "X-Request-ID": id }, json: { detail: "잠시 뒤 다시 시도하세요." } });
+  const expectRequestId = async (message: string, id: string) => {
+    const alert = page.getByRole("alert").filter({ hasText: message });
+    await expect(alert.getByText(id, { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(alert.getByRole("button", { name: "요청 번호 복사" })).toBeVisible();
+    await expect(alert).not.toContainText("(요청 번호");
+  };
+  await page.route(/\/v1\/(settings(\/.*)?|admin\/login-events.*)$/, route => route.fulfill(failed("req-settings-1")));
+  await login(page, "/settings");
+  await expectRequestId("설정을 불러오지 못했습니다.", "req-settings-1");
+
+  const meta = { request_id: "sample", duration_ms: 1 };
+  let logs = true;
+  await page.route("**/api/v1/admin/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["logs"], actions: [], topics: [] }, meta } }));
+  await page.route(/\/admin\/ops\/logs\?/, route => route.fulfill(logs ? { json: {
+    data: { items: [{ log_id: "row-1", at: new Date().toISOString(), source: "system", level: "INFO", app: "concierge", message: "예시 기록", request_id: "77777777-2222-4333-8444-555555555555" }], first_cursor: "first" },
+    meta: { ...meta, page: { next_cursor: null, page_size: 50 } },
+  } } : failed("req-logs-1")));
+  await page.route("**/api/v1/admin/ops/timeline/**", route => route.fulfill(failed("req-timeline-1")));
+  await page.goto("/ops");
+  await expectRequestId("요청 기록을 불러오지 못했습니다.", "req-timeline-1");
+  logs = false;
+  await page.reload();
+  await expectRequestId("로그를 불러오지 못했습니다.", "req-logs-1");
+});
+
 for (const width of [390, 1440]) {
   test("처리 모드는 요청 전에 멈춘 이유를 누른 자리에서 알린다 " + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width < 768 ? 844 : 1000 });
