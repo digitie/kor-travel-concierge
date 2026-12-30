@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatBytes,
   timestampedVideoUrl,
   timestampToSeconds,
   youtubeWatchUrl,
 } from "./format";
+
+describe("저장소 용량", () => {
+  it.each([
+    [undefined, "—"],
+    [null, "—"],
+    [0, "0 B"],
+    [1023, "1,023 B"],
+    [1024, "1.0 KiB"],
+    [1048575, "1.0 MiB"],
+  ])("%s 바이트를 %s로 표시한다", (bytes, expected) => {
+    expect(formatBytes(bytes)).toBe(expected);
+  });
+});
 
 describe("timestampToSeconds", () => {
   it.each([

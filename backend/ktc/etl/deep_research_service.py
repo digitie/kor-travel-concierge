@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from kortravelcommon.opening_hours import OpeningHours
+from kortravelcommon.ai_search.contracts import optional_research_hours
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,17 +44,7 @@ class DeepResearchResult(BaseModel):
     @classmethod
     def _optional_hours(cls, value: object) -> dict[str, Any] | None:
         # 선택 필드의 형식 오류로 조사 본문을 잃거나 재호출하지 않는다.
-        if not isinstance(value, dict) or not value.get("timezone"):
-            return None
-        if not (value.get("periods") or value.get("special_days")):
-            return None
-        if value.keys() - _OPENING_HOURS_SCHEMA["properties"].keys():
-            return None
-        try:
-            hours = OpeningHours.model_validate(value)
-            return hours.model_dump(mode="json", exclude_unset=True)
-        except (ValueError, OverflowError):
-            return None
+        return optional_research_hours(value)
 
 
 # Gemini responseSchema는 참조를 풀어 전달한다. 실제 형식 검사는 공통 모듈이 맡는다.

@@ -38,7 +38,7 @@ const candidateDetail = {
 };
 
 const metrics = {
-  storage: { enabled: true, health: { ok: true, status_code: 200, error: null }, total_objects: 3, total_size_bytes: 1_234_567_890 },
+  storage: { enabled: true, health: { ok: true, status_code: 200, error: null }, total_objects: 3, total_size_bytes: 1_610_612_736 },
   database: { travel_places: 1_234_567, youtube_videos: 98_765, candidates_by_status: { needs_review: 12_345, auto: 67_890, resolved: 4_321 } },
   runs: {},
 };
@@ -373,6 +373,8 @@ for (const width of WIDTHS) {
     const strip = page.locator('[data-slot="stat-strip"]').first();
     await expect(strip).toContainText("실행 12345 · 대기 67890 · 확인 필요 4321");
     await expect(strip).toContainText("1,234,567 장소 · 98,765 영상");
+    // 숫자가 잘리지 않아도 이전 단위(GB)나 0 B가 남으면 실패해야 한다.
+    await expect(strip).toContainText("· 1.5 GiB");
     const values = await strip.locator("dd > span > span:first-child").evaluateAll(nodes => nodes.map(node => {
       const el = node as HTMLElement;
       const rect = el.getBoundingClientRect();
@@ -714,3 +716,92 @@ for (const width of [390, 320] as const) {
     await context.close();
   });
 }
+
+function storageReadings(page: Page) {
+  const strip = page.locator('[data-slot="stat-strip"]').filter({ hasText: "RustFS" });
+  const summary = strip.locator("dd").nth(2);
+  const total = page.getByText("총 용량", { exact: true }).locator("..");
+  return {
+    summary,
+    async expectSize(label: string) {
+      await expect(summary).toContainText("· " + label);
+      await expect(total.getByText(label, { exact: true })).toBeVisible();
+    },
+  };
+}
+
+test("저장소 재조회에서 미측정·빈 저장소와 이진 단위 경계를 요약·상세에 같이 반영한다", async ({ page }) => {
+  await mockApi(page);
+  await mockDetailAndStatus(page);
+  let bytes: number | null | undefined;
+  await page.route("**/api/v1/metrics", route => route.fulfill({
+    json: { ...metrics, storage: { ...metrics.storage, total_size_bytes: bytes } },
+  }));
+  await login(page, "/status");
+  const storage = storageReadings(page);
+  await storage.expectSize("—");
+  const refresh = page.getByRole("button", { name: "새로고침", exact: true });
+  for (const [next, label] of [
+    [0, "0 B"], [1023, "1,023 B"], [1024, "1.0 KiB"], [1048575, "1.0 MiB"], [null, "—"],
+  ] as const) {
+    bytes = next;
+    await refresh.click();
+    await storage.expectSize(label);
+  }
+  await expect(storage.summary).not.toContainText("0 B");
+});
+
+test("모바일 저장소 지표 오류와 복구에서 큐·자산 출처와 표시 단위를 구분한다", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await mockApi(page);
+  await mockDetailAndStatus(page);
+  let phase: "fallback" | "failed" | "recovered" = "fallback";
+  await page.route("**/api/v1/storage/rustfs", route => route.fulfill({ json: {
+    enabled: true, health: metrics.storage.health, retention_policy: "검증 정책",
+    assets: [{ asset_type: "transcript", count: 1, size_bytes: 1023 }],
+  } }));
+  await page.route("**/api/v1/metrics", route => {
+    if (phase === "failed") return route.fulfill({ status: 503, json: { detail: "합성 지표 일시 장애" } });
+    const storage = phase === "fallback" ? metrics.storage : {
+      ...metrics.storage, total_size_bytes: 1024,
+      assets: [
+        { asset_type: "subtitle", count: 1, size_bytes: 1024 },
+        { asset_type: "subtitles", count: 2, size_bytes: 0 },
+      ],
+    };
+    return route.fulfill({ json: { ...metrics, storage } });
+  });
+  await login(page, "/status");
+  const storage = storageReadings(page);
+  await storage.expectSize("1.5 GiB");
+  const fallback = page.getByText("1개 · 1,023 B", { exact: true });
+  await expect(fallback).toBeVisible();
+
+  phase = "failed";
+  await page.getByRole("button", { name: "새로고침", exact: true }).click();
+  const alert = page.getByRole("alert").filter({ hasText: "운영 지표를 불러오지 못했습니다." });
+  await expect(alert).toBeVisible();
+  await expect(storage.summary).toHaveText("확인 필요");
+  await expect(fallback).toHaveCount(0);
+  await expect(page.getByText("총 용량", { exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-slot="stat-strip"]').first()).toContainText("실행 12345 · 대기 67890 · 확인 필요 4321");
+  // @theme 전환 후 오류 카드의 모서리와 작은 본문 글자 크기를 실제 CSS로 확인한다.
+  const styles = await alert.evaluate(node => ({
+    radius: parseFloat(getComputedStyle(node).borderTopLeftRadius),
+    ratio: parseFloat(getComputedStyle(node.querySelector(".text-xs")!).fontSize)
+      / parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  expect(styles.radius).toBeGreaterThan(0);
+  expect(styles.ratio).toBeCloseTo(0.8125, 3);
+
+  phase = "recovered";
+  await alert.getByRole("button", { name: "다시 시도" }).click();
+  await expect(alert).toHaveCount(0);
+  await storage.expectSize("1.0 KiB");
+  await expect(fallback).toHaveCount(0);
+  // 원문 종류가 다르고 표시명은 같은 두 자산을 합치거나 덮어쓰지 않는다.
+  await expect(page.getByText("자막", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("1개 · 1.0 KiB", { exact: true })).toBeVisible();
+  await expect(page.getByText("2개 · 0 B", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+});

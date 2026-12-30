@@ -11,7 +11,86 @@
 @source "../../node_modules/@kor-travel/ui/dist";
 @import "maplibre-gl/dist/maplibre-gl.css";
 @import "../../tokens.css";
-@config "../../tailwind.config.ts";
+
+/* 공용 radix.css의 기본 색상·글꼴·반경을 유지하고 이 앱의 유틸리티만 더한다.
+   inline으로 요소별 변수를 읽고 reference로 반경·그림자 변수의 자기 참조 선언을 막는다. */
+@theme inline reference {
+  --radius-4xl: 2rem;
+  --radius-control: var(--radius-control);
+  --radius-panel: var(--radius-panel);
+  --spacing-control: var(--control-height);
+  --spacing-control-sm: var(--control-height-sm);
+
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --default-mono-font-family: --theme(--font-mono inline);
+  --default-mono-font-feature-settings: normal;
+  --default-mono-font-variation-settings: normal;
+  --text-2xs: 0.75rem;
+  --text-2xs--line-height: 1.25rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.25rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.4;
+  --text-md: 1.0625rem;
+  --text-md--line-height: 1.35;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.3;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 1.25;
+  --text-2xl: 1.875rem;
+  --text-2xl--line-height: 1.2;
+
+  --color-destructive-tint: var(--destructive-tint);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-text-strong: var(--text-strong);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+  --color-text-disabled: var(--text-disabled);
+  --color-surface-page: var(--surface-page);
+  --color-surface-card: var(--surface-card);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-row: var(--surface-row);
+  --color-ink: var(--text-strong);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-tint: var(--brand-tint);
+  --color-control-line: var(--control-line);
+  --color-focus: var(--focus);
+  --color-overlay: var(--overlay);
+  --color-info: var(--info);
+  --color-info-tint: var(--info-tint);
+  --color-success: var(--success);
+  --color-success-tint: var(--success-tint);
+  --color-warning: var(--warning);
+  --color-warning-tint: var(--warning-tint);
+  --color-warn: var(--warning);
+  --color-danger: var(--danger);
+  --color-icon-default: var(--icon-default);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
+  --shadow-button: var(--shadow-button);
+  --shadow-modal: var(--shadow-modal);
+  --ease-default: var(--ease-default);
+  --ease-out: var(--ease-out);
+  --ease-in: var(--ease-in);
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-normal: var(--duration-normal);
+  --transition-duration-base: var(--duration-normal);
+}
 
 /* geo UI는 light 전용 운영 콘솔이다. dark:는 OS prefers-color-scheme가 아니라 .dark 클래스
    하위에서만 적용한다(현재 토글 없음 → 항상 light). */

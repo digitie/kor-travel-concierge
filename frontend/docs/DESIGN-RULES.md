@@ -40,7 +40,7 @@
 
 ## 적용 위치
 
-- 토큰: `frontend/tokens.css`, `frontend/src/app/globals.css`, `frontend/tailwind.config.ts`
+- 토큰: `frontend/tokens.css`, `frontend/src/app/globals.css`의 `@theme inline reference`
 - 셸: `frontend/src/components/AppShell.tsx`
 - 공통 primitive: `frontend/src/components/ui/`
 - 패널/KPI: `frontend/src/components/panels.tsx`, `@kor-travel/ui/admin-section-card`,

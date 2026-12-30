@@ -67,3 +67,15 @@ test('버전 불일치·누락·extraneous·link 아님은 실패한다', () => 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('workspace 링크의 실제 대상이 다르거나 끊겼으면 실패한다', (t) => {
+  const root = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = join(root, 'node_modules/a');
+  rmSync(link);
+  pkg(root, 'packages/b', '0.0.0');
+  symlinkSync(join(root, 'packages/b'), link, 'dir');
+  assert.match(verify(root).stderr, /wrong link node_modules\/a/);
+  rmSync(join(root, 'packages/b'), { recursive: true });
+  assert.match(verify(root).stderr, /broken link node_modules\/a/);
+});
