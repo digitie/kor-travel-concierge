@@ -118,10 +118,19 @@ async def test_scrape_checks_key_without_opening_a_db_session(monkeypatch):
         assert (await client.get("/readyz")).status_code == 200
         assert (await client.get("/")).status_code == 200
         assert (await client.get("/metrics")).status_code == 403
-        both = {"X-KTC-Api-Key": "metrics-test-key", "X-API-Key": "different"}
+        key = settings.PROMETHEUS_METRICS_API_KEY
+        both = {"X-KTC-Api-Key": key, "X-API-Key": "different"}
         assert (await client.get("/metrics", headers=both)).status_code == 403
-        assert (await client.get("/metrics", headers={"X-KTC-Api-Key": "metrics-test-key"})).status_code == 200
-        response = await client.get("/metrics", headers={"X-API-Key": "metrics-test-key"})
+        for name, alias in (("X-API-Key", "X-KTC-Api-Key"), ("X-KTC-Api-Key", "X-API-Key")):
+            for first, second in ((key, key), (key, "wrong"), ("wrong", key), (key, ""), ("", key)):
+                repeated = [(name, first), (name.lower(), second)]
+                assert (await client.get("/metrics", headers=repeated)).status_code == 403
+            with_alias = [(name, ""), (name, ""), (alias, key)]
+            assert (await client.get("/metrics", headers=with_alias)).status_code == 403
+        aliases = {"X-KTC-Api-Key": key, "X-API-Key": key}
+        assert (await client.get("/metrics", headers=aliases)).status_code == 200
+        assert (await client.get("/metrics", headers={"X-KTC-Api-Key": key})).status_code == 200
+        response = await client.get("/metrics", headers={"X-API-Key": key})
     assert response.status_code == 200
     assert "ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds" in response.text
     factory.assert_not_called()

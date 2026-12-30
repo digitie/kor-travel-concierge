@@ -284,7 +284,8 @@ async def require_prometheus_access(
 
     expected_key = settings.PROMETHEUS_METRICS_API_KEY.strip()
     if expected_key:
-        provided_key = (_header_keys(request) or [""])[0].strip()
+        values = _header_keys(request)
+        provided_key = values[0].strip() if values and len(values) == 1 else ""
         if provided_key and constant_time_equal(provided_key, expected_key):
             return
         raise HTTPException(
