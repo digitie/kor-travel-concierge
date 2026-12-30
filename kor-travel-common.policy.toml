@@ -52,6 +52,9 @@ config = "docs/fragments.toml"
 [ledger]
 config = ".github/task-ledger.toml"
 
+[vendored]
+manifest = "kor-travel-common.vendored.json"
+
 [redaction]
 scope = "docs"
 

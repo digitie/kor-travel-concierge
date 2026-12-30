@@ -1,5 +1,5 @@
 // 날짜·시간·용량·간격 공용 포맷터. 화면마다 복붙되던 사본을 단일 출처로 모은다.
-import { formatKst } from "@kor-travel/ui/ops";
+import { formatBytes as formatOpsBytes, formatKst } from "@kor-travel/ui/ops";
 
 /** ko-KR 날짜+시간 (연-월-일 시:분). 값 없음/비정상은 "-" */
 export function formatDateTime(value: string | null | undefined): string {
@@ -44,17 +44,9 @@ export function formatTime(value: string | null | undefined): string {
   return date.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
 }
 
-/** 바이트 → 사람이 읽는 용량 문자열 */
-export function formatBytes(bytes: number | undefined): string {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+/** 저장소 용량이 아직 확인되지 않았으면 실제 0 B와 구분한다. */
+export function formatBytes(bytes: number | null | undefined): string {
+  return formatOpsBytes(bytes, { base: 1024 });
 }
 
 /** 분 단위 반복 간격 → 한국어 라벨(달/주일/일/시간/분) */
