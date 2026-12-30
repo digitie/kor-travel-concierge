@@ -13,11 +13,11 @@
 ## 기본 원칙
 
 - REST path에는 특정 downstream 이름을 넣지 않는다.
-- 외부 소비자에는 DB에서 발급한 `read` scope 키만 전달하고 `X-API-Key` header로
-  전송한다. 새 이름 `X-KTC-Api-Key`로 보내도 되고, 둘을 함께 보내면 값이 같아야 한다. `read` 키는 이 feature API를 포함한 명시적 공급 GET만 호출할 수 있으며,
-  내부 조회와 모든 쓰기는 403이다. VWorld 호환 `?key=`도 DB read 키에 한해 허용하지만
-  access log·browser history 노출을 줄이기 위해 header를 권장한다. admin·정적 키는 query로
-  전달할 수 없다. 로컬 `APP_ENV=local/test/e2e`는 ADR-24에 따라 무인증 우회가 가능하지만,
+- 외부 소비자에는 DB에서 발급한 `read` 키만 전달한다. 서버에서 호출할 때는 `X-KTC-Api-Key` 또는
+  기존 `X-API-Key` 헤더 하나로 보낸다. 두 헤더를 함께 쓰거나 헤더와 쿼리를 혼용하면 거부한다.
+  `read` 키는 이 feature API를 포함한 명시적 공급 GET만 호출할 수 있으며 내부 조회와 모든 쓰기는 403이다.
+  VWorld 호환 `?key=`는 허용 사이트를 등록한 브라우저 키로 그 사이트에서만 쓴다.
+  이전 발급 키 중 사이트가 없는 키는 헤더로 전환한다. 로컬 `APP_ENV=local/test/e2e`는 ADR-24에 따라 무인증 우회가 가능하지만,
   consumer smoke는 실제 운영 경계와 같게 read 키 header를 보내는 방식으로 검증한다.
 - 잘못된 scope로 발급한 키는 수정하지 않고 폐기 후 재발급한다. BFF/operator용 정적 admin
   키를 외부 소비자와 공유하지 않는다.

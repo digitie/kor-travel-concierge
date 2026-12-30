@@ -119,9 +119,9 @@ async def test_scrape_checks_key_without_opening_a_db_session(monkeypatch):
         assert (await client.get("/")).status_code == 200
         assert (await client.get("/metrics")).status_code == 403
         key = settings.PROMETHEUS_METRICS_API_KEY
-        both = {"X-KTC-Api-Key": key, "X-API-Key": "different"}
-        assert (await client.get("/metrics", headers=both)).status_code == 403
+        assert (await client.get("/metrics", params={"key": key})).status_code == 403
         for name, alias in (("X-API-Key", "X-KTC-Api-Key"), ("X-KTC-Api-Key", "X-API-Key")):
+            assert (await client.get("/metrics", headers={name: key, alias: "wrong"})).status_code == 403
             for first, second in ((key, key), (key, "wrong"), ("wrong", key), (key, ""), ("", key)):
                 repeated = [(name, first), (name.lower(), second)]
                 assert (await client.get("/metrics", headers=repeated)).status_code == 403

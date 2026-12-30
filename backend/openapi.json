@@ -6655,7 +6655,7 @@
       },
       "KtcApiKeyHeader": {
         "in": "header",
-        "name": "X-KTC-Api-Key",
+        "name": "X-KTC-API-Key",
         "type": "apiKey"
       }
     }

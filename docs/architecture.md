@@ -143,14 +143,14 @@ GET 200·write/내부 GET 403, 구 admin key 401을 n150에서 검증했다.
 Next BFF만 호출한다. BFF는 세션을 검증한 뒤 서버 전용 `KTC_ADMIN_PROXY_SECRET`과
 actor header를 주입하고, FastAPI는 trusted proxy peer CIDR과 shared secret이 모두
 맞는 요청만 `/api/v1/admin/*`에 허용한다. 공개 REST API는 `X-KTC-Api-Key`(공용 규약 M8.1)나
-이미 쓰는 `X-API-Key` 헤더(함께 오면 값이 같아야 한다) 또는
-VWorld 호환 `?key=` query parameter를 검증한다. 외부 키의 저장, 확인, 한도, 사용량은 Common
+기존 `X-API-Key` 중 한 헤더 또는 VWorld 호환 `?key=`로 키를 받는다.
+두 이름을 함께 쓰거나 빈 값을 포함해 여러 번 전달하면 거부한다. 외부 키의 저장, 확인, 한도, 사용량은 Common
 `external_keys`가 맡는다. 원문은 저장하지 않고 SHA-256과 끝 6자리만 둔다. 키마다 만료일, 1분과
 하루 호출 한도, 쓸 수 있는 사이트를 정한다. 사이트를 정한 키는 그 사이트의 브라우저에서만 받고(`CORS_ALLOW_ORIGINS`에도 그 사이트가 있어야 한다),
-그 밖에 새로 발급하는 키는 헤더로만 받는다. 0042 전에 발급한 키는 전처럼 헤더와 `?key=`로 모두 통한다.
+사이트를 지정하지 않은 키는 0042 전에 발급한 키까지 모두 헤더로만 받는다.
 API는 활성 키 목록을 메모리에 두고 5초마다 다시 읽으며, 발급·바꾸기·폐기 직후에도 읽는다. 한도는
-서버 보호용이며 정확한 계산에 쓰지 않는다. 사용량은 90일 동안 둔다. 정적 키는 `?key=`로 받지 않고,
-무키 신뢰 CIDR 우회는 공급 경로로 제한한다. 거부 사유는 `ktc_public_api_key_checks_total`로 센다.
+서버 보호용이며 정확한 계산에 쓰지 않는다. 사용량은 90일 동안 둔다. 정적 키는 `?key=`로 받지 않는다.
+운영 공급 경로에서 IP만으로 인증을 생략할 수 없다. 거부 사유는 `ktc_public_api_key_checks_total`로 센다.
 
 ---
 

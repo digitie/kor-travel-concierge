@@ -171,8 +171,8 @@ async def test_admin_proxy_rejects_missing_or_wrong_secret(session_factory):
     app.dependency_overrides.clear()
 
 
-async def test_trusted_client_cidr_bypasses_key_when_enabled(session_factory):
-    """키 없는 CIDR 우회는 명시 활성화해도 read 공급 경로만 허용한다."""
+async def test_trusted_client_cidr_alone_never_grants_read(session_factory):
+    """기존 CIDR 설정이 있어도 외부 이용자는 인증해야 한다."""
     settings = Settings(
         APP_ENV="production",
         API_AUTH_ENABLED=True,
@@ -183,8 +183,8 @@ async def test_trusted_client_cidr_bypasses_key_when_enabled(session_factory):
     async with _make_client(session_factory, settings) as ac:
         read_resp = await ac.get("/api/v1/destinations")
         admin_resp = await ac.get("/api/v1/runs")
-        assert read_resp.status_code == 200
-        assert admin_resp.status_code == 403
+        assert read_resp.status_code == 401
+        assert admin_resp.status_code == 401
     app.dependency_overrides.clear()
 
 
@@ -342,7 +342,7 @@ async def test_read_key_allows_supply_and_denies_write_and_internal_gets(
     app.dependency_overrides.clear()
 
 
-async def test_static_key_is_header_only_and_header_wins_over_query(session_factory):
+async def test_static_key_is_header_only_and_rejects_query_mix(session_factory):
     settings = Settings(APP_ENV="production", API_AUTH_ENABLED=True, API_KEYS=PROD_API_KEY)
     read_key = (await issue_key(session_factory)).value
 
@@ -363,7 +363,7 @@ async def test_static_key_is_header_only_and_header_wins_over_query(session_fact
     assert static_header.status_code == 200
     assert wrong_header.status_code == 401
     assert wrong_header.headers["www-authenticate"] == "X-API-Key"
-    assert wrong_query.status_code == 200
+    assert wrong_query.status_code == 401
     assert twice.status_code == 401
     app.dependency_overrides.clear()
 
@@ -376,16 +376,16 @@ async def test_every_listed_static_key_works(prod_client):
 
 @pytest.mark.parametrize(("new", "old", "status"), [
     (PROD_API_KEY, None, 200),
-    (PROD_API_KEY, PROD_API_KEY, 200),
-    (PROD_API_KEY, "", 200),
-    ("", PROD_API_KEY, 200),
+    (PROD_API_KEY, PROD_API_KEY, 401),
+    (PROD_API_KEY, "", 401),
+    ("", PROD_API_KEY, 401),
     (PROD_API_KEY, OTHER_API_KEY, 401),
     (PROD_API_KEY, "wrong", 401),
     ("wrong", PROD_API_KEY, 401),
     ("wrong", None, 401),
 ])
 async def test_both_header_names_carry_the_key(prod_client, new, old, status):
-    """두 이름 가운데 하나만 와도 받고, 둘이 다르면 둘 다 아는 키여도 거절한다."""
+    """한 이름만 받으며 두 이름이 함께 오면 같은 키라도 거절한다."""
     headers = {"X-KTC-Api-Key": new} | ({} if old is None else {"X-API-Key": old})
     assert (await prod_client.get("/api/v1/runs", headers=headers)).status_code == status
 
@@ -396,11 +396,10 @@ async def test_conflicting_headers_answer_like_a_missing_key(session_factory):
         APP_ENV="production", API_KEYS=PROD_API_KEY, FORWARDED_ALLOW_IPS="127.0.0.1",
         API_TRUSTED_CLIENT_BYPASS_ENABLED=True, API_TRUSTED_CLIENT_CIDRS="127.0.0.0/8",
     )
-    assert settings.api_trusted_client_bypass_active
     read_key = (await issue_key(session_factory)).value
     conflict = {"X-KTC-Api-Key": PROD_API_KEY, "X-API-Key": "wrong"}
     async with _make_client(session_factory, settings) as ac:
-        assert (await ac.get("/api/v1/destinations")).status_code == 200
+        assert (await ac.get("/api/v1/destinations")).status_code == 401
         refused = await ac.get("/api/v1/destinations", headers=conflict)
         with_query = await ac.get("/api/v1/destinations", headers=conflict, params={"key": read_key})
     async with _make_client(session_factory, Settings(APP_ENV="production", API_KEYS=PROD_API_KEY)) as ac:

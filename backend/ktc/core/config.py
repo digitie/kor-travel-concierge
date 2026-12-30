@@ -388,13 +388,6 @@ class Settings(BaseSettings):
         ]
 
     @property
-    def api_trusted_client_bypass_active(self) -> bool:
-        """키 없는 신뢰 CIDR 우회가 실제로 활성인지(명시 활성 + CIDR 설정)."""
-        return self.API_TRUSTED_CLIENT_BYPASS_ENABLED and bool(
-            self.api_trusted_client_cidrs
-        )
-
-    @property
     def admin_trusted_proxy_cidrs(self) -> list[str]:
         """관리자 proxy header를 신뢰할 peer CIDR 목록."""
         return [
