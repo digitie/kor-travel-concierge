@@ -54,12 +54,8 @@ def _warn_on_risky_auth_config() -> None:
     """위험한 인증 구성을 기동 시 경고한다(차단하지는 않는다)."""
     settings = get_settings()
     logger = logging.getLogger("ktc.security")
-    if settings.api_trusted_client_bypass_active:
-        logger.warning(
-            "API_TRUSTED_CLIENT_CIDRS 키 없는 우회가 활성화되었다. client IP는 "
-            "FORWARDED_ALLOW_IPS=*에서 X-Forwarded-For로 위조될 수 있으니, "
-            "FORWARDED_ALLOW_IPS를 실제 프록시 IP로 고정했는지 반드시 확인하라."
-        )
+    if settings.API_TRUSTED_CLIENT_BYPASS_ENABLED:
+        logger.warning("API_TRUSTED_CLIENT_BYPASS_ENABLED 설정은 무시합니다. 읽기 키를 사용하세요.")
     if settings.auth_required and not settings.KTC_ADMIN_PROXY_SECRET.strip():
         logger.warning(
             "auth_required 환경이지만 KTC_ADMIN_PROXY_SECRET이 비어 있어 관리자 API가 "
