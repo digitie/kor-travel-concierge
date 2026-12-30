@@ -1,6 +1,6 @@
 """외부에 발급한 API 키: 조건, 관리 API, 사용량, 내부 기능과의 경계, migration 0042.
 
-확인과 저장 자체는 Common 시험이 본다. 여기서는 Concierge가 정한 것과, 이미 발급한 키가 그대로 통하는지를 본다.
+확인과 저장 자체는 Common 시험이 본다. 여기서는 Concierge가 정한 것과, 이전 이미지가 발급한 키의 헤더 호환성을 본다.
 """
 
 from __future__ import annotations
@@ -88,15 +88,18 @@ async def _status(client, key: str, path: str = READ, *, via: str = "header", **
 # ── 요청 ──
 
 
-async def test_key_from_the_previous_image_keeps_working_both_ways(client, session_factory):
+async def test_key_from_the_previous_image_accepts_either_header_but_not_query(client, session_factory):
     async with session_factory() as session:
         value, _ = await insert_old_key(session)
         await session.commit()
     await _keys(session_factory).refresh()
     assert await _status(client, value) == 200
-    assert await _status(client, value, via="query") == 200
-    # 브라우저의 VWorld 호환 호출처럼 빈 헤더가 함께 와도 주소의 키를 본다.
-    assert await _status(client, value, via="query", **{"X-API-Key": ""}) == 200
+    assert (await client.get(READ, headers={"X-KTC-Api-Key": value})).status_code == 200
+    # 0042 이전 키는 허용 사이트가 없다. Origin을 보내도 브라우저 키로 바뀌지 않는다.
+    assert await _status(client, value, via="query") == 403
+    assert await _status(client, value, via="query", origin=SITE) == 403
+    assert await _status(client, value, via="query", **{"X-API-Key": ""}) == 401
+    assert await _status(client, value, **{"X-KTC-Api-Key": value}) == 401
     # 내부 기능은 여전히 403이다.
     assert await _status(client, value, "/api/v1/runs") == 403
     assert await _status(client, value, ADMIN) == 403
@@ -109,6 +112,8 @@ async def test_new_key_follows_how_it_was_issued(client, session_factory):
 
     browser = (await issue_key(session_factory, sites=[SITE])).value
     assert await _status(client, browser, via="query", origin=SITE) == 200
+    for name in ("X-API-Key", "X-KTC-Api-Key"):
+        assert await _status(client, browser, via="query", origin=SITE, **{name: ""}) == 401
     assert await _status(client, browser, via="query", referer=f"{SITE}/map?x=1") == 200
     assert await _status(client, browser, via="query", origin="https://evil.example") == 403
     assert await _status(client, browser, via="query") == 403
@@ -157,6 +162,7 @@ async def test_checking_a_key_does_not_ask_the_database(session_factory, monkeyp
     def request(key: str) -> Request:
         return Request({
             "type": "http", "method": "GET", "path": READ, "query_string": b"", "server": ("test", 80),
+            "route": SimpleNamespace(path=READ),
             "scheme": "http", "headers": [(b"x-api-key", key.encode())], "client": ("127.0.0.1", 1), "state": {},
         })
 
@@ -170,6 +176,14 @@ async def test_checking_a_key_does_not_ask_the_database(session_factory, monkeyp
         with pytest.raises(HTTPException) as caught:
             await require_api_key(request("wrong"), settings=_settings(), session=session)
         assert caught.value.status_code == 401
+
+        # 공개 URL만으로는 허용하지 않는다. 실제 라우터가 매칭한 템플릿도 확인해야 한다.
+        unmatched = request(issued.value)
+        del unmatched.scope["route"]
+        with pytest.raises(HTTPException) as denied:
+            await require_api_key(unmatched, settings=_settings(), session=session)
+        assert denied.value.status_code == 403
+        assert not hasattr(unmatched.state, "actor")
 
 
 def test_startup_stops_on_a_static_key_that_is_too_weak():
@@ -425,7 +439,7 @@ async def test_migration_keeps_issued_keys_and_the_previous_image_can_use_the_ta
     await _keys(session_factory).refresh()
     for key in (value, long_label, old_image):
         assert await _status(client, key) == 200
-        assert await _status(client, key, via="query") == 200
+        assert await _status(client, key, via="query") == 403
         assert await _status(client, key, "/api/v1/runs") == 403
     assert await _status(client, revoked) == 401
     # 예전 키도 화면에서 한도와 만료일을 바꿀 수 있다. 이름이 없거나 길어도 된다.

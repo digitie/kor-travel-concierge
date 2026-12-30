@@ -50,7 +50,7 @@ class PublicApiKey(TimestampMixin, Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     per_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
     per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # NULL은 헤더와 주소 모두(0042 전에 발급한 키), 빈 배열은 헤더만, 값이 있으면 그 사이트의 브라우저에서만 받는다.
+    # NULL(0042 이전 키)과 빈 배열은 헤더 전용이다. 사이트가 등록된 키만 해당 사이트에서 주소로 보낼 수 있다.
     sites: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
 
 

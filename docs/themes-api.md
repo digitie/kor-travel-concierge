@@ -17,7 +17,8 @@ ADR-24/ADR-36(`/api/v1` 버저닝·`X-API-Key` read scope), ADR-26(범용 featur
 ## 기본 원칙
 
 - 인증은 feature API와 동일하다. 외부 소비자에는 DB에서 발급한 `read` scope 키만 전달하고
-  `X-KTC-Api-Key`나 이미 쓰는 `X-API-Key` header로 보낸다(`?key=`는 DB read 키에 한해 허용하지만 header를 권장한다).
+  `X-KTC-Api-Key` 또는 기존 `X-API-Key` 헤더 하나로 보낸다. `?key=`는 허용 사이트를 등록한
+  브라우저 키로 그 사이트에서만 쓴다. 헤더와 쿼리를 함께 보내면 거부한다.
   `admin`·정적 키는 외부 소비자와 공유하지 않는다. 로컬 `APP_ENV=local/test/e2e`는 ADR-24에
   따라 무인증 우회가 가능하다.
 - "테마"는 두 종류다.

@@ -242,6 +242,20 @@ require_operator_role = require_role(OPERATOR)
 require_admin_role = require_role(ADMIN)
 
 
+def _metrics_header_key(request: Request) -> str | None:
+    """지표 전용 헤더의 기존 별칭을 지원한다. 같은 이름의 중복은 빈 값까지 거부한다."""
+    sent = []
+    for name in (KTC_API_KEY_HEADER_NAME, API_KEY_HEADER_NAME):
+        values = request.headers.getlist(name)
+        if len(values) > 1:
+            return None
+        if values and values[0].strip():
+            sent.append(values[0])
+    if len(sent) == 2 and not constant_time_equal(sent[0], sent[1]):
+        return None
+    return sent[0].strip() if sent else None
+
+
 async def require_prometheus_access(
     request: Request,
     settings: Settings = Depends(get_settings),
@@ -255,8 +269,7 @@ async def require_prometheus_access(
 
     expected_key = settings.PROMETHEUS_METRICS_API_KEY.strip()
     if expected_key:
-        values = _header_keys(request)
-        provided_key = values[0].strip() if values and len(values) == 1 else ""
+        provided_key = _metrics_header_key(request)
         if provided_key and constant_time_equal(provided_key, expected_key):
             return
         raise HTTPException(
