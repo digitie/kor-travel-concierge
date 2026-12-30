@@ -18,7 +18,11 @@ from functools import lru_cache
 
 from kortravelcommon.external_keys.runtime import PublicApiKeys
 from kortravelcommon.external_keys.store import KST, purge_public_api_key_usage
-from kortravelcommon.service_tokens import ServiceKey, require_usable_service_keys
+from kortravelcommon.service_tokens import (
+    ServiceKey,
+    ServiceTokenUsage,
+    require_usable_service_keys,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from ktc.core.config import Settings, get_settings
@@ -26,6 +30,9 @@ from ktc.core.database import engine_singleton, session_engine
 from ktc.models.public_api_key import PUBLIC_API_KEY_TABLES
 
 logger = logging.getLogger(__name__)
+
+# API_KEYS는 순서로 구분한다. 외부 키와 헤더를 공유하므로 고정 키로 승인한 요청만 센다.
+SERVER_KEY_USAGE = ServiceTokenUsage("ktc")
 
 USAGE_KEEP_DAYS = 90
 PURGE_INTERVAL_SECONDS = 24 * 60 * 60

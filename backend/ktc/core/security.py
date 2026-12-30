@@ -97,6 +97,10 @@ def _rejection(rejected: ApiKeyRejected) -> HTTPException:
 def _header_keys(request: Request) -> list[str] | None:
     """헤더로 받은 키. 두 이름이 같은 값이면 한 번 받은 것이고, 다르면 어느 쪽도 믿지 않고 None이다."""
     received = [request.headers.getlist(name) for name in (KTC_API_KEY_HEADER_NAME, API_KEY_HEADER_NAME)]
+    # 빈 헤더도 같은 이름으로 두 번 오면 다른 이름이나 주소의 키로 넘어가지 않는다.
+    for values in received:
+        if len(values) > 1:
+            return values
     sent = [values for values in received if any(value.strip() for value in values)]
     if len(sent) == 2 and sent[0] != sent[1]:
         return None
@@ -178,6 +182,7 @@ async def require_api_key(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="query key에는 read scope만 사용할 수 있다.",
             )
+        public_api_key_service.SERVER_KEY_USAGE.accepted(caller)
         note_caller(request, caller)
         return
 

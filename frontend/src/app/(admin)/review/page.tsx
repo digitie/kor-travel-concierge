@@ -1,9 +1,15 @@
-"use client";
-
+import type { Viewport } from "next";
 import { Suspense } from "react";
 
 import { HydratedOnly } from "@/components/HydratedOnly";
 import { ReviewWorkspace } from "@/components/review/ReviewWorkspace";
+
+// 검수 목록의 하단 일괄 도구에만 안전 영역을 적용한다.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 const fallback = (
   <p className="p-6 text-sm text-muted-foreground">

@@ -428,3 +428,33 @@ async def test_documentation_pages_open_only_locally(monkeypatch, env, status):
         for path in ("/docs", "/redoc"):
             assert (await ac.get(path)).status_code == status
         assert (await ac.get("/openapi.json")).status_code == 200
+
+
+@pytest.mark.parametrize("header", ["X-KTC-Api-Key", "X-API-Key"])
+async def test_repeated_blank_header_cannot_fall_back_to_an_alias(prod_client, header):
+    """비어 있어도 같은 헤더의 중복을 키 목록에서 지우지 않는다."""
+    alias = "X-API-Key" if header == "X-KTC-Api-Key" else "X-KTC-Api-Key"
+    headers = [(header, ""), (header, ""), (alias, PROD_API_KEY)]
+    assert (await prod_client.get("/api/v1/runs", headers=headers)).status_code == 401
+
+
+async def test_static_key_metrics_identify_list_positions_without_values(prod_client, monkeypatch):
+    """고정 목록은 승인한 항목만 이름으로 세고 거절된 주소 키는 세지 않는다."""
+    from kortravelcommon.service_tokens import ServiceTokenUsage
+
+    from ktc.core.security import require_prometheus_access
+    from ktc.services import public_api_key_service
+
+    usage = ServiceTokenUsage("ktc")
+    monkeypatch.setattr(public_api_key_service, "SERVER_KEY_USAGE", usage)
+    monkeypatch.setitem(app.dependency_overrides, require_prometheus_access, lambda: None)
+    for key in (PROD_API_KEY, OTHER_API_KEY, OTHER_API_KEY):
+        response = await prod_client.get("/api/v1/runs", headers={"X-API-Key": key})
+        assert response.status_code == 200
+    assert (await prod_client.get("/api/v1/runs", params={"key": PROD_API_KEY})).status_code == 403
+    metrics = await prod_client.get("/metrics")
+    assert metrics.status_code == 200
+    assert PROD_API_KEY not in metrics.text and OTHER_API_KEY not in metrics.text
+    for index in (1, 2):
+        sample = f'ktc_service_token_requests_total{{key="api-key-{index}",slot="current"}} {index}'
+        assert sample in metrics.text.splitlines()
