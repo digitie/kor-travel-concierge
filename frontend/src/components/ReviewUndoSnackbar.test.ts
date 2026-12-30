@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import userEvent from "@testing-library/user-event";
 import { Toast } from "@kor-travel/toast";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -106,4 +107,24 @@ it("다른 작업이 진행 중이면 되돌리기만 막는다", async () => {
   await render({ disabled: true });
   expect(button("되돌리기").disabled).toBe(true);
   expect(button("되돌리기 알림 닫기").disabled).toBe(false);
+});
+
+it("되돌리기 요청 중에는 초점을 유지하고 닫기만 native disabled로 잠근다", async () => {
+  const user = userEvent.setup();
+  await render();
+  const undo = button("되돌리기");
+  undo.focus();
+  await act(async () => { await user.keyboard("{Enter}"); });
+  expect(onUndo).toHaveBeenCalledTimes(1);
+  await render({ pending: true });
+  expect(document.activeElement).toBe(undo);
+  expect(undo.disabled).toBe(false);
+  expect(undo.getAttribute("aria-busy")).toBe("true");
+  expect(undo.getAttribute("aria-disabled")).toBe("true");
+  expect(button("되돌리기 알림 닫기").disabled).toBe(true);
+  await act(async () => { await user.keyboard(" {Enter}"); undo.click(); });
+  expect(onUndo).toHaveBeenCalledTimes(1);
+  await render({ error: "다시 확인하세요." });
+  await act(async () => { await user.keyboard("{Enter}"); });
+  expect(onUndo).toHaveBeenCalledTimes(2);
 });

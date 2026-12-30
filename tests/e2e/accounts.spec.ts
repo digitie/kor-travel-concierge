@@ -135,6 +135,10 @@ test("계정 정보를 받는 중이면 권한이 없는 화면과 다르게 보
   await page.setViewportSize({ width: 390, height: 844 });
   await mock(page);
   await login(page, "/jobs");
+  const warnings: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "warning" && message.text().includes("[admin-identity]")) warnings.push(message.text());
+  });
   let answer = () => {};
   const waiting = new Promise<void>(resolve => { answer = resolve; });
   await page.route("**/api/v1/admin/me", async route => { await waiting; await route.fallback(); });
@@ -149,4 +153,5 @@ test("계정 정보를 받는 중이면 권한이 없는 화면과 다르게 보
   answer();
   await expect(page.getByRole("button", { name: "선택 삭제" })).toBeVisible();
   await expect(pending).toHaveCount(0);
+  expect(warnings).toEqual([]);
 });

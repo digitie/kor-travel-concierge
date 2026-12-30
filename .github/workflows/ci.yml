@@ -35,7 +35,7 @@ jobs:
 
   policy:
     # 의존성 버전, 문서, 작업 일지, 할 일, migration, 경보 규칙, 설치 계약. 설정은 kor-travel-common.policy.toml.
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@a92853879305820c0739c729551750001382193d
 
   backend:
     # 이미지(Dockerfile.python)와 같은 requirements·constraints로 설치하고 실제 PostGIS에서 돈다.
@@ -76,13 +76,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-          cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            etl/requirements.txt
-            mcp/requirements.txt
-            dagster/requirements.txt
-            backend/application-constraints.txt
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: pip_archive
+        with:
+          path: ~/.cache/pip
+          key: ci-pip-py314-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/requirements.txt', 'etl/requirements.txt', 'mcp/requirements.txt', 'dagster/requirements.txt', 'backend/application-constraints.txt') }}
       - name: System packages (ffmpeg — 이미지와 같다)
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       - name: Install (이미지와 같은 requirements·constraints)
@@ -110,6 +108,11 @@ jobs:
         # 느린 시험 상위 목록을 남겨 다음 최적화(샤딩·고정 비용)의 근거로 쓴다.
         # `-q`는 pytest.ini에 있다. 또 쓰면 통과와 건너뛴 수가 나오지 않는다. `-rs`는 건너뛴 까닭을 적는다.
         run: python -m pytest -rs --durations=40 --durations-min=0.5
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.pip_archive.outputs.cache-hit != 'true' && steps.pip_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.cache/pip
+          key: ${{ steps.pip_archive.outputs.cache-primary-key }}
 
   frontend:
     needs: changes
@@ -124,10 +127,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            tests/package-lock.json
+          package-manager-cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json', 'tests/package-lock.json') }}
       - run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
           npm ci --engine-strict --strict-peer-deps --no-audit --no-fund
@@ -156,6 +161,11 @@ jobs:
       # 운영 live UI 러너(scripts/n150-live-ui-e2e.sh)의 자격 파일 검사·값 비노출 계약. 브라우저·운영 접속 없음.
       # 실행 시 지도 키의 정적 계약(Dockerfile·compose·소스)과 build 산출물 검사 스크립트. Docker 없음.
       - run: node --test ../tests/scripts/n150-live-ui-e2e.test.mjs ../tests/scripts/verify-node-modules-lock.test.mjs ../tests/scripts/runtime-vworld-key.test.mjs
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
 
   gate:
     # 다른 job이 실패하거나 취소되거나, 까닭 없이 건너뛰어지면 실패한다.
@@ -164,7 +174,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@27b878aba72911037e67d093e4f17a7f1b2ff7be
+      - uses: digitie/kor-travel-common/.github/actions/gate@a92853879305820c0739c729551750001382193d
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |

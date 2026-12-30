@@ -475,6 +475,35 @@ async function smallTargets(page: Page) {
 
 const MOBILE_PAGES = ["/", "/collect", "/jobs", "/jobs/common-ui-run", "/review", "/review/1", "/status", "/settings", "/ops?view=dagster", "/api-test"] as const;
 
+test("검수 목록에서만 하단 안전 영역을 일괄 도구 여백에 더한다", async ({ browser, browserName }) => {
+  test.skip(browserName !== "chromium", "안전 영역 모의는 Chromium CDP에서 지원한다.");
+  const context = await openContext(browser, 390);
+  try {
+    const page = await context.newPage();
+    await mockApi(page);
+    await mockDetailAndStatus(page);
+    await login(page, "/jobs");
+    const viewport = page.locator('meta[name="viewport"]');
+    await expect(viewport).toHaveCount(1);
+    await expect(viewport).not.toHaveAttribute("content", /viewport-fit=cover/);
+    await page.goto("/review");
+    await expect(viewport).toHaveAttribute("content", /viewport-fit=cover/);
+    await page.getByRole("button", { name: "목록/관리", exact: true }).click();
+    const bar = page.locator('[aria-label="일괄 검수 도구"] > .sticky');
+    await expect(bar).toBeVisible();
+    const padding = () => bar.evaluate((node) => parseFloat(getComputedStyle(node).paddingBottom));
+    const initial = await padding();
+    expect(initial).toBeGreaterThan(0);
+    const client = await context.newCDPSession(page);
+    await client.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 32 } });
+    await expect.poll(padding).toBeCloseTo(initial + 32, 0);
+    await client.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 0 } });
+    await expect.poll(padding).toBe(initial);
+  } finally {
+    await context.close();
+  }
+});
+
 for (const width of [390, 320] as const) {
   test(`모바일 조작 요소는 44px 이상이다 ${width}`, async ({ browser }, info) => {
     test.setTimeout(180_000);

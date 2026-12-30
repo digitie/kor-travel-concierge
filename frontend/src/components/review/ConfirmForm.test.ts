@@ -66,3 +66,46 @@ it("제외한 뒤 다음 후보로 넘어가면 이어 누른 Enter가 다음 �
     vi.unstubAllGlobals();
   }
 });
+
+it("다른 후보 처리 중 근접 중복 두 선택은 실행하지 않고 완료 후 한 번만 전달한다", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onMergeNearbyPlace = vi.fn();
+  const onCreateNewNearbyPlace = vi.fn();
+  const onDismissNearbyConflict = vi.fn();
+  const place = {
+    placeId: 11, name: "기존 장소", officialAddress: null, roadAddress: null,
+    latitude: 37, longitude: 127, apiSource: null, distanceMeters: 9,
+    nameCompatible: true, providerIdMatch: false,
+  };
+  const render = (candidateActionPending: boolean) => act(async () => {
+    root.render(createElement(ConfirmForm, {
+      ...props, candidateActionPending, onMergeNearbyPlace, onCreateNewNearbyPlace,
+      onDismissNearbyConflict, nearbyConflict: { placeName: "후보", places: [place] },
+    }));
+  });
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')]
+    .filter((b) => ["기존 장소에 합치기", "새 장소로 만들기"].includes(b.textContent?.trim() ?? ""));
+  try {
+    await render(true);
+    expect(buttons()).toHaveLength(2);
+    for (const choice of buttons()) {
+      expect(choice.disabled).toBe(true);
+      expect(choice.getAttribute("aria-busy")).not.toBe("true");
+      choice.click();
+    }
+    expect(onMergeNearbyPlace).not.toHaveBeenCalled();
+    expect(onCreateNewNearbyPlace).not.toHaveBeenCalled();
+    await render(false);
+    buttons()[0].focus();
+    await act(async () => { await userEvent.keyboard("{Enter}"); });
+    expect(onMergeNearbyPlace).toHaveBeenCalledWith(place);
+    expect(onDismissNearbyConflict).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

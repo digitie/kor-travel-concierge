@@ -246,6 +246,7 @@ def create_app() -> FastAPI:
         return Response(
             generate_latest()
             + provider_keys_exposition("ktc", provider_key_service.provider_keys(engine))
+            + public_api_key_service.SERVER_KEY_USAGE.exposition()
             + public_api_key_service.public_api_keys(engine).exposition("ktc"),
             media_type=CONTENT_TYPE_LATEST,
         )
